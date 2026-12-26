@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 
 export const assets = new URL('../../public/assets/', import.meta.url)
+export const CHUNK_IDS = ['core_plaza', 'yuelu_academy', 'peach_lake_east', 'south_engineering']
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 
 // Node lacks an image decoder. GLTFLoader still reads embedded blob views and
@@ -22,7 +23,7 @@ export async function decode(path) {
   assert.equal(file.readUInt32LE(4), 2)
   assert.equal(file.readUInt32LE(8), file.length)
   const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)))
-  assert(json.extensionsRequired.includes('EXT_meshopt_compression'))
+  assert(json.extensionsRequired?.includes('EXT_meshopt_compression'))
   assert(json.buffers.every(b => !b.uri))
   assert((json.images ?? []).every(i => !i.uri && i.bufferView != null))
   const { scene } = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.length), '')
@@ -53,8 +54,16 @@ export async function decode(path) {
 
 export async function readCampus() {
   const result = {}
-  for (const id of ['dongfanghong', 'yuelu_gate', 'south_landmarks']) {
+  for (const id of CHUNK_IDS) {
     result[id] = await decode('campus/chunk_' + id + '.glb')
+  }
+  return result
+}
+
+export async function readColliders() {
+  const result = {}
+  for (const id of CHUNK_IDS) {
+    result[id] = await decode('campus/chunk_' + id + '_collider.glb')
   }
   return result
 }
@@ -71,5 +80,5 @@ export function probe(meshes, x, z, from = 80, distance = 150) {
   return ray.intersectObjects(meshes, false)
 }
 
-export const round = n => Math.round(n * 1000) / 1000
+export const round = n => (Math.round(n * 1000) / 1000) + 0
 export const xyz = v => v.toArray().map(round)

@@ -1,5 +1,7 @@
 import type {
-  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, InteriorZoneSpec, LandmarkInfo, PropCatalogItem, Vec3,
+  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, DestructibleTreeSpec,
+  HideSeekArenaSpec, InteriorZoneSpec, LandmarkInfo, MapBounds, MinimapConfig,
+  PropCatalogItem, TreePrototypeSpec, Vec3,
 } from '../types/world'
 
 type Data = Record<string, unknown>
@@ -28,6 +30,14 @@ function path(value: unknown): boolean {
   return text(value) && !/^(?:javascript|data):/i.test(value.trim())
 }
 
+function mapBounds(value: unknown): value is MapBounds {
+  return object(value) &&
+    typeof value.minX === 'number' && Number.isFinite(value.minX) &&
+    typeof value.maxX === 'number' && Number.isFinite(value.maxX) && value.minX < value.maxX &&
+    typeof value.minZ === 'number' && Number.isFinite(value.minZ) &&
+    typeof value.maxZ === 'number' && Number.isFinite(value.maxZ) && value.minZ < value.maxZ
+}
+
 function interiorBounds(value: unknown): value is InteriorZoneSpec['bounds'] {
   if (!object(value) || !vector(value.min) || !vector(value.max)) return false
   const min = value.min, max = value.max
@@ -50,14 +60,27 @@ function list<T>(value: unknown, label: string, valid: (item: Data) => boolean):
   return value
 }
 
+function idList<T>(value: unknown, label: string, valid: (item: Data) => boolean): T[] {
+  if (!Array.isArray(value)) throw new Error('Missing ' + label)
+  const ids = new Set<string>()
+  for (const item of value) {
+    if (!object(item) || !text(item.id) || ids.has(item.id) || !valid(item)) {
+      throw new Error('Invalid or duplicate item in ' + label)
+    }
+    ids.add(item.id)
+  }
+  return value
+}
+
 /** Fail early on corrupt manifests, before requesting meshes or registering colliders. */
 export function validateManifest(data: unknown): CampusChunkManifest {
   if (!object(data) || !positive(data.version) || !Number.isInteger(data.version) || !vector(data.origin)) {
     throw new Error('Invalid campus manifest')
   }
   const chunks = list<CampusChunkEntry>(data.chunks, 'chunks', item =>
-    path(item.url) && optionalPath(item.colliderUrl) && vector(item.center) &&
-    positive(item.radius) && Number.isFinite(item.priority))
+    path(item.url) && optionalPath(item.colliderUrl) &&
+    (item.bounds === undefined || mapBounds(item.bounds)) &&
+    vector(item.center) && positive(item.radius) && Number.isFinite(item.priority))
   const landmarks = list<LandmarkInfo>(data.landmarks, 'landmarks', item =>
     typeof item.subtitle === 'string' && vector(item.position) && vector(item.lookAt) &&
     chunks.some(chunk => chunk.id === item.chunkId))
@@ -81,8 +104,49 @@ export function validateManifest(data: unknown): CampusChunkManifest {
     Number.isFinite(item.entranceYaw) && positive(item.doorWidth) && item.doorWidth >= 2.6 &&
     Array.isArray(item.propAnchors) && item.propAnchors.length >= 6 && item.propAnchors.length <= 18 &&
     item.propAnchors.every(vector))
-  return { version: data.version, origin: data.origin, chunks, landmarks, destructibles, propCatalog,
-    ...(interiors === undefined ? {} : { interiors: interiors as CampusChunkManifest['interiors'] }) }
+
+  let minimap: MinimapConfig | undefined
+  if (data.minimap !== undefined) {
+    if (!object(data.minimap) || !path(data.minimap.url) || !mapBounds(data.minimap.bounds) ||
+        data.minimap.northUp !== true) {
+      throw new Error('Invalid minimap config')
+    }
+    minimap = {
+      url: String(data.minimap.url),
+      bounds: { ...data.minimap.bounds },
+      northUp: true,
+    }
+  }
+
+  const treePrototypes = data.treePrototypes === undefined ? undefined
+    : idList<TreePrototypeSpec>(data.treePrototypes, 'treePrototypes', item =>
+      path(item.url) && positive(item.trunkHeight) && positive(item.canopyRadius))
+
+  const trees = data.trees === undefined ? undefined
+    : idList<DestructibleTreeSpec>(data.trees, 'trees', item =>
+      vector(item.position) && positive(item.height) && positive(item.canopyRadius) &&
+      text(item.colorHex) && /^#[a-fA-F0-9]{6}$/.test(item.colorHex) &&
+      text(item.trunkColorHex) && /^#[a-fA-F0-9]{6}$/.test(item.trunkColorHex) &&
+      (item.prototypeId === undefined || text(item.prototypeId)) &&
+      (item.scale === undefined || positive(item.scale)) &&
+      (item.rotationY === undefined || (typeof item.rotationY === 'number' && Number.isFinite(item.rotationY))) &&
+      (item.protected === undefined || typeof item.protected === 'boolean'))
+
+  const hideSeekArenas = data.hideSeekArenas === undefined ? undefined
+    : list<HideSeekArenaSpec>(data.hideSeekArenas, 'hideSeekArenas', item =>
+      ['core-academic', 'yuelu-hall', 'full-campus'].includes(String(item.id)) &&
+      typeof item.subtitle === 'string' && vector(item.center) && positive(item.radius) &&
+      vector(item.spawnPosition) && Array.isArray(item.landmarkIds) &&
+      item.landmarkIds.every(id => typeof id === 'string' && landmarks.some(l => l.id === id)))
+
+  return {
+    version: data.version, origin: data.origin, chunks, landmarks, destructibles, propCatalog,
+    ...(interiors === undefined ? {} : { interiors: interiors as CampusChunkManifest['interiors'] }),
+    ...(minimap === undefined ? {} : { minimap }),
+    ...(treePrototypes === undefined ? {} : { treePrototypes }),
+    ...(trees === undefined ? {} : { trees }),
+    ...(hideSeekArenas === undefined ? {} : { hideSeekArenas }),
+  }
 }
 
 export function manifestURL(base = import.meta.env.BASE_URL, page = globalThis.location?.href ?? 'http://localhost/'): URL {

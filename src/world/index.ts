@@ -16,9 +16,8 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
   const offPlayer = bus.on('physics:player', player => follow(player.position))
   const offTeleport = bus.on('physics:teleported', position => {
     follow(position)
-    // A teleport may cross the streaming radius in a single frame.
     loader.setPlayerPositionForStreaming(position)
-    loader.update(atmosphere.evening)
+    loader.update(atmosphere.evening, 0, atmosphere.fogFar)
   })
   let disposed = false
 
@@ -35,7 +34,7 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
       markers.setLandmarks(landmarks)
       const spawn = landmarks.find(item => item.id === 'dongfanghong_square') ?? landmarks[0]
       if (spawn) follow(spawn.position)
-      loader.update(atmosphere.evening)
+      loader.update(atmosphere.evening, 0, atmosphere.fogFar)
       markers.update(0)
     },
     setTimeOfDay: tod => atmosphere.setTimeOfDay(tod),
@@ -54,12 +53,17 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
     getSurfaceAt: pos => loader.getSurfaceAt(pos),
     isInsideDongfanghongBgmQuietZone: pos => loader.isInsideDongfanghongBgmQuietZone(pos),
     getExtraSolidColliders: () => loader.getExtraSolidColliders(),
+    getMinimapConfig: () => loader.getMinimapConfig(),
+    getHideSeekArenas: () => loader.getHideSeekArenas(),
+    setTreeVisible: (treeId, visible) => loader.setTreeVisible(treeId, visible),
+    restoreAllTreesVisual: () => loader.restoreAllTreesVisual(),
+    getMemoryStats: () => loader.getMemoryStats(),
     getColliderMeshes: () => loader.getColliderMeshes(),
     update(dt) {
       if (disposed) return
       atmosphere.update(dt)
       markers.update(dt)
-      loader.update(atmosphere.evening)
+      loader.update(atmosphere.evening, dt, atmosphere.fogFar)
     },
     dispose() {
       if (disposed) return
