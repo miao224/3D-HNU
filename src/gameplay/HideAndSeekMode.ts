@@ -1,0 +1,433 @@
+import type { AvatarPoseState } from '../types/avatar'
+import type { IEventBus } from '../types/events'
+import type { GameplayAction, GameplayContext, HideSeekRole, HideSeekState } from '../types/gameplay'
+import type { NetworkSession } from '../types/network'
+import type { Vec3 } from '../types/world'
+import { playCue } from '../audio/cues'
+import { Blindfold } from './Blindfold'
+import { Effects } from './Effects'
+import { defaultProps } from './PropModels'
+import { cameraRay, eyeRay, scan } from './Scanner'
+import type { Aim } from './Scanner'
+import { botId, SoloPropBots } from './SoloPropBots'
+
+export function lobby(scores: Record<string, number> = {}): HideSeekState {
+  return { phase: 'lobby', timeLeft: 0, scores: { ...scores }, seekerIds: [], caughtIds: [], soloBotsCount: 0 }
+}
+
+function copyState(state: HideSeekState): HideSeekState {
+  return { ...state, seekerIds: [...state.seekerIds], caughtIds: [...state.caughtIds], scores: { ...state.scores } }
+}
+
+export function participants(ctx: GameplayContext, session = ctx.network.getSession()): Set<string> {
+  return new Set([session.localId, ...session.peerIds, ...ctx.network.getRemotePlayers().map(player => player.peerId)])
+}
+
+export class HideAndSeekMode {
+  private state: HideSeekState
+  private readonly blindfold: Blindfold
+  private readonly vfx: Effects
+  private readonly catalog
+  private bots?: SoloPropBots
+  private roster = new Set<string>()
+  private round = 0
+  private time = 0
+  private readonly whistleAt = new Map<string, number>()
+  private readonly scanAt = new Map<string, number>()
+  private readonly remoteMorph = new Map<string, string | null>()
+  private localPose?: AvatarPoseState
+  private propId: string | null = null
+  private lockedYaw?: number
+  private restoreFirstPerson = false
+
+  constructor(
+    private readonly ctx: GameplayContext,
+    private readonly bus: IEventBus,
+    private readonly changed: () => void,
+    scores?: Record<string, number>,
+  ) {
+    this.state = lobby(scores)
+    this.blindfold = new Blindfold(ctx, bus)
+    this.vfx = new Effects(ctx.scene, 'prop-hunt-effects')
+    const items = ctx.world.getPropCatalog()
+    this.catalog = items.length ? items : defaultProps
+  }
+
+  private get localId(): string { return this.ctx.network.getSession().localId }
+
+  private get playing(): boolean {
+    return this.state.phase === 'hiding' || this.state.phase === 'seeking'
+  }
+
+  getState(): HideSeekState { return copyState(this.state) }
+
+  getRole(id: string): HideSeekRole {
+    if (!this.playing || this.state.caughtIds.includes(id)) return 'spectator'
+    if (this.state.seekerIds.includes(id)) return 'seeker'
+    return this.roster.has(id) ? 'hider' : 'spectator'
+  }
+
+  private pose(id: string): AvatarPoseState | undefined {
+    if (id === this.localId) return this.localPose
+    return this.ctx.network.getRemotePlayers().find(player => player.peerId === id)?.pose
+  }
+
+  private position(id: string): Vec3 | undefined {
+    return this.bots?.position(id) ?? this.pose(id)?.position
+  }
+
+  private hint(text: string, level: 'info' | 'success' = 'info'): void {
+    this.bus.emit('ui:toast', { text, level, durationMs: 2600 })
+  }
+
+  /** Local inputs are requests. Core forwards them to the current authority. */
+  primary(): void {
+    const role = this.getRole(this.localId)
+    if (role === 'hider') {
+      const next = this.catalog.findIndex(prop => prop.id === this.propId) + 1
+      this.bus.emit('room:action', { type: 'morph', propId: this.catalog[next % this.catalog.length].id })
+    } else if (role === 'seeker' && this.state.phase === 'seeking' && this.localPose) {
+      if ((this.scanAt.get(this.localId) ?? 0) > this.time) return
+      // Fire carries the centre ray on the shared protocol. In prop hunt the
+      // host uses it only for the scanner and ignores the weapon selector.
+      this.bus.emit('room:action', { type: 'fire', weapon: 'c4', ...cameraRay(this.ctx, this.localPose) })
+    }
+  }
+
+  secondary(): void {
+    if (this.getRole(this.localId) !== 'hider') return
+    if (this.state.phase !== 'seeking') {
+      this.hint('搜寻开始后可吹哨，勇气值 +25')
+      return
+    }
+    const left = (this.whistleAt.get(this.localId) ?? 0) - this.time
+    if (left > 1e-6) {
+      this.hint('再等 ' + Math.ceil(left) + ' 秒就能吹哨')
+      return
+    }
+    // Self-tag from a hider is an unambiguous taunt on the frozen protocol.
+    this.bus.emit('room:action', { type: 'tag', targetId: this.localId })
+  }
+
+  interact(): void {
+    if (!this.playing) this.bus.emit('room:action', { type: 'start-round' })
+    else if (this.getRole(this.localId) === 'hider') this.togglePropLock()
+  }
+
+  handleAction(action: GameplayAction, actorId: string): void {
+    const session = this.ctx.network.getSession()
+    if (action.type === 'start-round' && session.isHost && !this.playing) {
+      this.startRound(actorId)
+      return
+    }
+    if (!this.playing) return
+    const role = this.getRole(actorId)
+    if (action.type === 'end-round' && session.isHost && actorId === session.localId) this.finish()
+    if (role === 'hider') {
+      if (action.type === 'morph' && actorId === session.localId) this.morph(action.propId)
+      if (action.type === 'tag' && action.targetId === actorId) this.whistle(actorId)
+    }
+    if (role !== 'seeker' || this.state.phase !== 'seeking') return
+    if (action.type === 'fire') this.scan(actorId, action)
+    if (action.type === 'tag') {
+      const pose = this.pose(actorId)
+      if (pose) this.scan(actorId, actorId === session.localId ? cameraRay(this.ctx, pose) : eyeRay(pose), action.targetId)
+    }
+  }
+
+  private startRound(actorId: string): void {
+    const players = [...participants(this.ctx)]
+    const solo = players.length === 1
+    const previous = players.indexOf(this.state.seekerIds[0])
+    const seeker = previous < 0 ? actorId : players[(previous + 1) % players.length]
+    const scores = { ...this.state.scores }
+    for (const id of players) if (!Object.hasOwn(scores, id)) scores[id] = 0
+    this.state = { ...lobby(scores), phase: 'hiding', timeLeft: 30, seekerIds: [seeker], soloBotsCount: solo ? 5 : 0 }
+    this.prepareRound()
+    this.changed()
+  }
+
+  private prepareRound(): void {
+    this.clearRound()
+    this.roster = participants(this.ctx)
+    if (this.state.soloBotsCount > 0) {
+      const count = this.state.soloBotsCount
+      this.roster = new Set(this.state.seekerIds)
+      for (let i = 0; i < count; i++) this.roster.add(botId(i))
+      const offline = this.ctx.network.getSession().status === 'offline'
+      this.bots = new SoloPropBots(this.ctx, this.vfx, this.catalog, count, offline ? this.round : 0)
+      this.bots.sync(this.state.caughtIds)
+    }
+    this.round++
+    this.ctx.sound.play('round-start')
+    if (this.getRole(this.localId) === 'hider') this.hint('30 秒躲藏 · 点击切换伪装，交互键锁定朝向')
+    this.updateBlindfold()
+  }
+
+  private beginSeeking(): void {
+    this.blindfold.hide()
+    this.ctx.sound.play('round-start')
+    if (this.getRole(this.localId) === 'seeker') {
+      this.hint(this.bots ? '在东方红广场和岳麓书院门前找出 5 件伪装道具' : '开始搜寻！点击扫描 16 米内的可疑道具')
+    } else if (this.getRole(this.localId) === 'hider') this.hint('搜寻开始！按 R 吹哨可获得 25 点勇气值')
+  }
+
+  private updateBlindfold(): void {
+    if (this.state.phase === 'hiding' && this.getRole(this.localId) === 'seeker') this.blindfold.show(this.state.timeLeft)
+    else this.blindfold.hide()
+  }
+
+  private morph(propId: string | null): void {
+    if (propId !== null && !this.catalog.some(item => item.id === propId)) return
+    if (this.propId === propId) return
+    // Core's avatar:morph handler both sets the avatar and retains the ID in
+    // the next outgoing pose. Do not change the host's model for a guest.
+    this.bus.emit('avatar:morph', propId)
+    this.localMorphed(propId)
+  }
+
+  localMorphed(propId: string | null): void {
+    if (this.propId === propId) return
+    this.propId = propId
+    if (propId === null) this.unlockFacing()
+    if (!this.playing || this.getRole(this.localId) !== 'hider') return
+    this.poof(this.localPose?.position)
+  }
+
+  private poof(position?: Vec3): void {
+    if (position) this.vfx.burst(position, 'stars')
+    playCue(this.ctx.sound, 'prop-morph', position)
+  }
+
+  private togglePropLock(): void {
+    if (this.lockedYaw !== undefined) {
+      this.unlockFacing()
+      this.hint('已解除朝向锁定')
+      return
+    }
+    if (!this.propId) {
+      this.hint('先选择一件伪装道具')
+      return
+    }
+    this.lockedYaw = this.localPose?.yaw ?? 0
+    this.restoreFirstPerson = this.ctx.avatar.getCameraMode() === 'first-person'
+    if (this.restoreFirstPerson) this.bus.emit('ui:settings', { cameraMode: 'third-person' })
+    this.hint('朝向已锁定 · 可自由环视')
+  }
+
+  private unlockFacing(): void {
+    this.lockedYaw = undefined
+    if (this.restoreFirstPerson) this.bus.emit('ui:settings', { cameraMode: 'first-person' })
+    this.restoreFirstPerson = false
+  }
+
+  private points(id: string, delta: number): void {
+    const current = Object.hasOwn(this.state.scores, id) ? this.state.scores[id] : 0
+    this.state.scores = { ...this.state.scores, [id]: current + delta }
+  }
+
+  private whistle(actorId: string): void {
+    if (this.state.phase !== 'seeking' || (this.whistleAt.get(actorId) ?? 0) > this.time + 1e-6) return
+    this.whistleAt.set(actorId, this.time + 6)
+    if (!this.ctx.network.getSession().isHost) return
+    this.points(actorId, 25)
+    this.whistleEffect(actorId)
+    this.changed()
+  }
+
+  private whistleEffect(actorId: string): void {
+    const at = this.position(actorId)
+    playCue(this.ctx.sound, 'whistle', at)
+    if (at) this.vfx.burst(at, 'notes')
+    if (actorId === this.localId) this.hint('哨声嘹亮 · 勇气值 +25', 'success')
+  }
+
+  private scan(actorId: string, aim: Aim, requested?: string): void {
+    if ((this.scanAt.get(actorId) ?? 0) > this.time + 1e-6) return
+    const candidates = new Map<string, AvatarPoseState | undefined>()
+    for (const id of this.roster) {
+      if (this.getRole(id) === 'hider') candidates.set(id, this.pose(id))
+    }
+    const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog)
+    if (!targetId || (requested !== undefined && requested !== targetId)) {
+      this.scanAt.set(actorId, this.time + 1.2)
+      playCue(this.ctx.sound, 'tag-miss', aim.origin)
+      if (actorId === this.localId) this.hint('未发现目标 · 扫描冷却 1.2 秒')
+      return
+    }
+    if (!this.ctx.network.getSession().isHost) return
+    this.state.caughtIds.push(targetId)
+    this.points(actorId, 100)
+    this.catchEffect(targetId)
+    if (this.hidersRemain()) this.changed()
+    else this.finish()
+  }
+
+  private catchEffect(id: string): void {
+    const at = this.position(id)
+    if (at) this.vfx.burst(at, 'confetti', 1.74)
+    playCue(this.ctx.sound, 'tag-hit', at)
+    this.bots?.sync(this.state.caughtIds)
+    if (id === this.localId) {
+      this.morph(null)
+      this.hint('被发现了！现在可以观战')
+    } else if (this.state.seekerIds.includes(this.localId)) {
+      this.hint('发现伪装 · +100', 'success')
+    }
+  }
+
+  private hidersRemain(): boolean {
+    for (const id of this.roster) if (this.getRole(id) === 'hider') return true
+    return false
+  }
+
+  private finish(): void {
+    this.state.winner = this.hidersRemain() ? 'hiders' : 'seekers'
+    this.state.phase = 'round-end'
+    this.state.timeLeft = 0
+    this.announceWinner()
+    this.changed()
+  }
+
+  private announceWinner(): void {
+    this.blindfold.hide()
+    this.unlockFacing()
+    this.morph(null)
+    this.bots?.dispose()
+    this.bots = undefined
+    playCue(this.ctx.sound, 'round-win')
+    this.hint((this.state.winner === 'hiders' ? '躲藏者' : '搜寻者') + '获胜！按交互键再来一局', 'success')
+  }
+
+  applyState(next: HideSeekState): void {
+    const old = this.state
+    const wasPlaying = this.playing
+    this.state = copyState(next)
+    if (next.phase === 'lobby') {
+      if (old.phase !== 'lobby') this.clearRound()
+      return
+    }
+    if (this.playing && (!wasPlaying || (next.phase === 'hiding' && old.phase === 'seeking') || next.soloBotsCount !== old.soloBotsCount)) {
+      this.prepareRound()
+      return
+    }
+    if (this.playing && !this.bots) {
+      this.roster = participants(this.ctx)
+      if (next.seekerIds.includes(this.localId)) this.morph(null)
+    }
+    if (wasPlaying) {
+      for (const id of next.caughtIds) if (!old.caughtIds.includes(id)) this.catchEffect(id)
+      for (const [id, score] of Object.entries(next.scores)) {
+        if (!next.seekerIds.includes(id) && score - (old.scores[id] ?? 0) === 25) {
+          this.whistleAt.set(id, this.time + 6)
+          this.whistleEffect(id)
+        }
+      }
+    }
+    if (next.phase === 'seeking' && old.phase === 'hiding') this.beginSeeking()
+    if (next.phase === 'round-end' && old.phase !== 'round-end') this.announceWinner()
+    this.updateBlindfold()
+  }
+
+  removeActor(id: string): void {
+    this.whistleAt.delete(id)
+    this.scanAt.delete(id)
+    this.remoteMorph.delete(id)
+    const wasPresent = this.roster.delete(id)
+    if (!this.playing || !this.ctx.network.getSession().isHost) return
+    // The peer-left callback can precede election. The new authority must
+    // still replace a departed seeker after its local roster dropped the ID.
+    if (this.state.seekerIds.includes(id)) {
+      const remaining = [...this.roster].filter(peer => this.getRole(peer) === 'hider')
+      if (remaining.length < 2 || this.bots) {
+        this.finish()
+        return
+      }
+      this.state.seekerIds = [remaining.sort()[0]]
+      if (this.state.seekerIds[0] === this.localId) this.morph(null)
+      this.updateBlindfold()
+      this.changed()
+    } else if (wasPresent && !this.hidersRemain()) this.finish()
+  }
+
+  sessionChanged(session: NetworkSession): void {
+    if (!this.playing) return
+    const peers = new Set([session.localId, ...session.peerIds])
+    if (!this.bots) {
+      for (const id of this.roster) if (!peers.has(id)) this.roster.delete(id)
+      for (const id of peers) this.roster.add(id)
+    }
+    if (session.isHost) {
+      for (const id of this.state.seekerIds) if (!peers.has(id)) this.removeActor(id)
+      if (this.playing && !this.hidersRemain()) this.finish()
+    }
+  }
+
+  update(dt: number, pose: AvatarPoseState): void {
+    this.time += dt
+    this.localPose = pose
+    this.vfx.update(dt)
+    if (!this.playing) return
+    const isHider = this.getRole(this.localId) === 'hider'
+    if (!isHider && (this.propId !== null || pose.morphedPropId !== null)) {
+      this.bus.emit('avatar:morph', null)
+      pose.morphedPropId = null
+    }
+    if (this.lockedYaw !== undefined && isHider) {
+      // Camera follow already ran. Pin the visible prop and the outgoing pose,
+      // leaving controls free to orbit without rotating the disguise.
+      pose.yaw = this.lockedYaw
+      this.ctx.avatar.updateLocal(pose, 0)
+    }
+    for (const player of this.ctx.network.getRemotePlayers()) {
+      if (this.getRole(player.peerId) !== 'hider') continue
+      const prop = player.pose.morphedPropId
+      if ((this.remoteMorph.get(player.peerId) ?? null) !== prop) {
+        this.poof(player.pose.position)
+        this.remoteMorph.set(player.peerId, prop)
+      }
+    }
+
+    const host = this.ctx.network.getSession().isHost
+    const remaining = this.state.timeLeft - dt
+    const lastSecond = Math.ceil(this.state.timeLeft)
+    this.state.timeLeft = Math.max(0, remaining)
+    if (this.state.phase === 'seeking') this.bots?.update(dt)
+    if (!host) {
+      this.updateBlindfold()
+      return
+    }
+    let phaseChanged = false
+    if (this.state.phase === 'hiding' && remaining <= 1e-6) {
+      this.state.phase = 'seeking'
+      this.state.timeLeft = Math.max(0, 180 + Math.min(0, remaining))
+      this.beginSeeking()
+      phaseChanged = true
+    }
+    if (this.state.phase === 'seeking' && this.state.timeLeft <= 1e-6) {
+      this.finish()
+      return
+    }
+    this.updateBlindfold()
+    if (phaseChanged || lastSecond !== Math.ceil(this.state.timeLeft)) this.changed()
+  }
+
+  private clearRound(): void {
+    this.blindfold.hide()
+    this.unlockFacing()
+    this.morph(null)
+    this.bots?.dispose()
+    this.bots = undefined
+    this.vfx.clear()
+    this.roster.clear()
+    this.whistleAt.clear()
+    this.scanAt.clear()
+    this.remoteMorph.clear()
+  }
+
+  dispose(): void {
+    this.clearRound()
+    this.vfx.dispose()
+    this.blindfold.dispose()
+  }
+}
