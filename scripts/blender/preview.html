@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>HNU campus render check</title>
+<style>body { margin: 0; overflow: hidden } canvas { display: block }</style>
+<canvas></canvas>
+<script type="module">
+  import * as THREE from 'three'
+  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+  import { EventBus } from '../../src/core/EventBus.ts'
+  import { QUALITY_CONFIG } from '../../src/core/QualityConfig.ts'
+  import { createWorldSystem } from '../../src/world/index.ts'
+  import { disposeTree } from '../../src/world/presentation.ts'
+
+  const bus = new EventBus()
+  const world = createWorldSystem(bus)
+  const renderer = new THREE.WebGLRenderer({
+    canvas: document.querySelector('canvas'), antialias: true, preserveDrawingBuffer: true,
+  })
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .05, 400)
+  // Establish the renderer's persistent PBR lookup texture before the world loads.
+  const sample = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  sample.position.z = -3
+  scene.add(sample)
+  renderer.render(scene, camera)
+  sample.removeFromParent()
+  sample.geometry.dispose()
+  sample.material.dispose()
+  const baseline = { ...renderer.info.memory }
+  const events = []
+  bus.on('app:error', e => console.error(e.message))
+  await world.init(scene, renderer)
+  await world.loadInitialChunks(fraction => events.push(fraction))
+  const landmarks = world.getLandmarks()
+  const images = new Set()
+  scene.traverse(m => { if (m.material?.map) images.add(m.material.map.image) })
+
+  function render(id, tod = 'noon', tier = 'medium', pitch = 0) {
+    const { position, lookAt } = landmarks.find(item => item.id === id)
+    const direction = new THREE.Vector3(...lookAt).sub(new THREE.Vector3(...position))
+    direction.y = 0
+    direction.normalize()
+    camera.position.fromArray(position).addScaledVector(direction, -4)
+    camera.position.y += 2.2
+    camera.aspect = innerWidth / innerHeight
+    camera.far = QUALITY_CONFIG[tier].viewDistance
+    camera.updateProjectionMatrix()
+    camera.lookAt(camera.position.clone().add(direction).add(new THREE.Vector3(0, pitch, 0)))
+    renderer.setSize(innerWidth, innerHeight)
+    renderer.shadowMap.enabled = QUALITY_CONFIG[tier].shadows
+    bus.emit('physics:teleported', position)
+    world.setQuality(tier)
+    world.setTimeOfDay(tod)
+    world.update(1.8)
+    renderer.render(scene, camera)
+    const { calls, triangles } = renderer.info.render
+    return { id, tod, tier, calls, triangles, gl: renderer.getContext().getError() }
+  }
+
+  async function renderProps() {
+    const props = new THREE.Scene()
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    const stage = new THREE.OrthographicCamera(-5, 5, 2.875, -2.875, .02, 80)
+    stage.position.set(0, 4.8, 13)
+    stage.lookAt(0, .9, 0)
+    props.background = new THREE.Color(0xd2e4ff)
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(36, .1, 36),
+      new THREE.MeshStandardMaterial({ color: 0xe0e6f0 }))
+    floor.position.y = -.064
+    floor.receiveShadow = true
+    const key = new THREE.DirectionalLight(0xfff5d9, 2.7)
+    key.position.set(4, 8, 3)
+    key.castShadow = true
+    key.shadow.mapSize.setScalar(1024)
+    props.add(floor, new THREE.HemisphereLight(0xe2f0ff, 0xbacade, 1.85), key)
+    const placements = {
+      bike: [-2.98, 0, 1.45, .45], bench: [2.45, 0, 1.5, -.58],
+      planter: [-1.7, 0, -1.55, -.37], stall: [1.28, 0, -1.62, .51],
+    }
+    for (const prop of world.getPropCatalog().filter(item => item.url)) {
+      const asset = await loader.loadAsync(import.meta.env.BASE_URL + prop.url)
+      const [x, y, z, rotation] = placements[prop.id]
+      asset.scene.position.set(x, y, z)
+      asset.scene.rotation.y = rotation
+      asset.scene.traverse(m => {
+        if (m.isMesh) m.castShadow = m.receiveShadow = true
+      })
+      props.add(asset.scene)
+    }
+    renderer.toneMappingExposure = 1.04
+    renderer.shadowMap.enabled = true
+    renderer.setSize(innerWidth, innerHeight)
+    renderer.render(props, stage)
+    const { calls, triangles } = renderer.info.render
+    key.dispose()
+    disposeTree(props)
+    return { calls, triangles, gl: renderer.getContext().getError() }
+  }
+
+  function destroy() {
+    world.dispose()
+    const afterWorld = { ...renderer.info.memory }
+    renderer.dispose()
+    return { children: scene.children.length, baseline, afterWorld, afterRenderer: { ...renderer.info.memory } }
+  }
+  window.qa = {
+    ids: landmarks.map(item => item.id), events, imageSizes: [...images].map(i => [i.width, i.height]),
+    render, renderProps, destroy,
+  }
+  render('dongfanghong_square')
+</script>
+</html>

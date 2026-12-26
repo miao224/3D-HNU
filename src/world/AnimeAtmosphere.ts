@@ -1,0 +1,194 @@
+import {
+  BackSide, Color, DirectionalLight, Fog, HemisphereLight, Mesh, ShaderMaterial,
+  SphereGeometry, Vector3,
+} from 'three'
+import type { Scene, WebGLRenderer } from 'three'
+import { QUALITY_CONFIG } from '../core/QualityConfig'
+import type { QualityTier, TimeOfDay, Vec3 } from '../types/world'
+import { skyFragment, skyVertex } from './sky'
+
+interface Preset {
+  zenith: number
+  horizon: number
+  cloudLight: number
+  cloudShade: number
+  discColor: number
+  sun: number
+  skyFill: number
+  ground: number
+  direction: Vec3
+  sunIntensity: number
+  hemiIntensity: number
+  exposure: number
+  stars: number
+  visibility: number
+}
+
+export const ATMOSPHERE_PRESETS: Record<TimeOfDay, Preset> = {
+  morning: {
+    zenith: 0x419ef3, horizon: 0xffe4cc, cloudLight: 0xfff6e3, cloudShade: 0xedc0b0,
+    discColor: 0xffdfac, sun: 0xffddad, skyFill: 0xfff5ed, ground: 0x9eafbe,
+    direction: [1, .58, -.28], sunIntensity: 2.45, hemiIntensity: 1.94,
+    exposure: 1.02, stars: 0, visibility: .85,
+  },
+  noon: {
+    zenith: 0x0567d8, horizon: 0xa9eaff, cloudLight: 0xfffdfb, cloudShade: 0x9ac6f8,
+    discColor: 0xfff5d7, sun: 0xfff1d9, skyFill: 0xe2f5ff, ground: 0xbbbfdc,
+    direction: [.53, 1, -.45], sunIntensity: 2.79, hemiIntensity: 2.17,
+    exposure: 1.08, stars: 0, visibility: .98,
+  },
+  sunset: {
+    zenith: 0x6466c7, horizon: 0xffb18a, cloudLight: 0xffdac3, cloudShade: 0xae79a0,
+    discColor: 0xff9646, sun: 0xffb161, skyFill: 0xffdddf, ground: 0x9586ae,
+    direction: [-1, .24, .18], sunIntensity: 3.14, hemiIntensity: 1.48,
+    exposure: .99, stars: .06, visibility: .78,
+  },
+  night: {
+    zenith: 0x08133a, horizon: 0x334a7a, cloudLight: 0x6479a3, cloudShade: 0x2a3762,
+    discColor: 0x8dadf1, sun: 0x9fbaff, skyFill: 0x9ab3f3, ground: 0x837590,
+    direction: [-.69, .59, -.86], sunIntensity: .73, hemiIntensity: .91,
+    exposure: .78, stars: 1, visibility: .67,
+  },
+}
+
+const colorKeys = ['zenith', 'horizon', 'cloudLight', 'cloudShade', 'discColor', 'sun', 'skyFill', 'ground'] as const
+const scalarKeys = ['sunIntensity', 'hemiIntensity', 'exposure', 'stars', 'visibility'] as const
+
+function state(preset: Preset) {
+  const colors = {
+    zenith: new Color(), horizon: new Color(), cloudLight: new Color(), cloudShade: new Color(),
+    discColor: new Color(), sun: new Color(), skyFill: new Color(), ground: new Color(),
+  }
+  for (const key of colorKeys) colors[key].setHex(preset[key])
+  return { ...preset, ...colors, direction: new Vector3(...preset.direction).normalize() }
+}
+
+/** Interpolate in linear light, including when a new room snapshot interrupts a transition. */
+export class AnimeAtmosphere {
+  private readonly current = state(ATMOSPHERE_PRESETS.noon)
+  private readonly sun = new DirectionalLight()
+  private readonly fill = new HemisphereLight()
+  private readonly fog = new Fog(0xffffff, 40, 400)
+  private readonly sky = new Mesh(new SphereGeometry(1, 36, 18), new ShaderMaterial({
+    side: BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    vertexShader: skyVertex,
+    fragmentShader: skyFragment,
+    uniforms: {
+      zenith: { value: this.current.zenith }, horizon: { value: this.current.horizon },
+      cloudLight: { value: this.current.cloudLight }, cloudShade: { value: this.current.cloudShade },
+      discColor: { value: this.current.discColor }, sunDirection: { value: this.current.direction },
+      stars: { value: 0 }, time: { value: 0 }, detail: { value: 1 },
+    },
+  }))
+  private start = state(ATMOSPHERE_PRESETS.noon)
+  private end = state(ATMOSPHERE_PRESETS.noon)
+  private target: TimeOfDay = 'noon'
+  private transition = 1
+  private quality: QualityTier = 'medium'
+  private scene?: Scene
+  private renderer?: WebGLRenderer
+  private previousFog: Scene['fog'] = null
+  private previousExposure = 1
+
+  init(scene: Scene, renderer: WebGLRenderer): void {
+    this.scene = scene
+    this.renderer = renderer
+    this.previousExposure = renderer.toneMappingExposure
+    this.previousFog = scene.fog
+    scene.fog = this.fog
+    this.sky.name = 'Campus sky'
+    this.sky.frustumCulled = false
+    this.sky.renderOrder = 1000 // shade the unoccluded sky after opaque surfaces
+    this.sun.name = 'Campus sun'
+    this.sun.shadow.bias = -.00016
+    this.sun.shadow.normalBias = .038
+    this.sun.shadow.radius = 1.65
+    scene.add(this.sky, this.sun, this.sun.target, this.fill)
+    this.setQuality(this.quality)
+    this.apply()
+  }
+
+  setQuality(tier: QualityTier): void {
+    this.quality = tier
+    const { shadows, shadowMapSize } = QUALITY_CONFIG[tier]
+    const shadow = this.sun.shadow
+    if (shadow.map && (!shadows || shadow.mapSize.width !== shadowMapSize)) {
+      shadow.map.dispose()
+      shadow.map = null
+    }
+    this.sun.castShadow = shadows
+    shadow.mapSize.set(shadowMapSize, shadowMapSize)
+    const extent = tier === 'high' ? 48 : 32
+    Object.assign(shadow.camera, {
+      left: -extent, right: extent, bottom: -extent, top: extent, near: .5, far: 240,
+    })
+    shadow.camera.updateProjectionMatrix()
+    this.sky.material.uniforms.detail.value = { low: 0, medium: 1, high: 2 }[tier]
+    this.apply()
+  }
+
+  setTimeOfDay(tod: TimeOfDay): void {
+    if (tod === this.target) return
+    this.target = tod
+    this.transition = 0
+    for (const key of colorKeys) this.start[key].copy(this.current[key])
+    for (const key of scalarKeys) this.start[key] = this.current[key]
+    this.start.direction.copy(this.current.direction)
+    this.end = state(ATMOSPHERE_PRESETS[tod])
+  }
+
+  /** The player may be a kilometre from the square. Keep the shadow frustum local. */
+  follow([x, y, z]: Vec3): void {
+    const focus = this.sun.target.position
+    if (Math.abs(focus.x - x) < 1 && Math.abs(focus.z - z) < 1 && Math.abs(focus.y - y) < 1) return
+    focus.set(Math.round(x), Math.round(y), Math.round(z))
+    this.sun.position.copy(focus).addScaledVector(this.current.direction, 120)
+  }
+
+  update(dt: number): void {
+    this.sky.material.uniforms.time.value += dt
+    if (this.transition === 1) return
+    this.transition = Math.min(1, this.transition + dt / 1.6)
+    const t = this.transition ** 2 * (3 - 2 * this.transition)
+    for (const key of colorKeys) this.current[key].lerpColors(this.start[key], this.end[key], t)
+    for (const key of scalarKeys) this.current[key] = this.start[key] + (this.end[key] - this.start[key]) * t
+    this.current.direction.lerpVectors(this.start.direction, this.end.direction, t).normalize()
+    this.apply()
+  }
+
+  get evening(): number {
+    return Math.min(1, this.current.stars * 2.4)
+  }
+
+  dispose(): void {
+    this.sky.removeFromParent()
+    this.sun.removeFromParent()
+    this.sun.target.removeFromParent()
+    this.fill.removeFromParent()
+    this.sky.geometry.dispose()
+    this.sky.material.dispose()
+    this.sun.dispose()
+    this.fill.dispose()
+    if (this.scene?.fog === this.fog) this.scene.fog = this.previousFog
+    if (this.renderer) this.renderer.toneMappingExposure = this.previousExposure
+    this.scene = undefined
+    this.renderer = undefined
+  }
+
+  private apply(): void {
+    const preset = this.current
+    this.sky.material.uniforms.stars.value = preset.stars
+    this.sun.color.copy(preset.sun)
+    this.sun.intensity = preset.sunIntensity
+    this.sun.position.copy(this.sun.target.position).addScaledVector(preset.direction, 120)
+    this.fill.color.copy(preset.skyFill)
+    this.fill.groundColor.copy(preset.ground)
+    this.fill.intensity = preset.hemiIntensity
+    this.fog.color.copy(preset.horizon)
+    this.fog.far = QUALITY_CONFIG[this.quality].viewDistance * preset.visibility
+    this.fog.near = this.fog.far * .13
+    if (this.renderer) this.renderer.toneMappingExposure = preset.exposure
+  }
+}

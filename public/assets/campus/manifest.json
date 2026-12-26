@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "origin": [
+    -549.25,
+    329,
+    0.11999999731779099
+  ],
+  "chunks": [
+    {
+      "id": "dongfanghong",
+      "name": "东方红广场与书院牌坊",
+      "url": "assets/campus/chunk_dongfanghong.glb",
+      "center": [
+        540.592,
+        23.377,
+        -32.064
+      ],
+      "radius": 756,
+      "priority": 3
+    },
+    {
+      "id": "yuelu_gate",
+      "name": "岳麓书院与自卑亭",
+      "url": "assets/campus/chunk_yuelu_gate.glb",
+      "center": [
+        -167.616,
+        24.026,
+        -102.678
+      ],
+      "radius": 295,
+      "priority": 2
+    },
+    {
+      "id": "south_landmarks",
+      "name": "南校区与岳麓山",
+      "url": "assets/campus/chunk_south_landmarks.glb",
+      "center": [
+        -261.897,
+        82.563,
+        -31.271
+      ],
+      "radius": 681,
+      "priority": 1
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "dongfanghong_square",
+      "name": "东方红广场",
+      "subtitle": "向西望向纪念台与岳麓山",
+      "position": [
+        20.5,
+        0.024,
+        -0.5
+      ],
+      "lookAt": [
+        0,
+        5.8,
+        0
+      ],
+      "chunkId": "dongfanghong"
+    },
+    {
+      "id": "yuelu_gate",
+      "name": "岳麓书院",
+      "subtitle": "千年学府 · 头门外坪",
+      "position": [
+        -187,
+        3.532,
+        -85
+      ],
+      "lookAt": [
+        -199.4,
+        6.1,
+        -88.5
+      ],
+      "chunkId": "yuelu_gate"
+    },
+    {
+      "id": "school_arch",
+      "name": "书院牌坊",
+      "subtitle": "牌楼路东端 · 湘江畔",
+      "position": [
+        975,
+        -15.514,
+        53
+      ],
+      "lookAt": [
+        987.47,
+        -12.8,
+        54.03
+      ],
+      "chunkId": "dongfanghong"
+    },
+    {
+      "id": "south_campus_lawn",
+      "name": "南校区草坪",
+      "subtitle": "校一楼前 · 香樟树下",
+      "position": [
+        37,
+        -0.172,
+        37
+      ],
+      "lookAt": [
+        14,
+        7,
+        65
+      ],
+      "chunkId": "south_landmarks"
+    },
+    {
+      "id": "grand_auditorium",
+      "name": "大礼堂",
+      "subtitle": "重檐歇山 · 西门石阶",
+      "position": [
+        -185,
+        3.492,
+        -70
+      ],
+      "lookAt": [
+        -132,
+        10,
+        -70
+      ],
+      "chunkId": "south_landmarks"
+    },
+    {
+      "id": "name_stone",
+      "name": "湖南大学校碑",
+      "subtitle": "校名石刻与旧馆遗柱",
+      "position": [
+        891,
+        -11.56,
+        74
+      ],
+      "lookAt": [
+        876.8,
+        -9,
+        74
+      ],
+      "chunkId": "dongfanghong"
+    },
+    {
+      "id": "zibei_pavilion",
+      "name": "自卑亭",
+      "subtitle": "行远自迩 · 登高自卑",
+      "position": [
+        83,
+        -0.945,
+        -15
+      ],
+      "lookAt": [
+        77.6,
+        1,
+        -14.65
+      ],
+      "chunkId": "yuelu_gate"
+    },
+    {
+      "id": "main_library",
+      "name": "图书馆总馆",
+      "subtitle": "三开间门廊与临街阅览室",
+      "position": [
+        46,
+        -0.017,
+        -29
+      ],
+      "lookAt": [
+        46,
+        11,
+        -82
+      ],
+      "chunkId": "south_landmarks"
+    },
+    {
+      "id": "red_hall",
+      "name": "校一办公楼",
+      "subtitle": "红楼北庭 · 实事求是",
+      "position": [
+        15,
+        0.007,
+        37
+      ],
+      "lookAt": [
+        14.25,
+        5,
+        64
+      ],
+      "chunkId": "south_landmarks"
+    },
+    {
+      "id": "fulin_hall",
+      "name": "复临舍",
+      "subtitle": "复临舍北庭 · 红砖与玻璃幕墙",
+      "position": [
+        139,
+        -2.172,
+        116
+      ],
+      "lookAt": [
+        137,
+        4,
+        134
+      ],
+      "chunkId": "south_landmarks"
+    }
+  ],
+  "destructibles": [
+    {
+      "id": "square_kiosk",
+      "name": "广场纪念岗亭",
+      "landmarkId": "dongfanghong_square",
+      "position": [
+        25,
+        1.529,
+        11
+      ],
+      "size": [
+        3.2,
+        3,
+        2.8
+      ],
+      "maxHp": 90,
+      "shardCount": 20,
+      "colorHex": "#C55742"
+    },
+    {
+      "id": "campus_board",
+      "name": "湖大文化宣传墙",
+      "landmarkId": "dongfanghong_square",
+      "position": [
+        24,
+        1.279,
+        -12
+      ],
+      "size": [
+        1,
+        2.5,
+        5
+      ],
+      "maxHp": 105,
+      "shardCount": 22,
+      "colorHex": "#CA905F"
+    },
+    {
+      "id": "night_stall",
+      "name": "麓山夜摊美食车",
+      "landmarkId": "school_arch",
+      "position": [
+        974,
+        -14.092,
+        46
+      ],
+      "size": [
+        2.2,
+        2.52,
+        1.4
+      ],
+      "maxHp": 70,
+      "shardCount": 15,
+      "colorHex": "#F29A40"
+    },
+    {
+      "id": "annex",
+      "name": "旧实验副楼",
+      "landmarkId": "name_stone",
+      "position": [
+        902,
+        -9.516,
+        87
+      ],
+      "size": [
+        5,
+        4.6,
+        4
+      ],
+      "maxHp": 165,
+      "shardCount": 34,
+      "colorHex": "#B6745D"
+    },
+    {
+      "id": "rest_pavilion",
+      "name": "书院前坪休憩亭",
+      "landmarkId": "yuelu_gate",
+      "position": [
+        -186,
+        5.079,
+        -100
+      ],
+      "size": [
+        3.6,
+        3.5,
+        3.6
+      ],
+      "maxHp": 125,
+      "shardCount": 27,
+      "colorHex": "#735544"
+    },
+    {
+      "id": "cycle_shelter",
+      "name": "单车停放棚",
+      "landmarkId": "yuelu_gate",
+      "position": [
+        -179,
+        4.718,
+        -77
+      ],
+      "size": [
+        4.5,
+        2.6,
+        2.2
+      ],
+      "maxHp": 85,
+      "shardCount": 18,
+      "colorHex": "#4C8F94"
+    }
+  ],
+  "propCatalog": [
+    {
+      "id": "bike",
+      "name": "校园单车",
+      "url": "assets/props/prop_bike.glb",
+      "fallbackShape": "bike",
+      "scale": 1,
+      "colliderSize": [
+        1.871,
+        1.158,
+        0.624
+      ]
+    },
+    {
+      "id": "bench",
+      "name": "后湖长椅",
+      "url": "assets/props/prop_bench.glb",
+      "fallbackShape": "bench",
+      "scale": 1,
+      "colliderSize": [
+        1.916,
+        0.941,
+        0.617
+      ]
+    },
+    {
+      "id": "stall",
+      "name": "长沙米粉摊",
+      "url": "assets/props/prop_stall.glb",
+      "fallbackShape": "stall",
+      "scale": 1,
+      "colliderSize": [
+        2.203,
+        2.515,
+        1.4
+      ]
+    },
+    {
+      "id": "planter",
+      "name": "兰芷路花箱",
+      "url": "assets/props/prop_planter.glb",
+      "fallbackShape": "planter",
+      "scale": 1,
+      "colliderSize": [
+        1.276,
+        1.836,
+        1.305
+      ]
+    },
+    {
+      "id": "trashbin",
+      "name": "分类垃圾桶",
+      "fallbackShape": "trashbin",
+      "scale": 1,
+      "colliderSize": [
+        0.63,
+        1.06,
+        0.54
+      ]
+    },
+    {
+      "id": "cone",
+      "name": "校园路锥",
+      "fallbackShape": "cone",
+      "scale": 1,
+      "colliderSize": [
+        0.44,
+        0.74,
+        0.44
+      ]
+    }
+  ]
+}

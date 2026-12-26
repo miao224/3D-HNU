@@ -1,0 +1,304 @@
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  BoxGeometry, DirectionalLight, Fog, Group, HemisphereLight, InstancedMesh,
+  Matrix4, Mesh, MeshStandardMaterial, Raycaster, Scene, ShaderMaterial, Texture, Vector3,
+} from 'three'
+import type { WebGLRenderer } from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { EventBus } from '../core/EventBus'
+import { QUALITY_CONFIG } from '../core/QualityConfig'
+import type { CampusChunkManifest, TimeOfDay } from '../types/world'
+import { AnimeAtmosphere, ATMOSPHERE_PRESETS } from './AnimeAtmosphere'
+import { CampusLoader, FALLBACK_MANIFEST, validateManifest } from './CampusLoader'
+import { createWorldSystem } from './index'
+import { LandmarkMarkers } from './LandmarkMarkers'
+import { assetURL, manifestURL } from './manifest'
+import { CampusPresentation, disposeTree } from './presentation'
+
+const campus = validateManifest(JSON.parse(readFileSync('public/assets/campus/manifest.json', 'utf8')))
+const renderer = () => ({ toneMappingExposure: .9 } as WebGLRenderer)
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('campus manifest', () => {
+  it('ships a square-centred campus with three ordered chunks and the full catalogue', () => {
+    expect(campus.origin.slice(0, 2)).toEqual([-549.25, 329])
+    expect(campus.origin[2]).toBeCloseTo(.12)
+    expect(campus.chunks.map(c => c.id)).toEqual(['dongfanghong', 'yuelu_gate', 'south_landmarks'])
+    expect(campus.chunks.map(c => c.priority)).toEqual([3, 2, 1])
+    expect(campus.landmarks.map(p => p.id)).toEqual(expect.arrayContaining([
+      'dongfanghong_square', 'school_arch', 'south_campus_lawn', 'yuelu_gate', 'grand_auditorium',
+    ]))
+    expect(campus.destructibles).toHaveLength(6)
+    expect(campus.propCatalog.map(p => p.fallbackShape).sort()).toEqual(
+      ['bench', 'bike', 'cone', 'planter', 'stall', 'trashbin'])
+    expect(campus.propCatalog.filter(p => p.url)).toHaveLength(4)
+    expect(validateManifest(FALLBACK_MANIFEST)).toEqual(FALLBACK_MANIFEST)
+  })
+
+  it('resolves both site-relative and manifest-local references under nested hosting', () => {
+    for (const base of ['./', '/hnu/', '/hnu']) {
+      const url = manifestURL(base, 'https://example.test/hnu/index.html?room=demo')
+      expect(url.href).toBe('https://example.test/hnu/assets/campus/manifest.json')
+      for (const path of ['chunk.glb', './chunk.glb', 'assets/campus/chunk.glb', './assets/campus/chunk.glb']) {
+        expect(assetURL(path, url)).toBe('https://example.test/hnu/assets/campus/chunk.glb')
+      }
+      expect(assetURL('../props/bike.glb', url)).toBe('https://example.test/hnu/assets/props/bike.glb')
+    }
+  })
+
+  it('rejects bad numeric data, duplicate IDs, unsafe paths and broken references', () => {
+    const changes: Array<(data: CampusChunkManifest) => void> = [
+      m => { m.origin[2] = Infinity },
+      m => { m.chunks[0].url = 'data:text/html,test' },
+      m => { m.chunks.push(m.chunks[0]) },
+      m => { m.landmarks[0].chunkId = 'unknown' },
+      m => { m.landmarks[1].position[1] = NaN },
+      m => { m.destructibles[0].landmarkId = 'unknown' },
+      m => { m.destructibles[0].size[0] = 0 },
+      m => { m.destructibles[1].colorHex = 'orange' },
+      m => { m.destructibles[1].shardCount = 1.1 },
+      m => { m.propCatalog[0].scale = -1 },
+    ]
+    for (const change of changes) {
+      const data = structuredClone(campus)
+      change(data)
+      expect(() => validateManifest(data)).toThrow()
+    }
+  })
+})
+
+describe('daylight and wayfinding', () => {
+  it('keeps foliage, glass and stone distinct even if the glTF shares a material', () => {
+    const presentation = new CampusPresentation()
+    const root = new Group()
+    const common = new MeshStandardMaterial({ map: new Texture() })
+    const geometry = new BoxGeometry()
+    const make = (name: string) => {
+      const mesh = new Mesh(geometry, common)
+      mesh.name = name
+      root.add(mesh)
+      return mesh
+    }
+    const tree = make('F_Cedars')
+    const glass = make('B_Hall_Glow')
+    const wall = make('B_Hall')
+    const moreGlass = make('B_Office_Glow')
+    const textureDispose = vi.spyOn(common.map!, 'dispose')
+    const geometryDispose = vi.spyOn(geometry, 'dispose')
+    presentation.add(root)
+    presentation.setQuality('low')
+    presentation.update(1)
+    expect(glass.material).toBe(moreGlass.material)
+    expect(glass.material.emissiveIntensity).toBeGreaterThan(.5)
+    expect(wall.material.emissive.getHex()).toBe(0)
+    expect(wall.material.alphaTest).toBe(0)
+    expect(tree.material.alphaTest).toBeGreaterThan(.3)
+    expect(common.map!.anisotropy).toBe(1)
+    presentation.update(0)
+    expect(glass.material.emissiveIntensity).toBe(0)
+    presentation.dispose()
+    disposeTree(root)
+    expect(textureDispose).toHaveBeenCalledOnce()
+    expect(geometryDispose).toHaveBeenCalledOnce()
+  })
+
+  it('restores culled grove instances after moving back across the campus', () => {
+    const presentation = new CampusPresentation()
+    const root = new Group()
+    const trees = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 3)
+    trees.name = 'F_park_near_1'
+    const matrix = new Matrix4()
+    for (const [i, x] of [0, 20, 980].entries()) trees.setMatrixAt(i, matrix.makeTranslation(x, 0, 0))
+    root.add(trees)
+    presentation.add(root)
+    presentation.setQuality('low')
+    presentation.update(0)
+    expect(trees.count).toBe(2)
+    presentation.follow([975, -15, 53])
+    presentation.update(0)
+    expect(trees.count).toBe(1)
+    trees.getMatrixAt(0, matrix)
+    expect(matrix.elements[12]).toBe(980)
+    presentation.follow([0, 0, 0])
+    presentation.update(0)
+    expect(trees.count).toBe(2)
+    trees.getMatrixAt(0, matrix)
+    expect(matrix.elements[12]).toBe(0)
+    presentation.dispose()
+    disposeTree(root)
+  })
+
+  it('interpolates all four times, allows interruptions, and restores renderer state', () => {
+    const atmosphere = new AnimeAtmosphere()
+    const scene = new Scene()
+    const prior = new Fog(0x223344, 0, 60)
+    scene.fog = prior
+    const gl = renderer()
+    atmosphere.init(scene, gl)
+    const sky = scene.getObjectByName('Campus sky') as Mesh<never, ShaderMaterial>
+    const light = scene.getObjectByName('Campus sun') as DirectionalLight
+    const fill = scene.children.find(o => o instanceof HemisphereLight) as HemisphereLight
+    const start = gl.toneMappingExposure
+    atmosphere.setTimeOfDay('night')
+    atmosphere.update(.8)
+    expect(gl.toneMappingExposure).toBeCloseTo((start + ATMOSPHERE_PRESETS.night.exposure) / 2)
+    const before = light.color.clone()
+    atmosphere.setTimeOfDay('sunset')
+    atmosphere.update(0)
+    expect(light.color).toEqual(before)
+    for (const time of ['sunset', 'night', 'morning', 'noon'] as TimeOfDay[]) {
+      atmosphere.setTimeOfDay(time)
+      atmosphere.update(2)
+      const target = ATMOSPHERE_PRESETS[time]
+      expect(light.intensity).toBeCloseTo(target.sunIntensity)
+      expect(fill.intensity).toBeCloseTo(target.hemiIntensity)
+      expect(gl.toneMappingExposure).toBeCloseTo(target.exposure)
+      expect(sky.material.uniforms.stars.value).toBeCloseTo(target.stars)
+      expect(scene.fog.color.getHex()).toBe(target.horizon)
+      expect(atmosphere.evening).toBeCloseTo(Math.min(1, target.stars * 2.4))
+    }
+    atmosphere.follow([975, -15.5, 53])
+    expect(light.target.position.x).toBe(975)
+    expect(light.position.distanceTo(light.target.position)).toBeCloseTo(120)
+    for (const [detail, tier] of (['low', 'medium', 'high'] as const).entries()) {
+      atmosphere.setQuality(tier)
+      expect(light.shadow.mapSize.width).toBe(QUALITY_CONFIG[tier].shadowMapSize)
+      expect(light.castShadow).toBe(QUALITY_CONFIG[tier].shadows)
+      expect(sky.material.uniforms.detail.value).toBe(detail)
+      expect(scene.fog.far).toBeCloseTo(QUALITY_CONFIG[tier].viewDistance * ATMOSPHERE_PRESETS.noon.visibility)
+    }
+    atmosphere.dispose()
+    expect(scene.fog).toBe(prior)
+    expect(gl.toneMappingExposure).toBe(.9)
+    expect(scene.children).toHaveLength(0)
+  })
+
+  it('hides nearby beacons, fades them back in, and culls very distant ones', () => {
+    const markers = new LandmarkMarkers()
+    markers.setLandmarks(FALLBACK_MANIFEST.landmarks)
+    const beacon = markers.group.children[0]
+    const beam = beacon.children[0] as Mesh<never, ShaderMaterial>
+    const move = (distance: number) => {
+      markers.follow([distance, .024, 5])
+      markers.update(0)
+    }
+    move(12)
+    expect(beacon.visible).toBe(false)
+    move(13)
+    expect(beacon.visible).toBe(true)
+    const faint = beam.material.uniforms.alpha.value
+    move(36)
+    expect(beam.material.uniforms.alpha.value).toBeGreaterThan(faint)
+    move(250)
+    expect(beacon.visible).toBe(false)
+    markers.dispose()
+    expect(markers.group.children).toHaveLength(0)
+  })
+})
+
+function floor(id: string, x = 0) {
+  const scene = new Group()
+  const mesh = new Mesh(new BoxGeometry(12, 1, 12))
+  mesh.name = 'S_' + id
+  mesh.position.set(x, -.5, 5)
+  scene.add(mesh)
+  return { scene } as GLTF
+}
+
+describe('loading and teardown', () => {
+  it('streams highest priority first, reports monotonic progress and adds no fallback on success', async () => {
+    const manifest = structuredClone(campus)
+    manifest.chunks.reverse()
+    const fetchManifest = vi.fn().mockResolvedValue(Response.json(manifest))
+    vi.stubGlobal('fetch', fetchManifest)
+    const requests: string[] = []
+    const gltf = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async (url, onProgress) => {
+      requests.push(url)
+      onProgress?.({ loaded: 3, total: 4 } as ProgressEvent)
+      return floor('Loaded')
+    })
+    const loader = new CampusLoader(new EventBus())
+    const scene = new Scene()
+    loader.init(scene)
+    const progress: number[] = []
+    await loader.loadInitialChunks(p => progress.push(p))
+    await loader.loadInitialChunks(() => {})
+    expect(fetchManifest).toHaveBeenCalledOnce()
+    expect(gltf).toHaveBeenCalledTimes(3)
+    expect(requests).toEqual(campus.chunks.map(c => 'http://localhost/' + c.url))
+    expect(progress[0]).toBe(0)
+    expect(progress.at(-1)).toBe(1)
+    expect(progress).toEqual(progress.slice().sort((a, b) => a - b))
+    expect(scene.getObjectByName('S_FallbackPaving')).toBeUndefined()
+    expect(loader.getColliderMeshes()).toHaveLength(3)
+    expect(new Set(loader.getColliderMeshes().map(m => m.name)).size).toBe(3)
+    loader.dispose()
+    expect(scene.children).toHaveLength(0)
+  })
+
+  it('keeps good chunks when another fails and builds a walkable replacement at its destination', async () => {
+    const data = structuredClone(FALLBACK_MANIFEST)
+    data.chunks.push({ ...data.chunks[0], id: 'gate', url: 'gate.glb', priority: 0 })
+    data.landmarks.push({ ...data.landmarks[0], id: 'other', chunkId: 'gate', position: [160, 5.024, 5] })
+    data.destructibles = []
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(data)))
+    vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockResolvedValueOnce(floor('Loaded'))
+      .mockRejectedValueOnce(new Error('network'))
+    const bus = new EventBus()
+    const errors = vi.fn()
+    bus.on('app:error', errors)
+    const loader = new CampusLoader(bus)
+    const scene = new Scene()
+    loader.init(scene)
+    await loader.loadInitialChunks(() => {})
+    expect(errors).toHaveBeenCalledTimes(1)
+    expect(scene.getObjectByName('S_Loaded')).toBeDefined()
+    expect(scene.getObjectByName('S_FallbackPaving')).toBeDefined()
+    const ray = new Raycaster(new Vector3(160, 5.5, 5), new Vector3(0, -1, 0))
+    expect(ray.intersectObjects(loader.getColliderMeshes(), false)[0].point.y).toBeCloseTo(5.012)
+    loader.dispose()
+  })
+
+  it.each(['manifest', 'chunk'])('provides an offline scene on %s failure, then releases it', async failed => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      failed === 'manifest' ? new Response(null, { status: 503 }) : Response.json(campus)))
+    vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockRejectedValue(new Error('unavailable'))
+    const bus = new EventBus()
+    const scene = new Scene()
+    const world = createWorldSystem(bus)
+    await world.init(scene, renderer())
+    await world.loadInitialChunks(() => {})
+    bus.emit('physics:teleported', [0, .024, 5])
+    world.setTimeOfDay('night')
+    world.update(2)
+    expect(world.getLandmarks()).toEqual(FALLBACK_MANIFEST.landmarks)
+    expect(world.getPropCatalog()).toHaveLength(6)
+    expect(world.getDestructibleSpecs()).toHaveLength(2)
+    expect(world.getColliderMeshes().length).toBeGreaterThan(2)
+    expect(scene.getObjectByName('B_Lintel')).toBeDefined()
+    world.dispose()
+    world.dispose()
+    expect(scene.children).toHaveLength(0)
+    expect(world.getColliderMeshes()).toHaveLength(0)
+  })
+
+  it('ignores a response arriving after teardown', async () => {
+    let finish!: (response: Response) => void
+    vi.stubGlobal('fetch', () => new Promise<Response>(resolve => { finish = resolve }))
+    const scene = new Scene()
+    const loader = new CampusLoader(new EventBus())
+    loader.init(scene)
+    const pending = loader.loadInitialChunks(() => {})
+    loader.dispose()
+    finish(Response.json(campus))
+    await pending
+    expect(loader.getLandmarks()).toHaveLength(0)
+    expect(loader.getColliderMeshes()).toHaveLength(0)
+    expect(scene.children).toHaveLength(0)
+  })
+})
