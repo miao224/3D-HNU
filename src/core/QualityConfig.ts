@@ -1,0 +1,37 @@
+import type { QualityTier } from '../types/world'
+
+export interface QualityConfig {
+  maxPixelRatio: number
+  shadows: boolean
+  shadowMapSize: number
+  viewDistance: number
+}
+
+export const QUALITY_CONFIG = {
+  low:    { maxPixelRatio: 1,   shadows: false, shadowMapSize: 512,  viewDistance: 220 },
+  medium: { maxPixelRatio: 1.5, shadows: true,  shadowMapSize: 1024, viewDistance: 400 },
+  high:   { maxPixelRatio: 2,   shadows: true,  shadowMapSize: 2048, viewDistance: 700 },
+} as const satisfies Record<QualityTier, QualityConfig>
+
+export interface DeviceHints {
+  coarsePointer: boolean
+  cores?: number
+  memoryGB?: number
+}
+
+function readDeviceHints(): DeviceHints {
+  const device = navigator as Navigator & { deviceMemory?: number }
+  return {
+    coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    cores: device.hardwareConcurrency,
+    memoryGB: device.deviceMemory,
+  }
+}
+
+/** Use conservative defaults when browsers suppress device details. Manual selection wins. */
+export function detectQuality(hints: DeviceHints = readDeviceHints()): QualityTier {
+  const { coarsePointer, cores = 4, memoryGB = 4 } = hints
+  if (cores <= 2 || memoryGB <= 2) return 'low'
+  if (coarsePointer) return cores <= 4 || memoryGB <= 4 ? 'low' : 'medium'
+  return cores >= 8 && memoryGB >= 8 ? 'high' : 'medium'
+}

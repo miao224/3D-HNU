@@ -1,0 +1,55 @@
+import type { Mesh } from 'three'
+import type { Vec3 } from './world'
+
+/** Axes in [-1, 1]. Forward at yaw 0 is -Z, positive yaw turns left. */
+export interface MoveInput {
+  forward: number
+  right: number
+  jump: boolean
+  sprint: boolean
+  yaw: number
+}
+
+export interface PlayerPhysicsState {
+  /** Feet in world space. Velocity is measured in metres per second. */
+  position: Vec3
+  velocity: Vec3
+  grounded: boolean
+}
+
+export interface RaycastHit {
+  point: Vec3
+  normal: Vec3
+  distance: number
+  tag?: string
+  entityId?: string
+}
+
+export interface DebrisSpawnConfig {
+  position: Vec3
+  /** Full dimensions. */
+  size: Vec3
+  impulse: Vec3
+  angularVelocity: Vec3
+  color: number
+  /** Lifetime in seconds. */
+  lifetime: number
+}
+
+export interface IPhysicsWorld {
+  init(): Promise<void>
+  /** Bake mesh.matrixWorld. Re-registering an ID replaces its previous collider. */
+  registerStaticTrimesh(id: string, mesh: Mesh): void
+  registerStaticBox(id: string, pos: Vec3, halfExtents: Vec3, tag?: string): void
+  removeStaticBody(id: string): void
+  /** Integrate the character once. The rigid-body world advances separately in step(). */
+  stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState
+  teleportPlayer(pos: Vec3): void
+  /** Use a normalized world direction and ignore the local character. */
+  raycast(origin: Vec3, dir: Vec3, maxDist: number): RaycastHit | null
+  spawnDebris(configs: DebrisSpawnConfig[]): void
+  clearDebris(): void
+  /** Advance once per frame. Optional visuals follow spawn order. Hide expired slots until clear. */
+  step(dt: number, debrisMeshes?: Mesh[]): void
+  dispose(): void
+}

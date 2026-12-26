@@ -1,0 +1,27 @@
+# Dependencies, build output and local development caches
+node_modules/
+dist/
+.vite/
+.vite-temp/
+coverage/
+*.tsbuildinfo
+*.log
+tmp/
+*.tmp
+
+# Blender working files. Optimized public GLB and JSON files belong in Git.
+*.blend
+*.blend[0-9]*
+*.blend1
+scripts/blender/cache/
+
+# Local settings and operating system files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp

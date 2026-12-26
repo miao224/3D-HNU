@@ -1,0 +1,41 @@
+import type { Object3D, PerspectiveCamera, Scene } from 'three'
+import type { RemotePlayerState } from './network'
+import type { Vec3 } from './world'
+
+export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo'
+export type CameraMode = 'first-person' | 'third-person'
+export type EmoteId = 'none' | 'wave' | 'cheer' | 'dance' | 'sit'
+
+export interface AvatarPoseState {
+  /** Feet in world space. Angles are in radians, speed is horizontal metres per second. */
+  position: Vec3
+  yaw: number
+  pitch: number
+  speed: number
+  grounded: boolean
+  emote: EmoteId
+  morphedPropId: string | null
+}
+
+export interface PlayerProfile {
+  peerId: string
+  nickname: string
+  presetId: AvatarPresetId
+  /** Display metadata only. A local VRM and its source URL stay on the device. */
+  customVrmName?: string
+}
+
+export interface IAvatarSystem {
+  init(scene: Scene, camera: PerspectiveCamera): Promise<void>
+  setLocalPreset(presetId: AvatarPresetId): Promise<void>
+  loadCustomVrm(fileOrUrl: File | string): Promise<void>
+  setCameraMode(mode: CameraMode): void
+  getCameraMode(): CameraMode
+  setLocalMorphProp(propId: string | null): void
+  updateLocal(pose: AvatarPoseState, dt: number): void
+  syncRemotePlayers(players: readonly RemotePlayerState[], dt: number): void
+  removeRemotePlayer(peerId: string): void
+  /** Raycast recursively. Each root carries userData.peerId. */
+  getRemoteHitTargets(): Object3D[]
+  dispose(): void
+}

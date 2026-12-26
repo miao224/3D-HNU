@@ -1,0 +1,83 @@
+import type { Mesh } from 'three'
+import type { AvatarPresetId, CameraMode, EmoteId, PlayerProfile } from './avatar'
+import type { DemolitionEvent, GameplayState, SoundId, WeaponId } from './gameplay'
+import type { ChatMessage, NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from './network'
+import type { PlayerPhysicsState } from './physics'
+import type { ToastMessage, UISettings } from './ui'
+import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay, Vec3 } from './world'
+
+/**
+ * Local, synchronous event protocol. Only NetworkMessage crosses a transport.
+ * A request is an intent. Consumers publish separate facts after applying it.
+ */
+export interface AppEventMap {
+  'app:progress': { fraction: number; label?: string }
+  'app:ready': void
+  'app:error': { source: string; message: string }
+  'engine:quality': QualityTier
+  'engine:resize': { width: number; height: number; pixelRatio: number }
+
+  'world:ready': { landmarks: LandmarkInfo[]; propCatalog: PropCatalogItem[] }
+  'world:time': TimeOfDay
+  'world:teleport': LandmarkId
+  /** Incremental collider changes after the initial getColliderMeshes() pass. */
+  'world:collider-added': { id: string; mesh: Mesh }
+  'world:collider-removed': string
+  'physics:player': PlayerPhysicsState
+  'physics:teleported': Vec3
+
+  'controls:enabled': boolean
+  'controls:primary': void
+  'controls:secondary': void
+  'controls:interact': void
+  'controls:toggle-camera': void
+  'controls:move': { forward: number; right: number }
+  'controls:look': { yawDelta: number; pitchDelta: number }
+  'controls:jump': void
+  'controls:sprint': boolean
+  'avatar:select': AvatarPresetId
+  'avatar:load-vrm': File | string
+  'avatar:emote': EmoteId
+  'avatar:morph': string | null
+  'avatar:profile': PlayerProfile
+  'avatar:camera': CameraMode
+
+  'gameplay:weapon': WeaponId
+  'gameplay:state': GameplayState
+  'gameplay:demolition': DemolitionEvent
+  'audio:play': { id: SoundId; position?: Vec3 }
+
+  /** Local room intents from controls, gameplay or the UI. */
+  'room:action': RoomAction
+  'room:create': void
+  'room:join': string
+  'room:leave': void
+  'chat:send': string
+  'chat:message': ChatMessage
+  /** Validated inbound events emitted by the network manager. */
+  'network:session': NetworkSession
+  'network:players': RemotePlayerState[]
+  'network:peer-left': string
+  'network:action': { actorId: string; action: RoomAction }
+  'network:snapshot': RoomStateSnapshot
+  'network:demolition': DemolitionEvent
+
+  'ui:settings': Partial<UISettings>
+  'ui:settings-changed': UISettings
+  'ui:nickname': string
+  'ui:toast': ToastMessage
+  'ui:toggle-menu': void
+  'ui:toggle-chat': void
+}
+
+export type Unsubscribe = () => void
+export type EventArgs<T> = [T] extends [void] ? [] : [payload: T]
+export type EventHandler<T> = (...args: EventArgs<T>) => void
+
+export interface IEventBus<Events = AppEventMap> {
+  on<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): Unsubscribe
+  once<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): Unsubscribe
+  off<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): void
+  emit<K extends keyof Events>(type: K, ...args: EventArgs<Events[K]>): void
+  clear(): void
+}
