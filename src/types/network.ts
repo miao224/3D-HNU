@@ -1,9 +1,9 @@
 import type { AvatarPoseState, AvatarPresetId, PlayerProfile } from './avatar'
 import type {
   BuildingDamageState, DemolitionEvent, GameModeId, GameplayAction, GameplayState,
-  HideSeekRole, HideSeekState,
+  DemolitionMatchState, HideSeekRole, HideSeekState,
 } from './gameplay'
-import type { TimeOfDay } from './world'
+import type { TimeOfDay, Vec3 } from './world'
 
 export type ConnectionStatus = 'offline' | 'connecting' | 'connected' | 'reconnecting'
 
@@ -23,6 +23,8 @@ export interface ChatMessage {
   text: string
   timestamp: number
   system?: boolean
+  channel?: 'all' | 'ghost' | 'sos'
+  bubble?: boolean
 }
 
 export interface RoomStateSnapshot {
@@ -32,6 +34,8 @@ export interface RoomStateSnapshot {
   timeOfDay: TimeOfDay
   demolitionDamage: Record<string, BuildingDamageState>
   hideSeek: HideSeekState
+  demolitionMatch?: DemolitionMatchState
+  toppledTreeIds?: string[]
   /** Monotonic within a room, including after host migration. */
   revision: number
 }
@@ -49,6 +53,12 @@ export interface NetworkSession {
 export type RoomAction =
   | { type: 'set-mode'; mode: GameModeId }
   | { type: 'set-time'; timeOfDay: TimeOfDay }
+  | { type: 'pvp-damage'; targetPeerId: string; damage: number; direction?: Vec3; sourceId?: string }
+  | { type: 'pvp-sos'; activeUntil?: number }
+  | { type: 'pvp-revive'; targetPeerId: string; progress?: number }
+  | { type: 'brawl-start'; durationSec?: number; botsCount?: number }
+  | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3 }
+  | { type: 'chat-bubble'; message: ChatMessage }
   | GameplayAction
 
 /** Serializable protocol. Sender identity comes from the transport. */

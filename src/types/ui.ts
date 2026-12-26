@@ -9,6 +9,8 @@ export interface UISettings {
   cameraMode: CameraMode
   muted: boolean
   volume: number
+  bgmVolume?: number
+  sfxVolume?: number
 }
 
 export interface UIState {

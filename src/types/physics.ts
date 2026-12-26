@@ -1,5 +1,5 @@
 import type { Mesh } from 'three'
-import type { Vec3 } from './world'
+import type { SurfaceMaterial, Vec3 } from './world'
 
 /** Axes in [-1, 1]. Forward at yaw 0 is -Z, positive yaw turns left. */
 export interface MoveInput {
@@ -8,6 +8,10 @@ export interface MoveInput {
   jump: boolean
   sprint: boolean
   yaw: number
+  flyUp?: number
+  pitch?: number
+  ghostMode?: boolean
+  downed?: boolean
 }
 
 export interface PlayerPhysicsState {
@@ -15,6 +19,9 @@ export interface PlayerPhysicsState {
   position: Vec3
   velocity: Vec3
   grounded: boolean
+  stepDistance?: number
+  landedImpact?: number
+  surface?: SurfaceMaterial
 }
 
 export interface RaycastHit {
@@ -41,12 +48,17 @@ export interface IPhysicsWorld {
   /** Bake mesh.matrixWorld. Re-registering an ID replaces its previous collider. */
   registerStaticTrimesh(id: string, mesh: Mesh): void
   registerStaticBox(id: string, pos: Vec3, halfExtents: Vec3, tag?: string): void
+  registerStaticOrientedBox?(id: string, pos: Vec3, halfExtents: Vec3, rotationY: number, tag?: string): void
   removeStaticBody(id: string): void
   /** Integrate the character once. The rigid-body world advances separately in step(). */
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState
   teleportPlayer(pos: Vec3): void
+  applyPlayerImpulse?(impulse: Vec3): void
+  setGhostMode?(enabled: boolean): void
+  setDownedMode?(enabled: boolean): void
   /** Use a normalized world direction and ignore the local character. */
   raycast(origin: Vec3, dir: Vec3, maxDist: number): RaycastHit | null
+  raycastWithFilter?(origin: Vec3, dir: Vec3, maxDist: number, excludeTags?: string[]): RaycastHit | null
   spawnDebris(configs: DebrisSpawnConfig[]): void
   clearDebris(): void
   /** Advance once per frame. Optional visuals follow spawn order. Hide expired slots until clear. */

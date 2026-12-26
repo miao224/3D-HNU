@@ -4,6 +4,8 @@ import type { Mesh, Scene, WebGLRenderer } from 'three'
 export type Vec3 = [number, number, number]
 export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'night'
 export type QualityTier = 'low' | 'medium' | 'high'
+export type SurfaceMaterial = 'stone' | 'grass' | 'wood' | 'tile' | 'road'
+export type InteriorArchetype = 'academic' | 'library' | 'lab' | 'cafe-club' | 'dorm' | 'shop'
 
 /** Keep completion for the five starting destinations while accepting future manifest IDs. */
 export type LandmarkId =
@@ -48,13 +50,43 @@ export interface DestructibleTargetSpec {
   shardCount: number
   /** CSS #RRGGBB. */
   colorHex: string
+  kind?: 'structure' | 'wall' | 'barrel' | 'prop'
+  explosiveChain?: boolean
+  interiorBuildingId?: string
+}
+
+export interface InteriorZoneSpec {
+  id: string
+  name: string
+  buildingId: string
+  archetype: InteriorArchetype
+  seed: number
+  bounds: { min: Vec3; max: Vec3 }
+  floors: number
+  floorHeight?: number
+  entrancePosition: Vec3
+  entranceYaw: number
+  doorWidth?: number
+  propAnchors: Vec3[]
+}
+
+export interface DestructibleTreeSpec {
+  id: string
+  position: Vec3
+  height: number
+  canopyRadius: number
+  colorHex: string
+  trunkColorHex: string
 }
 
 export interface PropCatalogItem {
   id: string
   name: string
   url?: string
-  fallbackShape: 'bike' | 'trashbin' | 'bench' | 'cone' | 'stall' | 'planter'
+  fallbackShape:
+    | 'bike' | 'trashbin' | 'bench' | 'cone' | 'stall' | 'planter'
+    | 'desk' | 'bookshelf' | 'dispenser' | 'extinguisher' | 'box-stack'
+    | 'locker' | 'coffee-table' | 'chair'
   scale: number
   /** Full dimensions after scaling. */
   colliderSize: Vec3
@@ -67,6 +99,7 @@ export interface CampusChunkManifest {
   landmarks: LandmarkInfo[]
   destructibles: DestructibleTargetSpec[]
   propCatalog: PropCatalogItem[]
+  interiors?: InteriorZoneSpec[]
 }
 
 /** Progress ranges from 0 through 1. */
@@ -80,6 +113,19 @@ export interface IWorldSystem {
   getLandmarks(): LandmarkInfo[]
   getDestructibleSpecs(): DestructibleTargetSpec[]
   getPropCatalog(): PropCatalogItem[]
+  getInteriorZones?(): InteriorZoneSpec[]
+  getInteriorAt?(pos: Vec3): InteriorZoneSpec | null
+  setPlayerPositionForStreaming?(pos: Vec3): void
+  getDestructibleTrees?(): DestructibleTreeSpec[]
+  getSurfaceAt?(pos: Vec3): SurfaceMaterial
+  isInsideDongfanghongBgmQuietZone?(pos: Vec3): boolean
+  getExtraSolidColliders?(): Array<{
+    id: string
+    position: Vec3
+    halfExtents: Vec3
+    rotationY?: number
+    tag?: string
+  }>
   /** Static, non-destructible surfaces with unique names and current world matrices. */
   getColliderMeshes(): Mesh[]
   update(dt: number): void

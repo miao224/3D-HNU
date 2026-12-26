@@ -1,5 +1,5 @@
 import type { Mesh, PerspectiveCamera, Scene } from 'three'
-import type { AvatarPoseState, IAvatarSystem } from './avatar'
+import type { AvatarPoseState, IAvatarSystem, LifeState } from './avatar'
 import type { INetworkManager, RoomStateSnapshot } from './network'
 import type { IPhysicsWorld } from './physics'
 import type { IWorldSystem, Vec3 } from './world'
@@ -43,6 +43,44 @@ export interface HideSeekState {
   durationPreset?: 'quick' | 'standard' | 'long'
 }
 
+export interface PlayerCombatState {
+  peerId: string
+  nickname: string
+  hp: number
+  maxHp: number
+  lifeState: LifeState
+  downedTimeLeft: number
+  eliminations: number
+  damageDealt: number
+  revives: number
+  demolitions: number
+  revivedBy?: string
+  sosActiveUntil?: number
+}
+
+export type DemolitionMatchPhase = 'sandbox' | 'brawl-active' | 'victory'
+
+export interface DemolitionMatchState {
+  phase: DemolitionMatchPhase
+  timeLeft: number
+  durationSec: number
+  players: Record<string, PlayerCombatState>
+  winnerId?: string
+  winnerName?: string
+  winnerReason?: 'last-standing' | 'highest-hp'
+  botsCount: number
+  comboCount: number
+  treesToppled: number
+  buildingsDestroyed: number
+}
+
+export type RevivePromptState = {
+  targetPeerId: string
+  targetName: string
+  progress: number
+  distance: number
+} | null
+
 /** Network-safe requests. The host validates the actor and resolves hits. */
 export type GameplayAction =
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
@@ -53,11 +91,25 @@ export type GameplayAction =
   | { type: 'morph'; propId: string | null }
   | { type: 'tag'; targetId: string }
   | { type: 'end-round' }
+  | { type: 'pvp-damage'; targetPeerId: string; damage: number; direction?: Vec3; sourceId?: string }
+  | { type: 'pvp-sos'; activeUntil?: number }
+  | { type: 'pvp-revive'; targetPeerId: string; progress?: number }
+  | { type: 'brawl-start'; durationSec?: number; botsCount?: number }
+  | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3 }
+  | { type: 'chat-bubble'; message: import('./network').ChatMessage }
 
 export interface GameplayState {
   mode: GameModeId
   demolitionDamage: Record<string, BuildingDamageState>
   hideSeek: HideSeekState
+  demolitionMatch?: DemolitionMatchState
+  localLifeState?: LifeState
+  localHp?: number
+  localMaxHp?: number
+  downedTimeLeft?: number
+  revivePrompt?: RevivePromptState
+  hitmarkerAt?: number
+  lastDamageDir?: number
 }
 
 export interface GameplayContext {
@@ -89,6 +141,11 @@ export interface IGameplaySystem {
 export type SoundId =
   | 'ui' | 'footstep' | 'jump' | 'land' | 'morph' | 'tag'
   | 'fuse' | 'launch' | 'explosion' | 'round-start' | 'round-end'
+  | 'footstep-stone' | 'footstep-grass' | 'footstep-indoor'
+  | 'weapon-switch' | 'c4-tick' | 'debris-shatter' | 'tree-fall'
+  | 'hitmarker' | 'player-hurt' | 'downed-alarm' | 'sos-call'
+  | 'revive-tick' | 'revive-done' | 'chat-bubble' | 'ghost-whoosh'
+  | 'victory-fanfare' | 'door-open' | 'chain-blast'
 
 export interface ISoundEngine {
   /** Call from a user gesture. Repeated calls can resume a suspended context. */
@@ -96,7 +153,11 @@ export interface ISoundEngine {
   setMuted(muted: boolean): void
   /** Linear gain in [0, 1]. */
   setVolume(volume: number): void
+  setBgmVolume?(v: number): void
+  setSfxVolume?(v: number): void
+  setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void
   updateListener(camera: PerspectiveCamera): void
+  update?(dt: number): void
   dispose(): void
 }

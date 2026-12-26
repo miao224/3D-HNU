@@ -12,15 +12,18 @@ Preview the generated `dist/` with `npm run preview`.
 
 | Worktree | Owned paths | Required named factories in the corresponding index.ts |
 | --- | --- | --- |
-| `wt-blender-campus` | `scripts/blender/**`, `public/assets/**`, `src/world/**` | `createWorldSystem(bus): IWorldSystem` |
-| `wt-avatar-controls` | `src/physics/**`, `src/avatar/**`, `src/controls/**` | `createPhysicsWorld(bus): IPhysicsWorld`, `createAvatarSystem(bus): IAvatarSystem`, `createControls(bus): IControls` |
-| `wt-gameplay-modes` | `src/gameplay/**`, `src/audio/**` | `createGameplaySystem(bus): IGameplaySystem`, `createSoundEngine(bus): ISoundEngine` |
-| `wt-multiplayer-ui` | `src/network/**`, `src/ui/**`, `src/styles/**`, `docs/DEPLOY.md`, static host configs | `createNetworkManager(bus, transport?: ITransport): INetworkManager`, `createUI(bus): IUI` |
+| `wt-v2-interiors-world` | `src/world/**`, `public/assets/campus/manifest.json` | `createWorldSystem(bus): IWorldSystem`. Every non-protected modern campus building across all extracted chunks gets an enterable, AI-designed multi-floor interior with stairs, doors and Hide-and-Seek props. Exclude Mao's statue, Yuelu Mountain, Red Hall, Grand Auditorium, Yuelu Academy, Old Library/Special Collections, Zibei Pavilion and every protected early HNU heritage building. |
+| `wt-v2-physics-controls-avatar` | `src/physics/**`, `src/controls/**`, `src/avatar/**` | `createPhysicsWorld(bus): IPhysicsWorld`, `createAvatarSystem(bus): IAvatarSystem`, `createControls(bus): IControls` |
+| `wt-v2-demolition-pvp-audio` | `src/gameplay/**`, `src/audio/**` | `createGameplaySystem(bus): IGameplaySystem`, `createSoundEngine(bus): ISoundEngine` |
+| `wt-v2-network-ui` | `src/network/**`, `src/ui/**`, `src/styles/**` | `createNetworkManager(bus, transport?: ITransport): INetworkManager`, `createUI(bus): IUI` |
 
 The coordinator owns `src/types/**`, `src/core/**`, `src/main.ts`, `index.html`,
-the root package and build files, `tests/**` and root documentation. Keep
-feature tests beside their implementation (`*.test.ts`) and coordinate shared
-contract changes before splitting work across worktrees.
+the root package and build files, `tests/**` and root documentation. The four
+Wave 3.1 workers must stay strictly inside the owned paths in the table above.
+Keep feature tests beside their implementation (`*.test.ts`) and coordinate
+shared contract changes before splitting work across worktrees. A worker must
+not edit another worker's directory or shared contracts while Wave 3.1 is in
+progress.
 
 Every factory takes an `IEventBus` and returns a synchronous object. Keep the
 export names and interfaces intact. Use type-only imports from `src/types` for
@@ -31,11 +34,11 @@ responsible for importing concrete feature factories and passing dependencies.
 
 | File | Shared exports |
 | --- | --- |
-| [world.ts](src/types/world.ts) | `Vec3`, `TimeOfDay`, `QualityTier`, `LandmarkId`, `LandmarkInfo`, `CampusChunkManifest`, `CampusChunkEntry`, `DestructibleTargetSpec`, `PropCatalogItem`, `LoadProgress`, `IWorldSystem` |
+| [world.ts](src/types/world.ts) | `Vec3`, `TimeOfDay`, `QualityTier`, `SurfaceMaterial`, `InteriorArchetype`, `LandmarkId`, `LandmarkInfo`, `CampusChunkManifest`, `CampusChunkEntry`, `DestructibleTargetSpec`, `DestructibleTreeSpec`, `InteriorZoneSpec`, `PropCatalogItem`, `LoadProgress`, `IWorldSystem` |
 | [physics.ts](src/types/physics.ts) | `MoveInput`, `PlayerPhysicsState`, `RaycastHit`, `DebrisSpawnConfig`, `IPhysicsWorld` |
-| [avatar.ts](src/types/avatar.ts) | `AvatarPresetId`, `CameraMode`, `EmoteId`, `AvatarPoseState`, `PlayerProfile`, `IAvatarSystem` |
+| [avatar.ts](src/types/avatar.ts) | `AvatarPresetId`, `CameraMode`, `EmoteId`, `LifeState`, `SpeechBubbleData`, `AvatarPoseState`, `PlayerProfile`, `IAvatarSystem` |
 | [controls.ts](src/types/controls.ts) | `ControlFrame`, `IControls` |
-| [gameplay.ts](src/types/gameplay.ts) | `GameModeId`, `WeaponId`, `DemolitionEvent`, `BuildingDamageState`, `HideSeekPhase`, `HideSeekRole`, `HideSeekState`, `GameplayAction`, `GameplayState`, `GameplayContext`, `IGameplaySystem`, `SoundId`, `ISoundEngine` |
+| [gameplay.ts](src/types/gameplay.ts) | `GameModeId`, `WeaponId`, `DemolitionEvent`, `BuildingDamageState`, `HideSeekPhase`, `HideSeekRole`, `HideSeekState`, `PlayerCombatState`, `DemolitionMatchPhase`, `DemolitionMatchState`, `RevivePromptState`, `GameplayAction`, `GameplayState`, `GameplayContext`, `IGameplaySystem`, `SoundId`, `ISoundEngine` |
 | [network.ts](src/types/network.ts) | `ConnectionStatus`, `RemotePlayerState`, `ChatMessage`, `RoomStateSnapshot`, `NetworkSession`, `RoomAction`, `NetworkMessage`, `TransportHandlers`, `ITransport`, `INetworkManager` |
 | [ui.ts](src/types/ui.ts) | `UISettings`, `UIState`, `ToastMessage`, `IUI` |
 | [events.ts](src/types/events.ts) | `AppEventMap`, `IEventBus`, `EventHandler`, `EventArgs`, `Unsubscribe` |

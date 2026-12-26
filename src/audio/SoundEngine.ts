@@ -27,7 +27,7 @@ const effects: Record<SoundCue, Layer[]> = {
   restore: [['noise', 440, 3900, .53, .28, 0, .2], ['sine', 490, 980, .42, .14], ['sine', 1960, 1962, .91, .085, .14], ['sine', 1470, 1470, .86, .11, .17]],
 }
 
-const sounds: Record<SoundId, Layer[]> = {
+const sounds: Partial<Record<SoundId, Layer[]>> = {
   ui: effects['ui-click'],
   footstep: [['noise', 1090, 290, .107, .28], ['triangle', 131, 61, .103, .105]],
   jump: [['noise', 640, 2270, .18, .15], ['sine', 245, 527, .235, .12]],

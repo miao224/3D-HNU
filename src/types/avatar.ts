@@ -1,10 +1,18 @@
 import type { Object3D, PerspectiveCamera, Scene } from 'three'
 import type { RemotePlayerState } from './network'
-import type { QualityTier, Vec3 } from './world'
+import type { PropCatalogItem, QualityTier, Vec3 } from './world'
 
 export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo'
 export type CameraMode = 'first-person' | 'third-person'
 export type EmoteId = 'none' | 'wave' | 'cheer' | 'dance' | 'sit'
+export type LifeState = 'alive' | 'downed' | 'ghost'
+
+export interface SpeechBubbleData {
+  id: string
+  text: string
+  channel: 'all' | 'ghost' | 'sos'
+  expiresAt: number
+}
 
 export interface AvatarPoseState {
   /** Feet in world space. Angles are in radians, speed is horizontal metres per second. */
@@ -15,6 +23,11 @@ export interface AvatarPoseState {
   grounded: boolean
   emote: EmoteId
   morphedPropId: string | null
+  lifeState?: LifeState
+  hp?: number
+  maxHp?: number
+  downedTimeLeft?: number
+  speechBubble?: SpeechBubbleData | null
 }
 
 export interface PlayerProfile {
@@ -33,6 +46,11 @@ export interface IAvatarSystem {
   setCameraMode(mode: CameraMode): void
   getCameraMode(): CameraMode
   setLocalMorphProp(propId: string | null): void
+  setLocalLifeState?(state: LifeState): void
+  showSpeechBubble?(peerId: string | 'local', bubble: SpeechBubbleData): void
+  setLocalViewerGhost?(isGhost: boolean): void
+  setPropCatalog?(items: PropCatalogItem[]): void
+  triggerCameraShake?(intensity: number): void
   updateLocal(pose: AvatarPoseState, dt: number): void
   syncRemotePlayers(players: readonly RemotePlayerState[], dt: number): void
   removeRemotePlayer(peerId: string): void

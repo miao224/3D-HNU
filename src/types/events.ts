@@ -37,6 +37,7 @@ export interface AppEventMap {
   'controls:look': { yawDelta: number; pitchDelta: number }
   'controls:jump': void
   'controls:sprint': boolean
+  'controls:pointer-lock': boolean
   'avatar:select': AvatarPresetId
   'avatar:load-vrm': File | string
   'avatar:emote': EmoteId
@@ -49,7 +50,17 @@ export interface AppEventMap {
   'gameplay:prop-lock': number | null
   'gameplay:state': GameplayState
   'gameplay:demolition': DemolitionEvent
+  'gameplay:pvp-start': { durationSec?: number; botsCount?: number }
+  'gameplay:pvp-sos': { peerId: string; activeUntil?: number }
+  'gameplay:pvp-revive': { reviverId: string; targetPeerId: string; progress: number }
+  'gameplay:hitmarker': { targetPeerId?: string; damage?: number }
+  'gameplay:victory': { winnerId: string; winnerName: string; reason: 'last-standing' | 'highest-hp' }
+  'avatar:life-state': { peerId: string | 'local'; state: import('./avatar').LifeState }
+  'camera:shake': { intensity: number }
   'audio:play': { id: SoundId; position?: Vec3 }
+  'audio:bgm-zone': 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'
+  'audio:bgm-volume': number
+  'audio:sfx-volume': number
 
   /** Local room intents from controls, gameplay or the UI. */
   'room:action': RoomAction
@@ -58,6 +69,8 @@ export interface AppEventMap {
   'room:leave': void
   'chat:send': string
   'chat:message': ChatMessage
+  'chat:open-input': void
+  'chat:bubble': ChatMessage
   /** Validated inbound events emitted by the network manager. */
   'network:session': NetworkSession
   'network:players': RemotePlayerState[]
