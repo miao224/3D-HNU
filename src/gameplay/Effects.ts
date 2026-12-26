@@ -1,6 +1,7 @@
 import {
-  BoxGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D,
-  OctahedronGeometry, RingGeometry, Shape, ShapeGeometry, SphereGeometry, Vector3,
+  BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Mesh,
+  MeshBasicMaterial, Object3D, OctahedronGeometry, RingGeometry, Shape, ShapeGeometry,
+  SphereGeometry, Vector3,
 } from 'three'
 import type { Scene } from 'three'
 import type { Vec3 } from '../types/world'
@@ -11,6 +12,12 @@ interface Animation {
   age: number
   duration: number
   draw: (progress: number) => void
+  onDispose?: () => void
+}
+
+export function markShared<T extends BufferGeometry>(geometry: T): T {
+  geometry.userData.shared = true
+  return geometry
 }
 
 export function ink(color: number, opacity = 1): MeshBasicMaterial {
@@ -41,20 +48,37 @@ function note() {
   return mesh.geometry
 }
 
-/** Bounded, game-clock effects. No timers, separate animation loops, or DOM overlays. */
+/** Bounded, game-clock effects with pooled shared primitive geometries. */
 export class Effects {
   protected readonly root = new Group()
   private readonly animations: Animation[] = []
+  protected readonly sharedBox = markShared(new BoxGeometry(1, 2, .07))
+  protected readonly sharedOctahedron = markShared(new OctahedronGeometry(1))
+  protected readonly sharedRing = markShared(new RingGeometry(.935, 1, 56))
+  protected readonly sharedStar = markShared(star())
+  protected readonly sharedNote = markShared(note())
+  protected readonly sharedBeamCylinder = markShared(new CylinderGeometry(1, 1, 1, 8))
+  protected readonly sharedBeamSphere = markShared(new SphereGeometry(.089, 8, 6))
 
-  constructor(scene: Scene, name: string) {
+  constructor(
+    scene: Scene,
+    name: string,
+    protected readonly maxAnimations = 48,
+  ) {
     this.root.name = name
     scene.add(this.root)
   }
 
-  protected animate(object: Object3D, duration: number, draw: (t: number) => void): void {
-    if (this.animations.length >= 48) disposeTree(this.animations.shift()!.object)
+  get activeAnimationCount(): number { return this.animations.length }
+
+  protected animate(object: Object3D, duration: number, draw: (t: number) => void, onDispose?: () => void): void {
+    while (this.animations.length >= this.maxAnimations) {
+      const oldest = this.animations.shift()!
+      oldest.onDispose?.()
+      disposeTree(oldest.object)
+    }
     this.root.add(object)
-    this.animations.push({ object, age: 0, duration, draw })
+    this.animations.push({ object, age: 0, duration, draw, onDispose })
     draw(0)
   }
 
@@ -63,7 +87,7 @@ export class Effects {
     const sparks = kind === 'sparks'
     const confetti = kind === 'confetti'
     const count = notes ? 3 : sparks ? 34 : confetti ? 38 : 16
-    const geometry = notes ? note() : sparks ? new OctahedronGeometry(1) : confetti ? new BoxGeometry(1, 2, .07) : star()
+    const geometry = notes ? this.sharedNote : sparks ? this.sharedOctahedron : confetti ? this.sharedBox : this.sharedStar
     const pieces = new InstancedMesh(geometry, ink(0xffffff), count)
     const colors = sparks ? [0xff8c35, 0xffffad, 0xffda72] : [0xff7791, 0xffdc54, 0x48eddb, 0xfff2b7]
     pieces.name = kind
@@ -100,7 +124,7 @@ export class Effects {
   }
 
   ring(position: Vec3, radius: number, color: number, duration: number): void {
-    const ring = new Mesh(new RingGeometry(.935, 1, 56), ink(color))
+    const ring = new Mesh(this.sharedRing, ink(color))
     ring.name = 'shockwave'
     ring.position.set(...position)
     ring.rotation.x = -Math.PI / 2
@@ -113,16 +137,18 @@ export class Effects {
   beam(start: Vec3, end: Vec3): void {
     const a = new Vector3(...start)
     const b = new Vector3(...end)
+    const length = Math.max(.001, a.distanceTo(b))
     const group = new Group()
     group.name = 'scanner-beam'
     group.position.copy(a).lerp(b, .5)
     group.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), b.clone().sub(a).normalize())
     for (const width of [.055, .016]) {
-      const beam = new Mesh(new CylinderGeometry(width, width, a.distanceTo(b), 8), ink(width > .02 ? 0x18dff7 : 0xd3ffff, width > .02 ? .4 : 1))
+      const beam = new Mesh(this.sharedBeamCylinder, ink(width > .02 ? 0x18dff7 : 0xd3ffff, width > .02 ? .4 : 1))
+      beam.scale.set(width, length, width)
       group.add(beam)
     }
-    const dot = new Mesh(new SphereGeometry(.089, 8, 6), ink(0x8effff))
-    dot.position.y = a.distanceTo(b) / 2
+    const dot = new Mesh(this.sharedBeamSphere, ink(0x8effff))
+    dot.position.y = length / 2
     group.add(dot)
     this.animate(group, .18, t => group.scale.set(1 - t, 1, 1 - t))
   }
@@ -133,6 +159,7 @@ export class Effects {
       animation.age += dt
       if (animation.age < animation.duration) animation.draw(animation.age / animation.duration)
       else {
+        animation.onDispose?.()
         disposeTree(animation.object)
         this.animations.splice(i, 1)
       }
@@ -140,12 +167,22 @@ export class Effects {
   }
 
   clear(): void {
-    for (const { object } of this.animations) disposeTree(object)
+    for (const animation of this.animations) {
+      animation.onDispose?.()
+      disposeTree(animation.object)
+    }
     this.animations.length = 0
   }
 
   dispose(): void {
     this.clear()
     this.root.removeFromParent()
+    this.sharedBox.dispose()
+    this.sharedOctahedron.dispose()
+    this.sharedRing.dispose()
+    this.sharedStar.dispose()
+    this.sharedNote.dispose()
+    this.sharedBeamCylinder.dispose()
+    this.sharedBeamSphere.dispose()
   }
 }

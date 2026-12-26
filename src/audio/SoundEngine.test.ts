@@ -263,4 +263,22 @@ describe('Procedural sound engine', () => {
     synth.dispose()
     expect(context.close).toHaveBeenCalledOnce()
   })
+
+  it('keeps Dongfanghong Square strictly silent (gain 0) even when BGM volume is raised inside the square', async () => {
+    const { context, sources } = audioWindow()
+    const bus = new EventBus()
+    const engine = new SoundEngine(bus)
+    await engine.unlock()
+    const musicGain = context.createGain.mock.results[1].value.gain
+    engine.setBgmZone('quiet-dongfanghong')
+    expect(musicGain.setValueAtTime).toHaveBeenLastCalledWith(0, 12)
+    const countAtSilence = sources.length
+    engine.setBgmVolume(1)
+    engine.setVolume(1)
+    context.currentTime = 14
+    engine.update(2)
+    expect(sources).toHaveLength(countAtSilence)
+    expect(musicGain.linearRampToValueAtTime.mock.calls.every((call: unknown[]) => Number(call[1]) <= 12.62)).toBe(true)
+    engine.dispose()
+  })
 })

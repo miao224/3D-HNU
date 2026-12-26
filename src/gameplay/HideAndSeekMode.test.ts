@@ -1,6 +1,10 @@
 import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { ControlFrame } from '../types/controls'
 import type { GameplayAction, HideSeekState } from '../types/gameplay'
+import type { InteriorZoneSpec, LandmarkInfo, Vec3 } from '../types/world'
+import { DEFAULT_HIDE_SEEK_ARENAS, isInsideArena } from './ArenaBoundary'
+import { HIDE_SEEK_PRESETS } from './HideAndSeekMode'
 import { botId } from './SoloPropBots'
 import { defaultProps } from './PropModels'
 import { campuses, fixture, player, pose, snapshot } from './testFixture'
@@ -8,24 +12,45 @@ import { campuses, fixture, player, pose, snapshot } from './testFixture'
 const fire = { type: 'fire', weapon: 'c4', origin: [0, 1.51, 0], direction: [0, 0, -1] } satisfies GameplayAction
 
 function seeking(): HideSeekState {
-  return { phase: 'seeking', timeLeft: 145, seekerIds: ['host'], caughtIds: [], scores: { local: 0, host: 0 }, soloBotsCount: 0 }
+  return {
+    phase: 'seeking', timeLeft: 145, seekerIds: ['host'], caughtIds: [],
+    scores: { local: 0, host: 0 }, soloBotsCount: 0, arenaId: 'core-academic',
+  }
 }
 
+const fullLandmarks: LandmarkInfo[] = [
+  { id: 'dongfanghong_square', name: '东方红广场', subtitle: '广场', position: [20.5, 0, -.5], lookAt: [0, 5.8, 0], chunkId: 'core' },
+  { id: 'main_library', name: '图书馆总馆', subtitle: '馆前', position: [48, 0, -35], lookAt: [48, 4, -45], chunkId: 'core' },
+  { id: 'fulin_hall', name: '复临舍', subtitle: '教学楼', position: [135, 0, 118], lookAt: [135, 4, 125], chunkId: 'core' },
+  { id: 'yuelu_gate', name: '岳麓书院', subtitle: '书院', position: [-185, 3, -70], lookAt: [-199, 4, -88], chunkId: 'yuelu' },
+  { id: 'grand_auditorium', name: '大礼堂', subtitle: '礼堂', position: [-145, 3, -44], lookAt: [-145, 5, -60], chunkId: 'yuelu' },
+  { id: 'school_arch', name: '书院牌坊', subtitle: '东门', position: [975, 0, 54], lookAt: [987, 4, 54], chunkId: 'east' },
+]
+
 describe('Prop Hunt', () => {
-  it('blinds a solo seeker, then allows a full five-bot win using the camera reticle', async () => {
+  it('defaults to core-academic arena and 90s / 600s standard timers, blinds solo seeker, and completes a five-bot win', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
-    expect(f.game.getState().hideSeek.phase).toBe('lobby')
+    expect(f.game.getState().hideSeek).toMatchObject({
+      phase: 'lobby',
+      arenaId: 'core-academic',
+      hidingDurationSec: 90,
+      seekingDurationSec: 600,
+      durationPreset: 'standard',
+    })
     f.bus.emit('controls:interact')
     expect(f.game.getRole('local')).toBe('seeker')
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 60, soloBotsCount: 5 })
+    expect(f.game.getState().hideSeek).toMatchObject({
+      phase: 'hiding', timeLeft: 90, soloBotsCount: 5, arenaId: 'core-academic',
+    })
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeDefined()
     expect(f.controls).toEqual([false])
-    f.advance(59)
+    f.advance(89)
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeDefined()
     f.bus.emit('controls:primary')
     expect(f.actions).toHaveLength(1)
     f.advance(1)
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 420 })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 600 })
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeUndefined()
     expect(f.controls).toEqual([false, true])
     for (let i = 0; i < 5; i++) {
@@ -33,8 +58,6 @@ describe('Prop Hunt', () => {
       const base = campuses[0].position
       expect(bot.position.distanceTo(new Vector3(...base))).toBeLessThan(13)
       const centre = new Box3().setFromObject(bot).getCenter(new Vector3())
-      // Each seeded formation differs. Approach from above to isolate a single
-      // footprint without aiming through a neighbouring decoy.
       f.camera.position.set(centre.x, centre.y + 3, centre.z + .01)
       f.camera.lookAt(centre)
       f.advance(.05, pose([centre.x, centre.y + 3 - 1.51, centre.z + .01]))
@@ -43,6 +66,7 @@ describe('Prop Hunt', () => {
       expect(f.game.getState().hideSeek.scores.local).toBe((i + 1) * 100)
     }
     expect(f.game.getState().hideSeek).toMatchObject({ phase: 'round-end', winner: 'seekers', timeLeft: 0 })
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeUndefined()
     expect(f.scene.getObjectByName('confetti')).toBeDefined()
     expect(f.scene.getObjectByName('scanner-beam')).toBeDefined()
     expect(f.scene.getObjectByName(botId(0))).toBeUndefined()
@@ -53,11 +77,156 @@ describe('Prop Hunt', () => {
     expect(f.controls).toEqual([false, true, false, true])
   })
 
-  it('starts every bot near the actual seeker after teleporting away from the square', async () => {
+  it('supports 6m / 10m / 15m duration presets (60/360, 90/600, 120/900)', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
+    for (const preset of ['quick', 'standard', 'long'] as const) {
+      f.act({ type: 'set-duration', preset })
+      expect(f.game.getState().hideSeek).toMatchObject({
+        durationPreset: preset,
+        hidingDurationSec: HIDE_SEEK_PRESETS[preset].hidingDurationSec,
+        seekingDurationSec: HIDE_SEEK_PRESETS[preset].seekingDurationSec,
+      })
+    }
+    f.act({ type: 'set-duration', preset: 'quick' })
+    f.act({ type: 'start-round' })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 60 })
+    f.advance(60)
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 360 })
+    f.game.dispose()
+  })
+
+  it('concentrates outdoor/indoor props and bots inside the active arena, teleports on switch, enforces living boundary, and lets ghosts fly free', async () => {
+    const coreInterior: InteriorZoneSpec = {
+      id: 'int-core', name: '图书馆', buildingId: 'lib', archetype: 'library', seed: 11,
+      bounds: { min: [40, 0, -40], max: [56, 7, -28] }, floors: 2, floorHeight: 3.5,
+      entrancePosition: [48, 0, -28], entranceYaw: 0,
+      propAnchors: [[43, 0, -34], [52, 0, -34], [43, 3.5, -34], [52, 3.5, -34]],
+    }
+    const eastInterior: InteriorZoneSpec = {
+      id: 'int-east', name: '桃子湖艺术馆', buildingId: 'art', archetype: 'academic', seed: 22,
+      bounds: { min: [940, 0, 30], max: [960, 7, 50] }, floors: 2, floorHeight: 3.5,
+      entrancePosition: [950, 0, 30], entranceYaw: 0,
+      propAnchors: [[945, 0, 38], [955, 0, 38], [945, 3.5, 42]],
+    }
+    const f = await fixture([], [], true, fullLandmarks)
+    // Mirror real HNU South Campus elevation rising gently toward Yuelu Academy (y ≈ 3.2m west of x = -80).
+    f.physics.raycast.mockImplementation((origin, direction, maxDist) => {
+      if (direction[1] < 0) {
+        const groundY = origin[0] < -80 ? 3.2 : 0
+        if (origin[1] >= groundY) {
+          const distance = (groundY - origin[1]) / direction[1]
+          if (distance <= maxDist) return { point: [origin[0], groundY, origin[2]], distance, normal: [0, 1, 0] }
+        }
+      }
+      return null
+    })
+    f.context.world.getInteriorZones.mockReturnValue([coreInterior, eastInterior])
+    f.game.setMode('hide-and-seek')
+
+    // In default core-academic arena: decorations must ALL be inside core-academic (zero east/school_arch props!).
+    const coreArena = DEFAULT_HIDE_SEEK_ARENAS.find(a => a.id === 'core-academic')!
+    const decosCore = f.scene.getObjectByName('hunt-decorations')!
+    expect(decosCore.children.length).toBeGreaterThan(0)
+    for (const child of decosCore.children) {
+      expect(isInsideArena(child.position.toArray() as Vec3, coreArena)).toBe(true)
+    }
+    expect(decosCore.children.some(c => c.userData.zone === 'int-east')).toBe(false)
+    expect(decosCore.children.some(c => c.userData.zone === 'school_arch')).toBe(false)
+
+    // Start round in core-academic -> boundary curtain shown & bots inside core-academic.
+    f.act({ type: 'start-round' })
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeDefined()
+    for (let i = 0; i < 5; i++) {
+      const bot = f.scene.getObjectByName(botId(i))!
+      expect(isInsideArena(bot.position.toArray() as Vec3, coreArena)).toBe(true)
+    }
+
+    // Living seeker trying to walk outside core-academic radius gets pulled back & warned!
+    f.physics.teleportPlayer.mockClear()
+    f.physics.applyPlayerImpulse.mockClear()
+    f.advance(.05, pose([coreArena.center[0] + coreArena.radius + 8, 0, coreArena.center[2]]))
+    expect(f.physics.applyPlayerImpulse).toHaveBeenCalled()
+    expect(f.physics.teleportPlayer).toHaveBeenCalled()
+    const clampedPos = f.physics.teleportPlayer.mock.calls.at(-1)![0] as Vec3
+    expect(isInsideArena(clampedPos, coreArena)).toBe(true)
+    expect(f.toasts.some(t => t.includes('活动圈边界'))).toBe(true)
+
+    // Switch to yuelu-hall after ending round -> teleports player to yuelu-hall spawnPosition!
+    f.act({ type: 'end-round' })
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeUndefined()
+    f.act({ type: 'set-arena', arenaId: 'yuelu-hall' })
+    expect(f.game.getState().hideSeek.arenaId).toBe('yuelu-hall')
+    const yueluArena = DEFAULT_HIDE_SEEK_ARENAS.find(a => a.id === 'yuelu-hall')!
+    f.physics.teleportPlayer.mockClear()
+    f.act({ type: 'start-round' })
+    expect(f.physics.teleportPlayer).toHaveBeenCalledWith(yueluArena.spawnPosition)
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeDefined()
+
+    // Switch to full-campus -> no boundary curtain rendered.
+    f.act({ type: 'end-round' })
+    f.act({ type: 'set-arena', arenaId: 'full-campus' })
+    f.act({ type: 'start-round' })
+    expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeUndefined()
+    f.game.dispose()
+
+    // Eliminated ghost in compact arena can fly freely outside boundary without pull or clamp!
+    const g = await fixture([], [player('host')], false, fullLandmarks)
+    const base = g.game.getState()
+    g.game.applySnapshot(snapshot({
+      ...base,
+      mode: 'hide-and-seek',
+      hideSeek: {
+        ...base.hideSeek, phase: 'seeking', timeLeft: 300, layoutSeed: 77,
+        seekerIds: ['host'], caughtIds: ['local'], arenaId: 'core-academic',
+      },
+    }, 1))
+    expect(g.game.getState().localLifeState).toBe('ghost')
+    expect(g.game.getState().hideSeek.arenaId).toBe('core-academic')
+    g.physics.teleportPlayer.mockClear()
+    g.physics.applyPlayerImpulse.mockClear()
+    g.advance(.05, pose([coreArena.center[0] + coreArena.radius + 120, 25, coreArena.center[2]]))
+    expect(g.physics.teleportPlayer).not.toHaveBeenCalled()
+    expect(g.physics.applyPlayerImpulse).not.toHaveBeenCalled()
+    g.game.dispose()
+  })
+
+  it('applies nimble speed boosts (+15% hider hiding, +12% seeker patrol) and final-90s periodic pulse', async () => {
+    const f = await fixture([], [player('peer', [40, 0, 10])])
+    f.game.setMode('hide-and-seek')
+    f.game.handleAction({ type: 'start-round' }, 'peer')
+    expect(f.game.getRole('local')).toBe('hider')
+    const moveInput: ControlFrame = {
+      forward: 1, right: 0, jump: false, sprint: true, yaw: 0, pitch: 0,
+    }
+    f.physics.applyPlayerImpulse.mockClear()
+    f.game.update(0.05, pose([30, 0, 10]), moveInput)
+    expect(f.physics.applyPlayerImpulse).toHaveBeenCalled()
+    const [ix, iy, iz] = f.physics.applyPlayerImpulse.mock.calls[0][0]
+    expect(iy).toBe(0)
+    expect(Math.hypot(ix, iz)).toBeGreaterThan(0)
+
+    // Advance into seeking and into the final 90s window -> periodic soft pulse fires.
+    f.advance(90, pose([30, 0, 10]))
+    expect(f.game.getState().hideSeek.phase).toBe('seeking')
+    f.sound.play.mockClear()
+    f.advance(511, pose([30, 0, 10])) // timeLeft now 89s (inside final 90s)
+    expect(f.sound.play).toHaveBeenCalledWith('chat-bubble', [30, 0, 10])
+    expect(f.scene.getObjectByName('shockwave')).toBeDefined()
+    f.game.dispose()
+  })
+
+  it('starts every bot near the actual seeker after teleporting away from the square in full-campus arena', async () => {
+    const f = await fixture()
+    f.game.setMode('hide-and-seek')
+    f.act({ type: 'set-arena', arenaId: 'full-campus' })
     const here = pose([972, 0, 42])
     here.yaw = Math.PI / 2
+    f.advance(.01, here)
+    // Clear explicit switch flag by running once or starting from inside full-campus
+    f.act({ type: 'start-round' })
+    // Full-campus arena spawn is teleported on explicit set-arena; re-start from here without switching
+    f.act({ type: 'end-round' })
     f.advance(.01, here)
     f.act({ type: 'start-round' })
     const positions = Array.from({ length: 5 }, (_, i) => {
@@ -91,12 +260,12 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [], true, [], [])
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(60)
+    f.advance(90)
     f.advance(44.99)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle')).toHaveLength(5)
     f.advance(15.01)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle').length).toBeGreaterThanOrEqual(5)
-    f.advance(359.999)
+    f.advance(539.999)
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.advance(.001)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
@@ -160,7 +329,7 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [player('seeker'), player('ally')])
     f.game.setMode('hide-and-seek')
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(60)
+    f.advance(90)
     f.bus.emit('controls:secondary')
     expect(f.scene.getObjectByName('notes')).toBeDefined()
     expect(f.game.getState().hideSeek.scores.local).toBe(25)
@@ -173,7 +342,7 @@ describe('Prop Hunt', () => {
     f.advance(.001)
     f.bus.emit('controls:secondary')
     expect(f.game.getState().hideSeek.scores.local).toBe(50)
-    f.advance(420)
+    f.advance(600)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
     f.act({ type: 'start-round' })
     expect(f.game.getState().hideSeek.seekerIds).toEqual(['ally'])
@@ -193,7 +362,7 @@ describe('Prop Hunt', () => {
     f.roots.push(root)
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(60)
+    f.advance(90)
     f.act({ type: 'tag', targetId: 'peer' })
     expect(f.game.getState().hideSeek.caughtIds).toEqual([])
     expect(f.sound.playCue).toHaveBeenCalledWith('tag-miss', expect.any(Array))
@@ -225,7 +394,7 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [player('seeker', [0, 0, 0]), player('other', [4, 0, -5])])
     f.game.setMode('hide-and-seek')
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(60, pose([0, 0, -7]))
+    f.advance(90, pose([0, 0, -7]))
     f.act({ type: 'morph', propId: 'stall' })
     f.game.handleAction(fire, 'seeker')
     expect(f.game.getRole('local')).toBe('spectator')

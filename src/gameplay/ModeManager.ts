@@ -279,7 +279,7 @@ export class ModeManager implements IGameplaySystem {
     }
     this.roam?.update(dt, localPose.position)
     this.demolition?.update(dt, localPose, this.weapon)
-    this.hunt?.update(dt, localPose)
+    this.hunt?.update(dt, localPose, input)
     this.footsteps?.update(localPose, input?.sprint)
     const zone = musicZone(this.context, localPose.position, localPose.lifeState ?? 'alive',
       !!this.demolition?.pvp.active || !!this.hunt?.endgame)

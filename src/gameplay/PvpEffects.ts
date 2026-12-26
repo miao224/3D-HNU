@@ -1,5 +1,5 @@
 import {
-  Color, CylinderGeometry, Group, InstancedMesh, Mesh, Object3D, OctahedronGeometry, RingGeometry, Vector3,
+  Color, CylinderGeometry, Group, InstancedMesh, Mesh, Object3D, RingGeometry, Vector3,
 } from 'three'
 import type { GameplayContext, PlayerCombatState } from '../types/gameplay'
 import type { IEventBus } from '../types/events'
@@ -7,7 +7,7 @@ import type { Vec3 } from '../types/world'
 import type { BlastRules } from './BlastRules'
 import { Effects, ink } from './Effects'
 import { disposeTree, seededRandom, TAU } from './geometry'
-import { worldLabel } from './WorldLabel'
+import { disposeWorldLabel, worldLabel } from './WorldLabel'
 
 function beacon() {
   const group = new Group()
@@ -69,7 +69,7 @@ export class PvpEffects extends Effects {
           })
         }
       } else {
-        if (signal.label) disposeTree(signal.label)
+        if (signal.label) disposeWorldLabel(signal.label)
         signal.label = worldLabel(text, 'sos')
         signal.group.add(signal.label)
       }
@@ -121,7 +121,7 @@ export class PvpEffects extends Effects {
   private firework(at: Vec3, index: number): void {
     if (this.rules.zone(at, 6.2)) return
     const material = ink(0xffffff)
-    const sparks = new InstancedMesh(new OctahedronGeometry(1), material, 96)
+    const sparks = new InstancedMesh(this.sharedOctahedron, material, 96)
     sparks.frustumCulled = false
     sparks.name = 'golden-fireworks'
     sparks.position.set(...at)

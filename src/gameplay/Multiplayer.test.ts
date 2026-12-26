@@ -115,17 +115,22 @@ describe('Host and guest gameplay protocol', () => {
     }
   })
 
-  it('replicates a guest taunt, an authoritative catch and reversed roles in the next round', async () => {
+  it('replicates a guest taunt, an authoritative catch, arenaId sync and reversed roles in the next round', async () => {
     const { host, guest, deliver } = await room()
     host.game.setMode('hide-and-seek')
+    host.act({ type: 'set-arena', arenaId: 'yuelu-hall' })
+    deliver()
+    expect(guest.game.getState().hideSeek.arenaId).toBe('yuelu-hall')
+    host.act({ type: 'set-arena', arenaId: 'core-academic' })
     host.act({ type: 'start-round' })
     deliver()
+    expect(guest.game.getState().hideSeek.arenaId).toBe('core-academic')
     expect(guest.game.getRole('guest')).toBe('hider')
     expect(host.controls).toEqual([false])
     guest.bus.emit('controls:primary')
     expect(guest.context.avatar.setLocalMorphProp).toHaveBeenCalledWith('bike')
     expect(host.context.avatar.setLocalMorphProp).not.toHaveBeenCalled()
-    host.advance(60, pose([150, 0, -6]))
+    host.advance(90, pose([150, 0, -6]))
     guest.advance(30)
     deliver()
     guest.bus.emit('controls:secondary')

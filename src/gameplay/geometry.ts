@@ -1,6 +1,6 @@
 import {
   BoxGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, InstancedMesh, Matrix4,
-  Mesh, MeshLambertMaterial, Quaternion, Texture, Vector3,
+  Mesh, MeshLambertMaterial, Quaternion, Sprite, Texture, Vector3,
 } from 'three'
 import type { BufferGeometry, ColorRepresentation, Material, Object3D } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -56,15 +56,16 @@ export class Model {
   }
 }
 
-/** Only use for private subtrees. Shared resources are released once per tree. */
+/** Only use for private subtrees. Shared resources marked userData.shared are preserved. */
 export function disposeTree(root: Object3D): void {
   root.removeFromParent()
   const resources = new Set<BufferGeometry | Material | Texture>()
   root.traverse(child => {
-    if (!(child instanceof Mesh)) return
+    if (!(child instanceof Mesh) && !(child instanceof Sprite)) return
     if (child instanceof InstancedMesh) child.dispose()
-    resources.add(child.geometry)
+    if (child.geometry && !child.geometry.userData?.shared) resources.add(child.geometry)
     for (const mat of Array.isArray(child.material) ? child.material : [child.material]) {
+      if (!mat || mat.userData?.shared) continue
       resources.add(mat)
       for (const value of Object.values(mat)) if (value instanceof Texture) resources.add(value)
     }
