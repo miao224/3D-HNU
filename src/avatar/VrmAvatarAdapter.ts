@@ -108,6 +108,8 @@ export class VrmAvatarAdapter {
   dispose() {
     this.request++
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
+    this.model?.removeFromParent()
+    this.model?.clear()
     this.bones.clear()
     this.model = undefined
     this.vrm = undefined

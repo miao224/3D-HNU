@@ -10,6 +10,7 @@ import { demolitionView, guestArrival } from './Placement'
 import { connectWorldPhysics } from './WorldPhysics'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
+import { localFacing } from '../network/LocalFacing'
 import { sanctuaryId } from './Monuments'
 import { createPhysicsWorld } from '../physics'
 import { createUI } from '../ui'
@@ -19,6 +20,15 @@ import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
 import type { UISettings } from '../types/ui'
 import type { LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
+
+export function landmarkHeading(position: Vec3, lookAt: Vec3): { yaw: number; pitch: number } {
+  const dx = position[0] - lookAt[0]
+  const dz = position[2] - lookAt[2]
+  return {
+    yaw: Math.atan2(dx, dz),
+    pitch: Math.atan2(lookAt[1] - position[1] - 1.54, Math.hypot(dx, dz)),
+  }
+}
 
 /** The single composition root. Feature modules communicate through contracts and this bus. */
 export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): Promise<void> {
@@ -76,6 +86,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     ui.mount(root, {
       hasLineOfSight, profile: { ...profile }, settings: { ...settings }, weapon: 'c4',
       session: network.getSession(), gameplay: gameplay.getState(), landmarks: [], propCatalog: [],
+      minimap: null, hideSeekArenas: [],
     })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
     physics.registerStaticBox('protected-monument-plinth', [0, 2.5, 0], [3.2, 2.5, 3.2], 'protected')
@@ -108,20 +119,39 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   function guideDemolition(state: GameplayState) {
     const view = demolitionView(physics, position, settings.cameraMode, camera.aspect,
       world.getDestructibleSpecs(), state.demolitionDamage)
-    if (view) controls.setLook(view.yaw, view.pitch)
+    if (view) {
+      controls.setLook(view.yaw, view.pitch)
+      localFacing(bus).yaw = view.yaw
+    }
     bus.emit('ui:toast', {
       level: 'info', durationMs: 2700,
       text: view ? view.name + ' · 主动作发射或放置，副动作引爆 C4' : '前往东方红广场、书院门前、牌坊或校名石寻找绿条目标',
     })
+    return view
   }
 
-  function teleport({ position, lookAt }: LandmarkInfo) {
-    physics.teleportPlayer(position)
-    const dx = position[0] - lookAt[0]
-    const dz = position[2] - lookAt[2]
-    const pitch = Math.atan2(lookAt[1] - position[1] - 1.54, Math.hypot(dx, dz))
-    controls.setLook(Math.atan2(dx, dz), pitch)
-    if (lastMode === 'demolition') guideDemolition(gameplay.getState())
+  function teleport({ position: destination, lookAt }: LandmarkInfo) {
+    const heading = landmarkHeading(destination, lookAt)
+    let { yaw, pitch } = heading
+    controls.setLook(yaw, pitch)
+    localFacing(bus).yaw = yaw
+    physics.teleportPlayer(destination)
+    world.setPlayerPositionForStreaming?.(destination)
+    if (lastMode === 'demolition') {
+      const view = guideDemolition(gameplay.getState())
+      if (view) {
+        yaw = view.yaw
+        pitch = view.pitch
+      }
+    }
+    localFacing(bus).yaw = yaw
+    const pose: AvatarPoseState = {
+      position: [...destination], grounded: true, yaw, pitch,
+      speed: 0, emote, morphedPropId, lifeState,
+    }
+    controls.updateCamera(pose, 0)
+    bus.emit('physics:player', { position: [...destination], velocity: [0, 0, 0], grounded: true })
+    network.sendPose(pose, gameplay.getRole(network.getSession().localId))
   }
 
   function updateProfile(patch: Partial<PlayerProfile>) {
@@ -310,7 +340,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   })
 
   const landmarks = world.getLandmarks()
-  bus.emit('world:ready', { landmarks, propCatalog: world.getPropCatalog() })
+  bus.emit('world:ready', {
+    landmarks,
+    propCatalog: world.getPropCatalog(),
+    minimap: world.getMinimapConfig?.() ?? null,
+    hideSeekArenas: world.getHideSeekArenas?.() ?? [],
+  })
   const spawn = landmarks.find(item => item.id === 'dongfanghong_square') ?? landmarks[0]
   if (spawn) teleport(spawn)
   bus.emit('app:ready')

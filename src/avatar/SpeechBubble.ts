@@ -44,6 +44,7 @@ export class SpeechBubble {
   private readonly birth = performance.now()
   private readonly expiresAt: number
   readonly channel: SpeechBubbleData['channel']
+  private disposed = false
 
   constructor(data: SpeechBubbleData) {
     this.id = data.id
@@ -92,12 +93,13 @@ export class SpeechBubble {
     this.texture.needsUpdate = true
   }
 
-  update(now = Date.now(), dt = 1 / 60): boolean {
+  update(now = Date.now(), _dt = 1 / 60): boolean {
+    if (this.disposed) return false
     const age = performance.now() - this.birth
     const pop = Math.min(1, Math.max(.005, age / 170))
     const fade = this.expiresAt - now
     if (fade <= 0) {
-      this.sprite.visible = false
+      this.dispose()
       return false
     }
     this.sprite.visible = true
@@ -123,11 +125,17 @@ export class SpeechBubble {
   }
 
   dispose() {
+    if (this.disposed) return
+    this.disposed = true
     const root = this.sprite.parent
     if (root?.userData.speechBubble === this) delete root.userData.speechBubble
+    this.sprite.visible = false
     this.sprite.removeFromParent()
+    this.sprite.material.map = null
     this.sprite.material.dispose()
     this.texture.dispose()
+    this.canvas.width = 0
+    this.canvas.height = 0
   }
 }
 

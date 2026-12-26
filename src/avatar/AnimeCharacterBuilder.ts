@@ -11,6 +11,7 @@ const ramp = new DataTexture(new Uint8Array([
   60, 60, 60, 255, 124, 124, 124, 255, 205, 205, 205, 255, 255, 255, 255, 255,
 ]), 4, 1, RGBAFormat)
 ramp.minFilter = ramp.magFilter = NearestFilter
+ramp.userData = { shared: true }
 ramp.needsUpdate = true
 
 const ink = 0x311e3d, ivory = 0xfff8ee, skin = 0xffc8a9, navy = 0x283158

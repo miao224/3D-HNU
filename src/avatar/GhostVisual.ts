@@ -27,6 +27,7 @@ export class GhostVisual {
   private readonly ring: Mesh
   readonly body: Mesh
   private readonly motes: Mesh[] = []
+  private disposed = false
   constructor() {
     this.root.name = 'ghost-visual'
     this.body = new Mesh(mantle(), new MeshBasicMaterial({
@@ -78,12 +79,22 @@ export class GhostVisual {
   }
 
   dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    const parent = this.root.parent
+    if (parent?.userData.ghost === this) delete parent.userData.ghost
+    this.root.removeFromParent()
+    const geometries = new Set<{ dispose(): void }>()
+    const materials = new Set<{ dispose(): void }>()
     this.root.traverse(node => {
       const mesh = node as Mesh
-      mesh.geometry?.dispose()
-      if (Array.isArray(mesh.material)) mesh.material.forEach(item => item.dispose())
-      else mesh.material?.dispose()
+      if (mesh.geometry) geometries.add(mesh.geometry)
+      if (Array.isArray(mesh.material)) mesh.material.forEach(item => { if (item) materials.add(item) })
+      else if (mesh.material) materials.add(mesh.material)
     })
+    for (const geometry of geometries) geometry.dispose()
+    for (const material of materials) material.dispose()
+    this.motes.length = 0
     this.root.clear()
   }
 }

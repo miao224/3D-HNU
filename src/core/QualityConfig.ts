@@ -8,9 +8,9 @@ export interface QualityConfig {
 }
 
 export const QUALITY_CONFIG = {
-  low:    { maxPixelRatio: 1,   shadows: false, shadowMapSize: 512,  viewDistance: 520 },
-  medium: { maxPixelRatio: 1.5, shadows: true,  shadowMapSize: 1024, viewDistance: 1200 },
-  high:   { maxPixelRatio: 2,   shadows: true,  shadowMapSize: 2048, viewDistance: 1900 },
+  low:    { maxPixelRatio: 1.0,  shadows: false, shadowMapSize: 512,  viewDistance: 520 },
+  medium: { maxPixelRatio: 1.25, shadows: true,  shadowMapSize: 1024, viewDistance: 1200 },
+  high:   { maxPixelRatio: 1.5,  shadows: true,  shadowMapSize: 1536, viewDistance: 1900 },
 } as const satisfies Record<QualityTier, QualityConfig>
 
 export interface DeviceHints {
