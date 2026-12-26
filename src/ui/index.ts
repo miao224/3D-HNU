@@ -55,8 +55,8 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   const feedback = createToastAndCrosshair(context)
   const panels = { lobby: lobby.element, settings: settings.element, room: lobby.room, map: map.element }
   hud.append(top.element, mode.element, guide.element, conversation.element, touch.element)
-  veil.append(panels.settings, panels.room, panels.map, solemn.element)
-  surface.append(hud, veil, mode.blind, lobby.element, loading, feedback.element)
+  veil.append(panels.settings, panels.room, panels.map)
+  surface.append(hud, veil, mode.blind, lobby.element, loading, solemn.element, feedback.element)
   root.append(surface)
 
   // Mobile keyboards can resize only the visual viewport. Keep the canvas
@@ -137,6 +137,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     if (blind !== (state.ready && state.panel !== 'lobby' && isBlind(state))) layout()
   }
 
+  on('ui:open-solemn', () => solemn.open())
   on('app:ready', () => {
     state.ready = true
     layout()

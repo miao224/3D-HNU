@@ -12,6 +12,7 @@ import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay,
  */
 export interface AppEventMap {
   'ui:toggle-guide': void
+  'ui:open-solemn': void
   'app:progress': { fraction: number; label?: string }
   'app:ready': void
   'app:error': { source: string; message: string }

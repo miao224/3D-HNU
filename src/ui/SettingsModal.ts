@@ -39,9 +39,10 @@ export function createSettingsModal(context: Context) {
   const avatar = createAvatarPicker(context)
   const wardrobe = el('section', 'wardrobe')
   wardrobe.append(el('h3', '', '角色换装'), avatar.element)
+  const solemn = button('查看先烈告示与免责声明', 'quiet', () => bus.emit('ui:open-solemn'))
   const cheatsheet = el('section', 'cheatsheet')
   cheatsheet.append(
-    el('h3', '', '操作指南'),
+    el('h3', '', '操作指南'), solemn,
     el('p', '', 'WASD 移动 · Shift 奔跑 · 空格跳跃 · 1 / 2 / 3 切换武器'),
     el('p', '', '右键拖动环视 · V 切换视角 · F 主动作 · R 副动作 · E 交互'),
     el('p', '', '左键锁定鼠标 · Esc 释放 · T 聊天 · M 设置'),
