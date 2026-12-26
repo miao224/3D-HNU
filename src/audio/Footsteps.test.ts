@@ -1,8 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { fixture, pose } from '../gameplay/testFixture'
-import { footstepFor } from './Footsteps'
+import { Footsteps, footstepFor } from './Footsteps'
 
 describe('campus footsteps', () => {
+  it.each([[false, 1.85], [true, 2.3]] as const)('uses fixed-step metres for sprint=%s and plays one landing', async (sprint, stride) => {
+    const f = await fixture()
+    const footsteps = new Footsteps(f.context.world, f.sound)
+    const frame = (stepDistance: number, grounded = true, landedImpact = 0) => {
+      const p = { ...pose([150, 0, 0]), grounded, speed: 5 }
+      footsteps.physics({ position: p.position, grounded, velocity: [5, 0, 0], stepDistance, landedImpact })
+      footsteps.update(p, sprint)
+    }
+    frame(0)
+    frame(stride - .01)
+    frame(0)
+    expect(f.sound.play).not.toHaveBeenCalled()
+    frame(.02)
+    expect(f.sound.play).toHaveBeenCalledExactlyOnceWith('footstep-stone')
+    frame(0, false)
+    frame(0, true, 7)
+    frame(0)
+    expect(f.sound.play).toHaveBeenCalledTimes(2)
+    expect(f.sound.play).toHaveBeenLastCalledWith('land')
+    f.game.dispose()
+  })
+
   it('maps surfaces to three distinct cues with interior priority', () => {
     expect(footstepFor('stone')).toBe('footstep-stone')
     expect(footstepFor('road')).toBe('footstep-stone')

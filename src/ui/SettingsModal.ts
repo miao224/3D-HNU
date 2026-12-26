@@ -21,8 +21,7 @@ export function createSettingsModal(context: Context) {
   function slider(key: 'bgmVolume' | 'sfxVolume', title: string) {
     const row = el('div', 'volume-row')
     const input = el('input', key === 'bgmVolume' ? 'bgm-volume' : 'sfx-volume')
-    label(input, key === 'bgmVolume' ? '主音量' : title)
-    if (key === 'bgmVolume') row.setAttribute('aria-label', title)
+    label(input, title)
     input.type = 'range'
     input.min = '0'
     input.max = '100'
@@ -37,7 +36,6 @@ export function createSettingsModal(context: Context) {
       state.settings = { ...state.settings, [key]: value }
       update()
       bus.emit(key === 'bgmVolume' ? 'audio:bgm-volume' : 'audio:sfx-volume', value)
-      if (key === 'bgmVolume') bus.emit('ui:settings', { volume: value })
     }
     row.append(input, percent)
     return { row, title, update }
@@ -64,7 +62,7 @@ export function createSettingsModal(context: Context) {
   cheatsheet.append(
     el('h3', '', '操作指南'), solemn,
     el('p', '', 'WASD 移动 · Shift 奔跑 · 空格跳跃 · 1 / 2 / 3 切换武器'),
-    el('p', '', '右键拖动环视 · V 切换视角 · F 主动作 · R 副动作 · E 交互'),
+    el('p', '', '锁定鼠标后移动环视 · V 切换视角 · 左键主动作 · 右键或 R 副动作 · E 交互'),
     el('p', '', 'ESC 切换鼠标显示/隐藏 · T 气泡聊天 · M 设置 · H 玩法'),
     el('p', '', '倒地按 F 呼救，靠近后按住 E 救援。幽灵用空格上浮、Ctrl / C 下潜。'),
     el('p', '', '触屏左侧摇杆移动，推到边缘奔跑。滑动右侧空白处转动视角。'),

@@ -166,6 +166,7 @@ export function validAction(value: unknown): value is RoomAction {
     case 'tree-topple':
       return validId(value.treeId) && (value.origin === undefined || vector(value.origin))
         && (value.impulse === undefined || vector(value.impulse))
+        && (value.revision === undefined || integer(value.revision, Number.MAX_SAFE_INTEGER))
     case 'chat-bubble': return chat(value.message)
     default: return false
   }

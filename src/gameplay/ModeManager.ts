@@ -1,6 +1,7 @@
 import { HemisphereLight, Light } from 'three'
 import type { Mesh } from 'three'
 import type { AvatarPoseState } from '../types/avatar'
+import type { ControlFrame } from '../types/controls'
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type {
   BuildingDamageState, DemolitionEvent, GameModeId, GameplayAction, GameplayContext,
@@ -87,7 +88,6 @@ export class ModeManager implements IGameplaySystem {
       }),
       this.bus.on('controls:enabled', enabled => { if (!enabled) this.release() }),
       this.bus.on('avatar:morph', id => this.hunt?.localMorphed(id)),
-      this.bus.on('ui:nickname', name => this.setNickname(name)),
       this.bus.on('avatar:profile', profile => this.setNickname(profile.nickname)),
       this.bus.on('room:action', action => this.previewGuestAction(action)),
       this.bus.on('network:session', session => this.sessionChanged(session)),
@@ -96,21 +96,6 @@ export class ModeManager implements IGameplaySystem {
         this.hunt?.removeActor(id)
       }),
     )
-    // controls:interact is a press event. End holds on key/pointer release
-    // even when focus was transferred to a menu or chat during the rescue.
-    if (typeof window !== 'undefined') {
-      const keyUp = (e: KeyboardEvent) => { if (e.code === 'KeyE') this.release() }
-      window.addEventListener('keyup', keyUp, true)
-      window.addEventListener('pointerup', this.release, true)
-      window.addEventListener('pointercancel', this.release, true)
-      window.addEventListener('blur', this.release)
-      this.listeners.push(() => {
-        window.removeEventListener('keyup', keyUp, true)
-        window.removeEventListener('pointerup', this.release, true)
-        window.removeEventListener('pointercancel', this.release, true)
-        window.removeEventListener('blur', this.release)
-      })
-    }
     this.enter()
     this.publish()
   }
@@ -197,6 +182,10 @@ export class ModeManager implements IGameplaySystem {
     const ctx = this.context
     if (!ctx) return
     const session = ctx.network.getSession()
+    if (action.type === 'tree-topple') {
+      if (!session.isHost && actorId === session.hostId) this.demolition?.handleAction(action, actorId)
+      return
+    }
     if (!session.isHost || !participants(ctx, session).has(actorId)) return
     if (action.type === 'brawl-start' && session.isHost) {
       this.demolition?.handleAction(action, actorId)
@@ -261,7 +250,7 @@ export class ModeManager implements IGameplaySystem {
     this.bus.emit('gameplay:state', this.getState())
   }
 
-  getState(): GameplayState & Pick<RoomStateSnapshot, 'toppledTreeIds'> {
+  getState(): GameplayState {
     const life = this.hunt?.lifeState ?? 'alive'
     return {
       mode: this.mode,
@@ -279,13 +268,19 @@ export class ModeManager implements IGameplaySystem {
 
   getDebrisMeshes(): Mesh[] { return this.demolition?.getDebrisMeshes() ?? this.empty }
 
-  update(dt: number, localPose: AvatarPoseState): void {
+  update(dt: number, localPose: AvatarPoseState, input?: ControlFrame): void {
     if (!this.context || !Number.isFinite(dt) || dt < 0) return
     this.pose = localPose
+    if (input && this.demolition?.pvp.active) {
+      this.demolition.pvp.interact(!!input.interactHold)
+      if (input.sosPressed && this.demolition.pvp.lifeState === 'downed') {
+        this.bus.emit('room:action', { type: 'pvp-sos' })
+      }
+    }
     this.roam?.update(dt, localPose.position)
     this.demolition?.update(dt, localPose, this.weapon)
     this.hunt?.update(dt, localPose)
-    this.footsteps?.update(localPose)
+    this.footsteps?.update(localPose, input?.sprint)
     const zone = musicZone(this.context, localPose.position, localPose.lifeState ?? 'alive',
       !!this.demolition?.pvp.active || !!this.hunt?.endgame)
     if (zone !== this.bgmZone) {

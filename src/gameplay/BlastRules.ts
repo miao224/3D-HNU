@@ -1,5 +1,5 @@
 import { Box3, type Mesh } from 'three'
-import { crossesSanctuary, MONUMENT_NOTICE, sanctuaryId } from '../core/Monuments'
+import { HERITAGE_BOUNDS, crossesSanctuary, MONUMENT_NOTICE, sanctuaryId } from '../core/Monuments'
 import type { WeaponId } from '../types/gameplay'
 import type { DestructibleTargetSpec, LandmarkInfo, Vec3 } from '../types/world'
 
@@ -10,21 +10,6 @@ export const blast = {
 } satisfies Record<WeaponId, { radius: number; power: number }>
 
 const maxRadius = Math.max(...Object.values(blast).map(w => w.radius))
-type Bounds = readonly [id: string, left: number, right: number, near: number, far: number]
-
-// Rounded outwards from the union of decoded POSITION accessors in the
-// shipped campus GLBs. Some landmark coordinates are the visitor's viewpoint,
-// many metres from the building. Keep the shared sanctuaries AND the mesh.
-const heritageBounds: Bounds[] = [
-  ['dongfanghong_mao_statue', -28, 3.2, -19.2, 19.2],
-  ['grand_auditorium', -168, -99, -89, -50],
-  ['red_hall', -25, 57, 45, 108],
-  ['old_library_heritage', -97, -58, -101, -36],
-  ['yuelu_academy', -307, -193, -133, -41],
-  ['zibei_pavilion', 58, 97, -31, -10],
-  ['name_stone', 872, 892, 66, 89],
-  ['school_arch', 974, 990, 49, 59],
-]
 
 const additionalHeritage = /xiao[_ -]?jin[_ -]?guang|[肖萧]劲光|ai[_ -]?wan|爱晚亭|early[_ -]?build|heritage|早期建筑|胜利斋|二院|工程馆|一舍|七舍|老九舍|special[_ -]?collections|特藏分馆/i
 const namedSanctuary = /dongfanghong_mao_statue|毛主席像|yuelu[_ -]?mountain|岳麓山|red[_ -]?hall|校一办公楼|红楼|grand[_ -]?auditorium|大礼堂|yuelu[_ -]?academy|岳麓书院|zibei|自卑亭|old[_ -]?library|老图书馆|name[_ -]?stone|校名石|校碑|school[_ -]?arch|书院牌坊/i
@@ -33,7 +18,7 @@ const heritage = (name: string) => additionalHeritage.test(name) || namedSanctua
 
 /** Additional safeguards are local to this world so two rooms cannot share map state. */
 export class BlastRules {
-  private readonly bounds = heritageBounds.slice()
+  private readonly bounds = HERITAGE_BOUNDS.slice()
   private readonly knownMeshes = new Set<string>()
 
   constructor(landmarks: LandmarkInfo[] = [], targets: DestructibleTargetSpec[] = []) {

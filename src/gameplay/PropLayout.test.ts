@@ -1,8 +1,10 @@
+import { Scene } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import type { HideSeekState } from '../types/gameplay'
 import type { InteriorArchetype, InteriorZoneSpec, Vec3 } from '../types/world'
 import { defaultProps } from './PropModels'
 import { PropLayout } from './PropLayout'
+import { RoundProps } from './RoundProps'
 import { fixture, player, pose, snapshot } from './testFixture'
 
 function room(archetype: InteriorArchetype, index = 0): InteriorZoneSpec {
@@ -19,6 +21,28 @@ function room(archetype: InteriorArchetype, index = 0): InteriorZoneSpec {
 }
 
 describe('deterministic indoor prop layouts', () => {
+  it('streams the local room visuals without changing the shared scanner layout', () => {
+    const rooms = [room('academic'), room('dorm', 1)]
+    const layout = new PropLayout({ raycast: () => null }, [], defaultProps, 98, rooms)
+    const original = layout.decorations.slice()
+    const scene = new Scene()
+    let active = rooms[0].id
+    const props = new RoundProps(scene, id => active === id)
+    props.show(layout)
+    const group = scene.getObjectByName('hunt-decorations')!
+    const visible = () => new Set(group.children.map(node => node.userData.zone))
+    expect(visible()).toEqual(new Set([rooms[0].id]))
+    active = rooms[1].id
+    props.update()
+    expect(visible()).toEqual(new Set([rooms[1].id]))
+    active = ''
+    props.update()
+    expect(group.children).toHaveLength(0)
+    expect(layout.decorations).toEqual(original)
+    props.dispose()
+    expect(scene.children).toHaveLength(0)
+  })
+
   it('furnishes all six archetypes on both storeys using authoritative anchors and layout seed', () => {
     const kinds: InteriorArchetype[] = ['academic', 'library', 'lab', 'cafe-club', 'dorm', 'shop']
     const zones = kinds.map(room)

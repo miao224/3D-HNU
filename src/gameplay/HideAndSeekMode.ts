@@ -63,7 +63,7 @@ export class HideAndSeekMode {
       other => item.id === other.id || item.fallbackShape === other.fallbackShape,
     ))] : defaultProps
     ctx.avatar.setPropCatalog?.(this.catalog)
-    this.props = new RoundProps(ctx.scene)
+    this.props = new RoundProps(ctx.scene, ctx.world.isInteriorActive?.bind(ctx.world))
     if (ctx.network.getSession().isHost) this.setLayout(nextLayoutSeed())
   }
 
@@ -439,6 +439,7 @@ export class HideAndSeekMode {
   }
 
   update(dt: number, pose: AvatarPoseState): void {
+    this.props.update()
     const elapsed = this.backgroundTimer === undefined ? dt : this.elapsed()
     this.time += elapsed
     this.localPose = pose

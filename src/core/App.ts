@@ -1,16 +1,20 @@
 import { createSoundEngine } from '../audio'
 import { createAvatarSystem } from '../avatar'
 import { createControls } from '../controls'
+import { campusNickname } from './Nickname'
+import { sightCheck } from './PlayerVisibility'
+import { connectChat } from './Chat'
 import { Engine } from './Engine'
 import { EventBus } from './EventBus'
 import { demolitionView, guestArrival } from './Placement'
+import { connectWorldPhysics } from './WorldPhysics'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
 import { sanctuaryId } from './Monuments'
 import { createPhysicsWorld } from '../physics'
 import { createUI } from '../ui'
 import { createWorldSystem } from '../world'
-import type { AvatarPoseState, EmoteId, PlayerProfile } from '../types/avatar'
+import type { AvatarPoseState, EmoteId, LifeState, PlayerProfile } from '../types/avatar'
 import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
 import type { UISettings } from '../types/ui'
@@ -23,7 +27,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   const { scene, camera, renderer } = engine
   const world = createWorldSystem(bus)
   const physics = createPhysicsWorld(bus)
-  const avatar = createAvatarSystem(bus)
+  const hasLineOfSight = sightCheck(physics)
+  const avatar = createAvatarSystem(bus, hasLineOfSight)
   const controls = createControls(bus)
   const gameplay = createGameplaySystem(bus)
   const sound = createSoundEngine(bus)
@@ -33,6 +38,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   const profile: PlayerProfile = { peerId: 'local', nickname: '湖大学子', presetId: 'hnu-sakura' }
   const settings: UISettings = {
     quality: engine.quality, timeOfDay: 'noon', cameraMode: 'third-person', muted: false, volume: 0.7,
+    bgmVolume: .35, sfxVolume: 1,
   }
   let emote: EmoteId = 'none'
   let emoteTime = 0
@@ -42,6 +48,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   let position: Vec3 = [0, 0, 0]
   let joining = false
   let lastMode: GameplayState['mode'] = 'free-roam'
+  let lifeState: LifeState = 'alive'
 
   function dispose() {
     if (listeners.signal.aborted) return
@@ -67,7 +74,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
 
   try {
     ui.mount(root, {
-      profile: { ...profile }, settings: { ...settings }, weapon: 'c4',
+      hasLineOfSight, profile: { ...profile }, settings: { ...settings }, weapon: 'c4',
       session: network.getSession(), gameplay: gameplay.getState(), landmarks: [], propCatalog: [],
     })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
@@ -75,19 +82,21 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     if (listeners.signal.aborted) return
     // Listen before loading. A streamed collider can arrive while a preset,
     // gameplay or a later campus chunk is still being decoded.
-    bus.on('world:collider-added', ({ id, mesh }) => physics.registerStaticTrimesh(id, mesh))
-    bus.on('world:collider-removed', id => physics.removeStaticBody(id))
+    const registerCampus = connectWorldPhysics(bus, physics)
     world.setQuality(settings.quality)
     avatar.setQuality(settings.quality)
     world.setTimeOfDay(settings.timeOfDay)
     await world.loadInitialChunks((fraction, label) => bus.emit('app:progress', { fraction, label }))
     if (listeners.signal.aborted) return
-    for (const mesh of world.getColliderMeshes()) physics.registerStaticTrimesh(mesh.name, mesh)
+    registerCampus(world)
     controls.init(canvas, camera, physics)
     controls.setEnabled(false)
     controls.setCameraMode(settings.cameraMode)
     avatar.setCameraMode(settings.cameraMode)
     sound.setVolume(settings.volume)
+    sound.setBgmVolume?.(settings.bgmVolume!)
+    sound.setSfxVolume?.(settings.sfxVolume!)
+    sound.setBgmZone?.('quiet-dongfanghong')
     await gameplay.init({ scene, camera, world, physics, avatar, sound, network })
     if (listeners.signal.aborted) return
   } catch (error) {
@@ -136,6 +145,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   }
 
   function applyAction(action: RoomAction, actorId: string) {
+    if (action.type === 'tree-topple') return gameplay.handleAction(action, actorId)
     if (!network.getSession().isHost) return
     if (action.type === 'set-mode') gameplay.setMode(action.mode)
     else if (action.type === 'set-time') {
@@ -146,6 +156,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
 
   bus.on('room:action', action => {
     const { isHost, localId } = network.getSession()
+    if (action.type === 'chat-bubble') return network.sendAction(action)
     if (isHost) applyAction(action, localId)
     else network.sendAction(action)
   })
@@ -155,7 +166,16 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     run('network', network.joinRoom(code))
   })
   bus.on('room:leave', () => run('network', network.leaveRoom()))
-  bus.on('chat:send', text => network.sendChat(text))
+  connectChat(bus, network, avatar, sound, () => lifeState)
+  bus.on('chat:typing', typing => controls.setChatTyping?.(typing))
+  bus.on('avatar:life-state', ({ peerId, state }) => {
+    if (peerId !== 'local' && peerId !== profile.peerId) return
+    lifeState = state
+    if (state !== 'alive') {
+      emote = 'none'
+      if (morphedPropId) bus.emit('avatar:morph', null)
+    }
+  })
   bus.on('network:session', session => {
     if (session.isHost || !session.roomCode) joining = false
     if (session.localId !== profile.peerId) updateProfile({ peerId: session.localId })
@@ -182,6 +202,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   bus.on('physics:player', player => { position = player.position })
   bus.on('physics:teleported', feet => { position = feet })
   bus.on('gameplay:state', state => {
+    lifeState = state.localLifeState ?? 'alive'
     if (state.mode !== lastMode && state.mode === 'demolition') guideDemolition(state)
     lastMode = state.mode
     publishState()
@@ -200,13 +221,24 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     // Avoid running the simulation and announcing discoveries behind the lobby.
     if (enabled && !started) {
       started = true
+      if (!window.matchMedia('(pointer: coarse)').matches) controls.setPointerLockEnabled?.(true)
       engine.start(frame)
     }
   })
   bus.on('controls:toggle-camera', () => {
     bus.emit('ui:settings', { cameraMode: settings.cameraMode === 'first-person' ? 'third-person' : 'first-person' })
   })
+  // SoundEngine listens to the same channel events. Persist the two independent
+  // gains in UI state so later quality or camera changes cannot reset them.
+  function saveGain(key: 'bgmVolume' | 'sfxVolume', value: number) {
+    settings[key] = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+    bus.emit('ui:settings-changed', { ...settings })
+  }
+  bus.on('audio:bgm-volume', value => saveGain('bgmVolume', value))
+  bus.on('audio:sfx-volume', value => saveGain('sfxVolume', value))
   bus.on('ui:settings', patch => {
+    if (patch.bgmVolume !== undefined) saveGain('bgmVolume', patch.bgmVolume)
+    if (patch.sfxVolume !== undefined) saveGain('sfxVolume', patch.sfxVolume)
     if (patch.quality) {
       settings.quality = patch.quality
       engine.setQuality(patch.quality)
@@ -232,7 +264,9 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
     if (patch.timeOfDay) bus.emit('room:action', { type: 'set-time', timeOfDay: patch.timeOfDay })
   })
-  bus.on('ui:nickname', nickname => updateProfile({ nickname }))
+  bus.on('ui:nickname', nickname => {
+    if (!started) updateProfile({ nickname: campusNickname(nickname) })
+  })
   bus.on('avatar:select', presetId => {
     const request = ++avatarRequest
     run('avatar', avatar.setLocalPreset(presetId).then(() => {
@@ -254,6 +288,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
   })
   bus.on('avatar:emote', id => {
+    if (lifeState !== 'alive') return
     if (sanctuaryId(position) === 'dongfanghong_mao_statue') {
       emote = 'none'
       bus.emit('ui:toast', { level: 'info', text: '毛主席雕像瞻仰区域请保持庄重，暂不支持娱乐动作或道具变身', durationMs: 2200 })
@@ -263,7 +298,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     emoteTime = 0
   })
   bus.on('avatar:morph', id => {
-    if (sanctuaryId(position) === 'dongfanghong_mao_statue') {
+    if (id && lifeState !== 'alive') return
+    if (id && sanctuaryId(position) === 'dongfanghong_mao_statue') {
       morphedPropId = null
       avatar.setLocalMorphProp(null)
       bus.emit('ui:toast', { level: 'info', text: '毛主席雕像瞻仰区域请保持庄重，暂不支持娱乐动作或道具变身', durationMs: 2200 })
@@ -282,7 +318,11 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   function frame(dt: number) {
     network.update(dt)
     const input = controls.sample(dt)
+    input.ghostMode = lifeState === 'ghost'
+    input.downed = lifeState === 'downed'
     const player = physics.stepPlayer(input, dt)
+    world.setPlayerPositionForStreaming?.(player.position)
+    world.update(dt)
     if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId)) {
       emote = 'none'
       morphedPropId = null
@@ -293,14 +333,13 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
         ((emote === 'wave' || emote === 'cheer') && emoteTime > 3)) emote = 'none'
     const pose: AvatarPoseState = {
       position: player.position, grounded: player.grounded, yaw: input.yaw, pitch: input.pitch,
-      speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId,
+      speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId, lifeState,
     }
     controls.updateCamera(pose, dt)
+    gameplay.update(dt, pose, input)
     avatar.updateLocal(pose, dt)
     avatar.syncRemotePlayers(network.getRemotePlayers(), dt)
-    gameplay.update(dt, pose)
     physics.step(dt, gameplay.getDebrisMeshes())
-    world.update(dt)
     sound.updateListener(camera)
     network.sendPose(pose, gameplay.getRole(network.getSession().localId))
   }

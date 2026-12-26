@@ -33,9 +33,11 @@ describe('campus manifest', () => {
     expect(campus.landmarks.map(p => p.id)).toEqual(expect.arrayContaining([
       'dongfanghong_square', 'school_arch', 'south_campus_lawn', 'yuelu_gate', 'grand_auditorium',
     ]))
-    expect(campus.destructibles).toHaveLength(6)
+    expect(campus.destructibles).toHaveLength(13)
+    expect(campus.interiors).toHaveLength(28)
     expect(campus.propCatalog.map(p => p.fallbackShape).sort()).toEqual(
-      ['bench', 'bike', 'cone', 'planter', 'stall', 'trashbin'])
+      ['bench', 'bike', 'bookshelf', 'box-stack', 'chair', 'coffee-table', 'cone', 'desk',
+        'dispenser', 'extinguisher', 'locker', 'planter', 'stall', 'trashbin'])
     expect(campus.propCatalog.filter(p => p.url)).toHaveLength(4)
     expect(validateManifest(FALLBACK_MANIFEST)).toEqual(FALLBACK_MANIFEST)
   })

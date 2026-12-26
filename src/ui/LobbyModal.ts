@@ -1,3 +1,4 @@
+import { campusNickname } from '../core/Nickname'
 import { readRoomCodeFromUrl, sanitizeRoomCode } from '../network/RoomCode'
 import { createAvatarPicker } from './AvatarPicker'
 import { button, el, label, modal, readPreference, savePreference, type Context } from './dom'
@@ -69,15 +70,24 @@ export function createLobbyModal(context: Context) {
   intro.append(icon('sparkle'), el('h2', '', '入校登记'))
   const nameField = el('label', 'nickname')
   const nickname = el('input')
-  nickname.value = (readPreference('nickname') || state.profile.nickname).slice(0, 16)
-  nickname.maxLength = 16
+  nickname.value = campusNickname(readPreference('nickname') || state.profile.nickname)
+  nickname.oninput = event => {
+    // Native maxlength counts UTF-16 units and would clip pasted emoji or
+    // whitespace before the same normalization used by the network profile.
+    if (!(event as InputEvent)?.isComposing && Array.from(nickname.value).length > 12) {
+      nickname.value = nickname.value.trim() ? campusNickname(nickname.value) : ''
+    }
+  }
   nickname.setAttribute('autocomplete', 'nickname')
-  nickname.placeholder = '输入你的昵称'
-  label(nickname, '校园昵称')
-  nameField.append(icon('user'), el('span', '', '昵称'), nickname, icon('edit'))
+  nickname.placeholder = '1–12 个字符'
+  label(nickname, '我的校园昵称')
+  nameField.append(icon('user'), el('span', '', '我的校园昵称'), nickname, icon('edit'))
+  const identity = el('div', 'lobby-identity')
+  identity.append(nameField, el('small', 'nickname-help', '1–12 个字符 · 联机时将显示在头顶名牌与聊天中'))
 
   function enter() {
-    const value = nickname.value.trim() || '湖大学子'
+    const value = campusNickname(nickname.value)
+    nickname.value = value
     savePreference('nickname', value)
     bus.emit('ui:nickname', value)
   }
@@ -96,7 +106,7 @@ export function createLobbyModal(context: Context) {
     }
   }
   const options = roomOptions(context, enter)
-  card.append(intro, nameField, avatar.element, solo, options)
+  card.append(intro, identity, avatar.element, solo, options)
   element.append(petals, hero, card)
 
   const room = modal(context, '联机大厅', 'room-modal')

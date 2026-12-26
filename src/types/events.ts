@@ -4,7 +4,7 @@ import type { DemolitionEvent, GameplayState, SoundId, WeaponId } from './gamepl
 import type { ChatMessage, NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from './network'
 import type { PlayerPhysicsState } from './physics'
 import type { ToastMessage, UISettings } from './ui'
-import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay, Vec3 } from './world'
+import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
 
 /**
  * Local, synchronous event protocol. Only NetworkMessage crosses a transport.
@@ -24,6 +24,7 @@ export interface AppEventMap {
   'world:teleport': LandmarkId
   /** Incremental collider changes after the initial getColliderMeshes() pass. */
   'world:collider-added': { id: string; mesh: Mesh }
+  'world:solid-added': SolidBox
   'world:collider-removed': string
   'physics:player': PlayerPhysicsState
   'physics:teleported': Vec3
@@ -37,6 +38,8 @@ export interface AppEventMap {
   'controls:look': { yawDelta: number; pitchDelta: number }
   'controls:jump': void
   'controls:sprint': boolean
+  'controls:hold': { control: 'fly-up' | 'fly-down' | 'revive'; held: boolean }
+  'controls:sos': void
   'controls:pointer-lock': boolean
   'avatar:select': AvatarPresetId
   'avatar:load-vrm': File | string
@@ -70,6 +73,7 @@ export interface AppEventMap {
   'chat:send': string
   'chat:message': ChatMessage
   'chat:open-input': void
+  'chat:typing': boolean
   'chat:bubble': ChatMessage
   /** Validated inbound events emitted by the network manager. */
   'network:session': NetworkSession

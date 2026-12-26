@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { createGameplaySystem } from '../gameplay'
+import { fixture as gameFixture, pose as at } from '../gameplay/testFixture'
 import type { AvatarPoseState } from '../types/avatar'
 import type { DemolitionEvent, DemolitionMatchState, GameplayState, PlayerCombatState } from '../types/gameplay'
 import type { ChatMessage, ITransport, NetworkMessage, RoomAction, RoomStateSnapshot, TransportHandlers } from '../types/network'
@@ -122,6 +124,80 @@ afterEach(() => {
 })
 
 describe('NetworkManager', () => {
+  it('shares sanitized lobby names with peers and chat and locks identity when changing outfits', async () => {
+    const { peer } = fixture()
+    const host = await peer('a'), guest = await peer('b')
+    host.manager.setProfile({ ...profile, nickname: '   麓山 小鹿   ' })
+    guest.manager.setProfile({ ...profile, nickname: '  星\u202e 河🌸1234567890  ' })
+    const code = await host.manager.createRoom()
+    await guest.manager.joinRoom(code)
+    host.manager.sendPose(pose())
+    guest.manager.sendPose(pose())
+    expect(guest.manager.getRemotePlayers()[0].nickname).toBe('麓山 小鹿')
+    expect(host.manager.getRemotePlayers()[0].nickname).toBe('星 河🌸12345678')
+    guest.manager.setProfile({ ...profile, nickname: '冒名同学', presetId: 'tech-hoodie' })
+    expect(host.manager.getRemotePlayers()[0]).toMatchObject({ nickname: '星 河🌸12345678', presetId: 'tech-hoodie' })
+    const chat = vi.fn()
+    host.bus.on('chat:bubble', chat)
+    guest.manager.sendChat('你好')
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({ senderName: '星 河🌸12345678' }))
+  })
+
+  it('replicates real blasts and resets the grove and damage after migration without accepting manual restores', async () => {
+    const { host, guest, code, peer } = await room()
+    const observer = await peer('c')
+    await observer.manager.joinRoom(code)
+    async function play({ bus, manager }: typeof host) {
+      const { context, game: standalone } = await gameFixture()
+      standalone.dispose()
+      context.world.getDestructibleTrees.mockReturnValue([{
+        id: 'maple', height: 6, canopyRadius: 1.6, position: [154, 0, -6],
+        trunkColorHex: '#854333', colorHex: '#65bc71',
+      }])
+      const game = createGameplaySystem(bus)
+      await game.init({ ...context, network: manager })
+      bus.on('network:action', ({ actorId, action }) => {
+        if (action.type !== 'set-mode' && action.type !== 'set-time') game.handleAction(action, actorId)
+      })
+      bus.on('network:snapshot', s => game.applySnapshot(s))
+      bus.on('network:demolition', e => game.applyDemolitionEvent(e))
+      bus.on('gameplay:demolition', e => manager.broadcastDemolition(e))
+      bus.on('gameplay:state', state => manager.publishState(state, 'noon'))
+      return { game, scene: context.scene }
+    }
+    const a = await play(host), b = await play(guest), c = await play(observer)
+    a.game.setMode('demolition')
+    guest.manager.sendAction({ type: 'tree-topple', treeId: 'maple', origin: [150, 0, -6], impulse: [1, 0, 0] })
+    expect(a.game.getState().toppledTreeIds).toEqual([])
+    for (let i = 0; i < 2; i++) {
+      a.game.handleAction({ type: 'fire', weapon: 'firework-rpg', origin: [150, 1.51, 0], direction: [0, 0, -1] }, 'z')
+      a.game.update(.8, at([150, 0, 0]))
+    }
+    const topple = host.transport.sent.map(item => item.message)
+      .find(m => m.type === 'action' && m.action.type === 'tree-topple')
+    expect(topple).toMatchObject({ action: { treeId: 'maple', revision: expect.any(Number) } })
+    expect(c.scene.getObjectByName('fluttering-leaves')).toBeDefined()
+    host.manager.sendAction({ type: 'reset-damage' })
+    guest.manager.sendAction({ type: 'reset-damage' })
+    for (const { game } of [a, b, c]) {
+      expect(game.getState()).toMatchObject({ toppledTreeIds: ['maple'], demolitionDamage: { hall: { destroyed: true } } })
+    }
+    await host.manager.leaveRoom()
+    expect(guest.manager.getSession().isHost).toBe(true)
+    const late = await peer('d')
+    await late.manager.joinRoom(code)
+    expect(late.snapshots.at(-1)).toMatchObject({ hostId: 'b', toppledTreeIds: ['maple'], demolitionDamage: { hall: { destroyed: true } } })
+    guest.manager.sendAction({ type: 'brawl-start' })
+    guest.transport.send(topple!)
+    for (const { game, scene } of [b, c]) {
+      const state = game.getState()
+      expect(state).toMatchObject({ toppledTreeIds: [], demolitionDamage: { hall: { destroyed: false, hp: 100 } } })
+      expect(Object.values(state.demolitionMatch!.players).every(p => p.lifeState === 'alive' && p.hp === 100)).toBe(true)
+      expect(scene.getObjectByName('scorch')).toBeUndefined()
+      expect(game.getDebrisMeshes()).toHaveLength(0)
+    }
+    for (const { game } of [a, b, c]) game.dispose()
+  })
   it('runs solo without loading an adapter and gives local feedback', async () => {
     const connect = vi.fn()
     const send = vi.fn()
@@ -160,7 +236,7 @@ describe('NetworkManager', () => {
       peerId: 'b', nickname: '同学b', presetId: 'yuelu-hanfu', pose: pose(), role: 'hider',
     })
     guest.manager.setProfile({ ...profile, peerId: 'z', nickname: '换装', presetId: 'lushan-photo' })
-    expect(host.manager.getRemotePlayers()[0]).toMatchObject({ peerId: 'b', nickname: '换装', presetId: 'lushan-photo' })
+    expect(host.manager.getRemotePlayers()[0]).toMatchObject({ peerId: 'b', nickname: '同学b', presetId: 'lushan-photo' })
     await expect(guest.manager.joinRoom('O0!!')).rejects.toThrow(/房间码/)
     expect(guest.manager.getSession().roomCode).toBe(code)
   })
@@ -291,6 +367,7 @@ describe('NetworkManager', () => {
     host.bus.on('network:action', action)
     guest.manager.sendPose({ ...pose(), lifeState: 'ghost' })
     ghost.bus.emit('gameplay:state', { ...round(), localLifeState: 'ghost' })
+    ghost.manager.sendPose({ ...pose(), lifeState: 'ghost' })
     host.manager.sendChat('大家好')
     guest.manager.sendChat('幽灵集合')
     ghost.manager.sendAction({ type: 'chat-bubble', message: chatMessage('秘密', 'all') })
@@ -304,6 +381,8 @@ describe('NetworkManager', () => {
     }
     expect(action).not.toHaveBeenCalled()
     expect(guest.transport.sent.at(-1)?.message).toMatchObject({ type: 'chat', message: { channel: 'ghost', bubble: true } })
+    expect(guest.transport.sent.at(-1)?.target).toBe('c')
+    expect(ghost.transport.sent.at(-1)?.target).toBe('b')
     expect(ghost.transport.sent.at(-1)?.message).toMatchObject({
       type: 'action', action: { type: 'chat-bubble', message: { senderId: 'c', senderName: '同学c', channel: 'ghost' } },
     })
@@ -353,6 +432,7 @@ describe('NetworkManager', () => {
     expect(players.mock.calls.at(-1)![0][0].pose.speechBubble).toBeNull()
     expect(bubble.channel).toBe('all')
     host.bus.emit('gameplay:state', { ...round(), localLifeState: 'ghost' })
+    host.manager.sendPose({ ...pose(), lifeState: 'ghost' })
     guest.manager.update(.1)
     guest.manager.sendPose({ ...pose(), lifeState: 'ghost', speechBubble: bubble })
     expect(host.manager.getRemotePlayers()[0].pose.speechBubble).toEqual({ ...bubble, channel: 'ghost' })
@@ -422,8 +502,12 @@ describe('NetworkManager', () => {
     match.players.c.lifeState = 'ghost'
     guest.manager.publishState({ ...round(), mode: 'demolition', demolitionMatch: match }, 'night')
     expect(observer.snapshots.at(-1)).toMatchObject({ demolitionMatch: match, toppledTreeIds: ['树-1'] })
+    const delivered = vi.fn()
+    observer.bus.on('chat:bubble', delivered)
+    const sent = observer.transport.sent.length
     observer.manager.sendChat('胜利')
-    expect(observer.transport.sent.at(-1)?.message).toMatchObject({ message: { channel: 'ghost', bubble: true } })
+    expect(delivered).toHaveBeenCalledWith(expect.objectContaining({ channel: 'ghost', bubble: true }))
+    expect(observer.transport.sent).toHaveLength(sent)
     await guest.manager.leaveRoom()
     const late = await peer('d')
     await late.manager.joinRoom(code)

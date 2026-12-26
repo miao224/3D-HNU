@@ -14,19 +14,31 @@ export function createSolemnNoticeModal(context: Context) {
   const reopenClose = button('关闭告示', 'solemn-close', () => close())
   const countdown = el('div', 'solemn-countdown', '请认真阅读以上告示与免责声明 · 15 秒后自动进入')
   const bar = el('div', 'solemn-progress')
-  const close = () => { localStorage.setItem(SOLEMN_NOTICE_KEY, '1'); veil.hidden = true; context.bus.emit('controls:enabled', false) }
-  const accepted = localStorage.getItem(SOLEMN_NOTICE_KEY) === '1'
+  const close = () => {
+    if (!accepted) return
+    localStorage.setItem(SOLEMN_NOTICE_KEY, '1')
+    veil.hidden = true
+    context.bus.emit('controls:enabled', false)
+  }
+  let accepted = localStorage.getItem(SOLEMN_NOTICE_KEY) === '1'
   card.append(title, notice, countdown, bar, accept, reopenClose)
   let timer: number | undefined
   if (!accepted) {
     accept.hidden = true
     reopenClose.hidden = true
-    const started = performance.now()
+    // Start on the first tick after the veil is mounted, so creating the rest
+    // of the lobby never consumes any of the visitor's 15 seconds.
+    let started: number | undefined
     timer = window.setInterval(() => {
+      started ??= performance.now()
       const left = Math.max(0, 15 - (performance.now() - started) / 1000)
       countdown.textContent = left > 0 ? '请认真阅读以上告示与免责声明 · ' + Math.ceil(left) + ' 秒后自动进入' : '正在进入大厅…'
       bar.style.transform = 'scaleX(' + (1 - left / 15) + ')'
-      if (!left) { window.clearInterval(timer); close() }
+      if (!left) {
+        window.clearInterval(timer)
+        accepted = true
+        close()
+      }
     }, 100)
   } else { countdown.hidden = true; bar.hidden = true; reopenClose.hidden = false }
   veil.append(card)
@@ -34,6 +46,7 @@ export function createSolemnNoticeModal(context: Context) {
   return {
     element: veil,
     open: () => {
+      if (!accepted) return
       veil.hidden = false
       accept.hidden = false
       reopenClose.hidden = false

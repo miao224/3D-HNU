@@ -1,4 +1,4 @@
-import { inSanctuary, PROTECTED_MONUMENTS } from '../core/Monuments'
+import { HERITAGE_BOUNDS, inSanctuary, PROTECTED_MONUMENTS } from '../core/Monuments'
 import type { InteriorZoneSpec, Vec3 } from '../types/world'
 
 // Some DigitalHNU landmarks include an entire forecourt in their batch. The
@@ -8,19 +8,6 @@ const heritageNames = /(?:H_(?:red|hall|oldlib)_|B_(?:Monument|RedHall|Hall|OldL
 export function isHeritageName(name: string): boolean {
   return heritageNames.test(name.replace(/[ .-]/g, ''))
 }
-
-// Conservative XZ envelopes from the source objects, including the monuments
-// missing from the gameplay cylinder table. Keep them even on partial loads.
-const heritageSites = [
-  [-28, -19.2, 3.2, 19.2], // statue, screen wall and flag rows
-  [-25, 45, 56.5, 107.3], // 校一办公楼
-  [-168, -89, -99, -50], // auditorium
-  [-97, -101, -58, -36], // 特藏分馆
-  [58, -30.1, 96.4, -10], // 自卑亭 and garden walls
-  [872, 65, 892, 89], [974, 49, 990, 59], // name stone and arch
-  [799, 776, 829, 806], // 肖劲光故居
-  [-107, -271, -36, -225], [-25, 274, 34, 309], [375, -33, 449, -15], // 二院、一舍、七舍
-]
 
 function distance(value: number, min: number, max: number): number {
   return Math.max(min - value, 0, value - max)
@@ -32,7 +19,7 @@ export function protectedBounds({ min, max }: InteriorZoneSpec['bounds']): boole
   if (inSanctuary([min[0], max[1], min[2]])) return true
   return PROTECTED_MONUMENTS.some(({ x, z, radius }) =>
     Math.hypot(distance(x, min[0], max[0]), distance(z, min[2], max[2])) <= radius) ||
-    heritageSites.some(([x1, z1, x2, z2]) => min[0] <= x2 && max[0] >= x1 && min[2] <= z2 && max[2] >= z1)
+    HERITAGE_BOUNDS.some(([, x1, x2, z1, z2]) => min[0] <= x2 && max[0] >= x1 && min[2] <= z2 && max[2] >= z1)
 }
 
 // Largest blast is the 12 m shock grenade. Allow for the outer ring and
@@ -44,6 +31,6 @@ export function clearForDemolition(position: Vec3, radius: number): boolean {
   const reach = radius + BLAST_CLEARANCE
   return position.every(Number.isFinite) && !inSanctuary(position, reach) &&
     x - reach >= -150 &&
-    heritageSites.every(([x1, z1, x2, z2]) =>
+    HERITAGE_BOUNDS.every(([, x1, x2, z1, z2]) =>
       Math.hypot(distance(x, x1, x2), distance(z, z1, z2)) > reach)
 }

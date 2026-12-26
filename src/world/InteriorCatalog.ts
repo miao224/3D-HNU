@@ -105,7 +105,7 @@ function building(site: Site, ground: CampusGround): Building {
   // Allow for the library's retained stone forecourt at the foot of its steps.
   const floor = Math.max(high, threshold, id === 'main_library' ? 1.7 : -Infinity) + .08
   const foundation = Math.max(.24, floor - Math.min(low, threshold) + .24)
-  const floors = Math.min(4, Math.max(1, Math.round((site.top - floor) / STOREY)))
+  const floors = Math.min(4, Math.max(2, Math.round((site.top - floor) / STOREY)))
   const silhouette = Math.max(floors * STOREY, site.top - floor)
   const bounds = envelope(site)
   bounds.min[1] = floor
@@ -124,21 +124,41 @@ function building(site: Site, ground: CampusGround): Building {
     entrancePosition: [x, floor, z], entranceYaw: yaw, doorWidth: 2.8, approach: { run, rise },
     floors, floorHeight: STOREY, propAnchors: [],
   }
-  const roomW = Math.max(5.2, width - 3.4), roomD = Math.max(5.2, depth - 3.6)
-  for (let floorIndex = 0; floorIndex < floors; floorIndex++) {
-    const y = floorIndex * STOREY + .03
-    const count = Math.min(4, Math.max(2, Math.floor(roomW / 10)))
-    for (let i = 0; i < count; i++) result.propAnchors.push(worldPoint(result,
-      -roomW * .3 + i * roomW * .6 / Math.max(1, count - 1), y, -roomD * .13))
-    result.propAnchors.push(worldPoint(result, roomW * .28, y, roomD * .28))
-    if (count < 4) {
-      result.propAnchors.push(worldPoint(result, 0, y, 0))
-      result.propAnchors.push(worldPoint(result, -.35, y, roomD * .34))
-      result.propAnchors.push(worldPoint(result, .35, y, roomD * .34))
+  result.propAnchors = indoorAnchors(result)
+  return result
+}
+
+export function indoorAnchors(b: Building): Vec3[] {
+  const { width, depth, offset, floors } = b
+  const stair = stairPlan(b)
+  // Reserve the whole flight, both landings and a straight aisle in front
+  // of the actual (sometimes offset) entrance for walking and rescue.
+  const anchors: [number, number][] = []
+  for (const ratio of [-.25, .22, -.38, .35]) {
+    for (const fraction of [-.34, .34, -.13, .13, 0]) {
+      const x = fraction * width, z = ratio * depth
+      if (Math.abs(x - stair.x) < 1.95 && z >= stair.end - 1.65 && z <= stair.start + 1.65) continue
+      if (Math.abs(x - offset) < 1.55 && z > 0) continue
+      if (anchors.some(([a, b]) => Math.hypot(a - x, b - z) < 1.45)) continue
+      anchors.push([x, z])
     }
   }
-  result.propAnchors = result.propAnchors.slice(0, 18)
+  const result: Vec3[] = []
+  for (let floorIndex = 0; floorIndex < floors; floorIndex++) {
+    const y = floorIndex * b.floorHeight + .03
+    for (const [x, z] of anchors.slice(0, 4)) result.push(worldPoint(b, x, y, z))
+  }
   return result
+}
+
+/** The flight ascends towards local -Z. Its two landings are level with
+ * adjacent slabs and there is always a clear path back along the side. */
+export function stairPlan(b: Building) {
+  const side = b.offset > 0 ? -1 : 1
+  const x = b.offset + side * Math.min(3.75, b.width / 2 - 1.34)
+  const run = Math.min(6.6, b.depth - 3.1)
+  const start = b.depth / 2 - Math.min(4.4, (b.depth - run) / 2)
+  return { x, start, end: start - run, run, width: 1.82 }
 }
 
 export function worldPoint(b: Building, x: number, y: number, z: number): Vec3 {
@@ -282,7 +302,7 @@ export class InteriorCatalog {
       this.sites.push(...candidates)
       for (const candidate of candidates) this.source.set(candidate.id, meshes)
       for (const mesh of meshes) {
-        mesh.visible = false
+        // Keep the original exterior until the streamer installs its replacement.
         hidden.add(mesh)
       }
     }

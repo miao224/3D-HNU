@@ -97,7 +97,7 @@ export class DemolitionPvp {
     private readonly hooks: Hooks,
   ) {
     this.life = new PlayerLife(ctx, bus)
-    this.fx = new PvpEffects(ctx, rules)
+    this.fx = new PvpEffects(ctx, rules, bus)
     this.addParticipants()
   }
 

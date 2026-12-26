@@ -19,6 +19,24 @@ export const PROTECTED_MONUMENTS = [
 
 export const MONUMENT_NOTICE = '东方红广场毛主席像为受保护纪念地标，禁止在此区域爆破'
 
+// The visitor viewpoints above can be metres from a building. Both interior
+// generation and demolition also guard the full footprint of the GLB meshes.
+export type HeritageBounds = readonly [id: string, left: number, right: number, near: number, far: number]
+export const HERITAGE_BOUNDS: readonly HeritageBounds[] = [
+  ['dongfanghong_mao_statue', -28, 3.2, -19.2, 19.2],
+  ['grand_auditorium', -168, -99, -89, -50],
+  ['red_hall', -25, 57, 45, 108],
+  ['old_library_heritage', -97, -58, -101, -36],
+  ['yuelu_academy', -307, -193, -133, -41],
+  ['zibei_pavilion', 58, 97, -31, -10],
+  ['name_stone', 872, 892, 65, 89],
+  ['school_arch', 974, 990, 49, 59],
+  ['heritage_early_buildings', 799, 829, 776, 806], // 肖劲光故居
+  ['heritage_early_buildings', -107, -36, -271, -225], // 二院
+  ['heritage_early_buildings', -25, 34, 274, 309], // 一舍
+  ['heritage_early_buildings', 375, 449, -33, -15], // 七舍
+]
+
 export function sanctuaryId([x, y, z]: Vec3, reach = 0): string | undefined {
   if (Math.hypot(x, z) <= 16 + reach) return 'dongfanghong_mao_statue'
   // A westward half-plane includes the mountain slopes, forest and high

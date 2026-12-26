@@ -113,7 +113,8 @@ export class BgmSynthesizer {
     const quiet = this.zone === 'quiet-dongfanghong'
     const cutoff = this.zone === 'interior' ? 1280 : this.zone === 'ghost' ? 1020 : 2900
     const level = this.muted || quiet ? 0 : this.volume
-    fade(this.output.gain, level, now, this.muted ? 0 : quiet ? 1 : .62)
+    // A teleport can enter the square mid-note. Silence scheduled tails too.
+    fade(this.output.gain, level, now, this.muted || quiet ? 0 : .62)
     fade(this.filter.frequency, cutoff, now, .62)
   }
 

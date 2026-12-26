@@ -78,20 +78,13 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
     if (name === 'jump' || name === 'primary' || name === 'secondary') ground.push(item)
     actions.append(item)
   }
-  const flight = (label: string, code: 'Space' | 'KeyC') => {
-    const up = code === 'Space'
-    const item = button(label, 'thumb flight ' + (up ? 'fly-up' : 'fly-down'), () => {})
-    // ControlFrame.flyUp is sampled from held keys. Keep the same press and
-    // release path as desktop, including Ctrl/C descent and diagonal movement.
-    const release = holdButton(item, signal, down => {
-      window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {
-        code, key: up ? ' ' : 'c', cancelable: true, bubbles: true,
-      }))
-    })
+  const flight = (label: string, control: 'fly-up' | 'fly-down') => {
+    const item = button(label, 'thumb flight ' + control, () => {})
+    const release = holdButton(item, signal, held => bus.emit('controls:hold', { control, held }))
     actions.append(item)
     return { item, release }
   }
-  const flying = [flight('上浮 ↑', 'Space'), flight('下潜 ↓', 'KeyC')]
+  const flying = [flight('上浮 ↑', 'fly-up'), flight('下潜 ↓', 'fly-down')]
   element.append(pad, actions)
 
   function show(visible: boolean) {

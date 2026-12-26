@@ -28,6 +28,7 @@ export class InputManager implements IControls {
   private readonly held = new Set<string>()
   private readonly touch = new Map<number, TouchPoint>()
   private readonly buttons = new Map<number, string>()
+  private readonly touchHeld = new Set<string>()
   private enabled = false
   private typing = false
   private touchEnabled = false
@@ -60,6 +61,11 @@ export class InputManager implements IControls {
       }),
       bus.on('controls:jump', () => { if (this.active) this.jumpQueued = true }),
       bus.on('controls:sprint', sprint => { if (this.active) this.sprintTouch = sprint }),
+      bus.on('controls:hold', ({ control, held }) => {
+        if (held && this.active) this.touchHeld.add(control)
+        else this.touchHeld.delete(control)
+      }),
+      bus.on('controls:sos', () => { if (this.active) this.sosQueued = true }),
       bus.on('chat:open-input', () => {
         this.pauseInput()
         this.chatQueued = true
@@ -69,7 +75,6 @@ export class InputManager implements IControls {
         this.demolition = state.mode === 'demolition'
         this.ghost = state.localLifeState === 'ghost'
       }),
-      bus.on('camera:shake', ({ intensity }) => this.cameraRig?.triggerCameraShake(intensity)),
       bus.on('avatar:life-state', ({ peerId, state }) => { if (peerId === 'local') this.ghost = state === 'ghost' }),
       bus.on('physics:teleported', () => this.cameraRig?.resetFollow()),
     )
@@ -147,7 +152,6 @@ export class InputManager implements IControls {
     if (code === 'KeyT' || code === 'Enter') {
       event.preventDefault()
       this.bus.emit('chat:open-input')
-      this.bus.emit('ui:toggle-chat')
     }
     const emote = emoteKeys[code]
     if (emote && !this.ghost) {
@@ -267,7 +271,7 @@ export class InputManager implements IControls {
       case 'secondary': this.bus.emit('controls:secondary'); break
       case 'interact': case 'revive': this.bus.emit('controls:interact'); break
       case 'sos': this.sosQueued = true; break
-      case 'chat': this.bus.emit('chat:open-input'); this.bus.emit('ui:toggle-chat'); break
+      case 'chat': this.bus.emit('chat:open-input'); break
       case 'camera': this.bus.emit('controls:toggle-camera'); break
       default: {
         const id = control.replace(/^emote:/, '')
@@ -292,6 +296,7 @@ export class InputManager implements IControls {
     this.held.clear()
     this.touch.clear()
     this.buttons.clear()
+    this.touchHeld.clear()
     this.jumpQueued = this.sosQueued = this.mouseAim = this.sprintTouch = false
     this.touchMove = { forward: 0, right: 0 }
   }
@@ -344,10 +349,10 @@ export class InputManager implements IControls {
     frame.sprint = this.sprintTouch || held.has('ShiftLeft') || held.has('ShiftRight')
     frame.jump = this.jumpQueued
     frame.sosPressed = this.sosQueued
-    frame.interactHold = held.has('KeyE')
+    frame.interactHold = held.has('KeyE') || this.touchHeld.has('revive')
     frame.aimingThrow = this.mouseAim || (this.demolition && this.weapon !== 'firework-rpg')
-    let up = held.has('Space')
-    let down = held.has('ControlLeft') || held.has('ControlRight') || held.has('KeyC')
+    let up = held.has('Space') || this.touchHeld.has('fly-up')
+    let down = held.has('ControlLeft') || held.has('ControlRight') || held.has('KeyC') || this.touchHeld.has('fly-down')
     for (const name of this.buttons.values()) {
       if (name === 'ascend' || name === 'fly-up' || name === 'jump') up = true
       if (name === 'descend' || name === 'fly-down') down = true

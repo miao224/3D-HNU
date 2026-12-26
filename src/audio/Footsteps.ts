@@ -16,7 +16,6 @@ export class Footsteps {
   private grounded = false
   private distance = 0
   private speedY = 0
-  private building?: string
   private sample?: PlayerPhysicsState
 
   constructor(private readonly world: IWorldSystem, private readonly sound: ISoundEngine) {}
@@ -26,27 +25,23 @@ export class Footsteps {
   reset(): void {
     this.distance = this.speedY = 0
     this.previous = this.sample = undefined
-    this.building = undefined
     this.grounded = false
   }
 
-  update(pose: AvatarPoseState): void {
+  update(pose: AvatarPoseState, sprint?: boolean): void {
     const here = pose.position, before = this.previous
     const state = this.sample
     this.sample = undefined
     this.previous = [...here]
     const vy = state?.velocity[1] ?? 0
+    const surface = this.world.getSurfaceAt?.(here) ?? state?.surface
     if (pose.lifeState === 'ghost' || pose.lifeState === 'downed') {
       this.reset()
       return
     }
-    const previousBuilding = this.building
-    this.building = this.world.getInteriorAt?.(here)?.buildingId
-    if (before && previousBuilding !== this.building && pose.grounded &&
-      Math.hypot(here[0] - before[0], here[1] - before[1], here[2] - before[2]) < 2.5) {
-      this.sound.play('door-open', here)
+    if (before && pose.grounded && !this.grounded && (state?.landedImpact ? state.landedImpact > 0 : this.speedY < -2)) {
+      this.sound.play('land')
     }
-    if (before && pose.grounded && !this.grounded && (state?.landedImpact ?? -this.speedY) > 2) this.sound.play('land')
     if (before && !pose.grounded && this.grounded && vy > 2) this.sound.play('jump')
     this.grounded = pose.grounded
     this.speedY = vy
@@ -59,10 +54,11 @@ export class Footsteps {
       this.distance = 0
       return
     }
-    this.distance += movement || Math.max(0, Math.min(.65, state?.stepDistance ?? 0))
-    const stride = .89 + Math.min(10, pose.speed) * .113
+    // Fixed-step distance may be zero on an interpolated render frame.
+    this.distance += Math.max(0, state?.stepDistance ?? movement)
+    const stride = sprint === undefined ? .89 + Math.min(10, pose.speed) * .113 : sprint ? 2.3 : 1.85
     if (this.distance < stride) return
     this.distance %= stride
-    this.sound.play(footstepFor(this.world.getSurfaceAt?.(here) ?? state?.surface, !!this.building))
+    this.sound.play(footstepFor(surface, !!this.world.getInteriorAt?.(here)))
   }
 }

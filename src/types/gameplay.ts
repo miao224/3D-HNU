@@ -1,5 +1,6 @@
 import type { Mesh, PerspectiveCamera, Scene } from 'three'
 import type { AvatarPoseState, IAvatarSystem, LifeState } from './avatar'
+import type { ControlFrame } from './controls'
 import type { INetworkManager, RoomStateSnapshot } from './network'
 import type { IPhysicsWorld } from './physics'
 import type { IWorldSystem, Vec3 } from './world'
@@ -95,7 +96,7 @@ export type GameplayAction =
   | { type: 'pvp-sos'; activeUntil?: number }
   | { type: 'pvp-revive'; targetPeerId: string; progress?: number }
   | { type: 'brawl-start'; durationSec?: number; botsCount?: number }
-  | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3 }
+  | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3; revision?: number }
   | { type: 'chat-bubble'; message: import('./network').ChatMessage }
 
 export interface GameplayState {
@@ -103,6 +104,7 @@ export interface GameplayState {
   demolitionDamage: Record<string, BuildingDamageState>
   hideSeek: HideSeekState
   demolitionMatch?: DemolitionMatchState
+  toppledTreeIds?: string[]
   localLifeState?: LifeState
   localHp?: number
   localMaxHp?: number
@@ -134,7 +136,7 @@ export interface IGameplaySystem {
   getRole(peerId: string): HideSeekRole
   /** Keep visual slots in physics spawn order until clearDebris(). */
   getDebrisMeshes(): Mesh[]
-  update(dt: number, localPose: AvatarPoseState): void
+  update(dt: number, localPose: AvatarPoseState, input?: ControlFrame): void
   dispose(): void
 }
 

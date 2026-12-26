@@ -6,12 +6,13 @@ import type { Vec3 } from '../types/world'
 type Zone = Parameters<NonNullable<ISoundEngine['setBgmZone']>>[0]
 
 export function musicZone(ctx: GameplayContext, at: Vec3 | undefined, life: LifeState, action: boolean): Zone {
+  const interior = at && ctx.world.getInteriorAt?.(at)
   if (at && (ctx.world.isInsideDongfanghongBgmQuietZone?.(at) ?? Math.hypot(at[0], at[2]) <= 25)) {
     return 'quiet-dongfanghong'
   }
   if (life === 'ghost') return 'ghost'
   if (action) return 'action'
-  return at && ctx.world.getInteriorAt?.(at) ? 'interior' : 'campus'
+  return interior ? 'interior' : 'campus'
 }
 
 /** Own the local viewer transition in both games. Keep the last corporeal

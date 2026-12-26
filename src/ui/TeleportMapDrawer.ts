@@ -1,5 +1,5 @@
 import { localFacing } from '../network/LocalFacing'
-import { roundLife } from '../network/PlayerState'
+import { peerVisibility } from '../core/PlayerVisibility'
 import type { RemotePlayerState } from '../types/network'
 import type { LandmarkInfo, Vec3 } from '../types/world'
 import { button, el, label, life, modal, type Context } from './dom'
@@ -80,11 +80,11 @@ export function createTeleportMapDrawer(context: Context, setPlace: (name: strin
   function drawPlayers() {
     if (state.panel !== 'map') return
     const visible = new Set<string>()
-    const viewerGhost = life(state) === 'ghost'
+    const viewer = life(state)
     for (const remote of players) {
-      if (state.gameplay.mode === 'hide-and-seek' && remote.pose.morphedPropId) continue
-      const ghost = remote.pose.lifeState === 'ghost' || roundLife(state.gameplay, remote.peerId) === 'ghost'
-      if (ghost && !viewerGhost) continue
+      const visibility = peerVisibility(state.gameplay, state.session.localId, viewer, position, remote, state.hasLineOfSight)
+      if (!visibility.mapDot) continue
+      const ghost = visibility.lifeState === 'ghost'
       visible.add(remote.peerId)
       let dot = dots.get(remote.peerId)
       if (!dot) {

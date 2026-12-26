@@ -1,7 +1,7 @@
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide,
   Euler, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Matrix4,
-  Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3,
+  Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry, Quaternion, RepeatWrapping, SRGBColorSpace, Vector3,
 } from 'three'
 import type { Material, Texture } from 'three'
 import type { Vec3 } from '../types/world'
@@ -24,6 +24,56 @@ function drawTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D)
   return texture
 }
 
+function floorFinish(wood: boolean) {
+  const map = drawTexture(512, 512, ctx => {
+    ctx.fillStyle = wood ? '#ad7751' : '#adb8b6'
+    ctx.fillRect(0, 0, 512, 512)
+    const colors = wood ? ['#dba777', '#e6b88b', '#e4b381', '#dbab7d'] : ['#e2e5dc', '#dce4de', '#e0e4df', '#e4e8e3']
+    const w = wood ? 256 : 128, h = wood ? 64 : 128
+    for (let j = 0; j < 512 / h; j++) {
+      for (let i = -1; i < 512 / w; i++) {
+        const x = i * w + (wood ? (j * 73) % w : 0), y = j * h
+        ctx.fillStyle = colors[(j * 3 + (i < 0 ? 512 / w - 1 : i)) % colors.length]
+        ctx.fillRect(x, y, w - 2, h - 2)
+        ctx.fillStyle = '#ffffff38'
+        ctx.fillRect(x, y, w - 2, 2)
+        if (wood) {
+          for (let n = 1; n < 10; n++) {
+            ctx.fillStyle = n % 2 ? '#ffefd71a' : '#824c2a0e'
+            ctx.fillRect(x + (n * 37) % 82, y + n * 6, 78 + (n * 57) % 92, 1 + n % 3)
+          }
+        }
+      }
+    }
+  })
+  if (map) map.wrapS = map.wrapT = RepeatWrapping
+  return new MeshLambertMaterial({ map, color: map ? 0xffffff : wood ? 0xe6b88b : 0xe2e5dc, emissive: 0x201a18 })
+}
+
+/** One draw per building. World-scale UVs line up across stairwell cutouts. */
+export class FloorBatch {
+  private readonly positions: number[] = []
+  private readonly uv: number[] = []
+
+  add(x1: number, x2: number, z1: number, z2: number, y: number) {
+    for (const [x, z] of [[x1, z1], [x1, z2], [x2, z2], [x1, z1], [x2, z2], [x2, z1]]) {
+      this.positions.push(x, y, z)
+      this.uv.push(x / 3.6, z / 3.6)
+    }
+  }
+
+  mesh(material: Material) {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute(this.positions, 3))
+    geometry.setAttribute('uv', new Float32BufferAttribute(this.uv, 2))
+    geometry.computeVertexNormals()
+    const mesh = new Mesh(geometry, material)
+    mesh.name = 'floor-finish'
+    mesh.receiveShadow = true
+    return mesh
+  }
+}
+
 /** Shared by every shell, furnishing batch and moving pane for the lifetime of the campus. */
 export class InteriorResources {
   readonly cube = new BoxGeometry()
@@ -35,6 +85,8 @@ export class InteriorResources {
     transparent: true, opacity: .28, emissive: 0x335066, depthWrite: false,
   })
   readonly glow = new MeshBasicMaterial({ toneMapped: false })
+  readonly wood = floorFinish(true)
+  readonly tile = floorFinish(false)
   readonly collision = new MeshBasicMaterial({ side: DoubleSide })
   readonly pane = new MeshBasicMaterial({
     map: drawTexture(256, 512, ctx => {
@@ -91,7 +143,7 @@ export class InteriorResources {
 
   dispose(): void {
     for (const geometry of [this.cube, this.disc, this.leaf, this.face]) geometry.dispose()
-    for (const m of [this.paint, this.glass, this.glow, this.collision, this.pane, ...this.labels.values()]) {
+    for (const m of [this.paint, this.wood, this.tile, this.glass, this.glow, this.collision, this.pane, ...this.labels.values()]) {
       m.map?.dispose()
       m.dispose()
     }

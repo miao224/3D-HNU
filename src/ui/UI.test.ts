@@ -107,7 +107,7 @@ beforeEach(() => {
   vi.stubGlobal('location', location)
   Object.assign(window, { location })
   const storage = new Map<string, string>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -115,6 +115,51 @@ afterEach(() => {
 })
 
 describe('campus UI lifecycle', () => {
+  it.each([
+    ['   ', '湖大学子'],
+    ['  白\u202e   鹿  ', '白 鹿'],
+    ['槐花🌸同学12345678', '槐花🌸同学1234567'],
+    ['   🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸湖大', '🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸'],
+  ])('sanitizes and remembers lobby nickname %s without a settings rename field', (input, expected) => {
+    const { root, bus, play, ui } = render()
+    const chosen = vi.fn()
+    bus.on('ui:nickname', chosen)
+    root.find('我的校园昵称').value = input
+    root.find('我的校园昵称').oninput?.()
+    expect(root.find('nickname-help').text).toContain('联机时将显示在头顶名牌与聊天中')
+    play()
+    expect(chosen).toHaveBeenCalledExactlyOnceWith(expected)
+    expect(localStorage.getItem('3d-hnu:nickname')).toBe(expected)
+    root.find('settings-button').click()
+    expect(root.find('settings-modal').all().some(n => n.attributes.get('aria-label') === '我的校园昵称')).toBe(false)
+    ui.dispose()
+    const next = render()
+    expect(next.root.find('我的校园昵称').value).toBe(expected)
+    next.ui.dispose()
+  })
+
+  it('reconciles visible map dots when a seeker catches a hider or a ghost starts spectating', () => {
+    const { root, bus, state, play, ui } = render()
+    play()
+    root.find('map-button').click()
+    const hunt = { ...state.gameplay.hideSeek, phase: 'seeking' as const, seekerIds: ['local'] }
+    const game = { ...state.gameplay, mode: 'hide-and-seek' as const, hideSeek: hunt }
+    const peer: RemotePlayerState = {
+      peerId: 'x', nickname: '小鹿', presetId: 'tech-hoodie', updatedAt: 1, role: 'spectator',
+      pose: { position: [0, 0, 2], yaw: 0, pitch: 0, speed: 0, grounded: true, emote: 'none', morphedPropId: null },
+    }
+    bus.emit('gameplay:state', game)
+    bus.emit('network:players', [peer])
+    expect(root.find('map-others').childElementCount).toBe(0)
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, seekerIds: ['s'] } })
+    expect(root.find('map-others').childElementCount).toBe(1)
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, caughtIds: ['x'] } })
+    expect(root.find('map-others').childElementCount).toBe(0)
+    bus.emit('gameplay:state', { ...game, localLifeState: 'ghost', hideSeek: { ...hunt, caughtIds: ['x'] } })
+    expect(root.find('map-others').childElementCount).toBe(1)
+    expect(root.find('map-peer').classList.contains('map-ghost')).toBe(true)
+    ui.dispose()
+  })
   it('renders V2 combat, ghost flight, victory settlement and split audio settings without timer leaks', () => {
     const { root, bus, state, play, ui } = render()
     play()
@@ -189,7 +234,12 @@ describe('campus UI lifecycle', () => {
     bus.emit('app:ready')
     expect(root.find('solemn-veil').shown).toBe(true)
     expect(root.find('solemn-accept').hidden).toBe(true)
-    vi.advanceTimersByTime(15_100)
+    vi.advanceTimersByTime(14_999)
+    root.find('solemn-close').click()
+    root.find('solemn-accept').click()
+    expect(root.find('solemn-veil').shown).toBe(true)
+    expect(localStorage.getItem('3dhnu_solemn_notice_accepted_v1')).toBeNull()
+    vi.advanceTimersByTime(101)
     expect(root.find('solemn-veil').shown).toBe(false)
     play()
     root.find('settings-button').click()
@@ -213,7 +263,7 @@ describe('campus UI lifecycle', () => {
     expect(root.find('lobby').shown).toBe(true)
     const nickname = vi.fn()
     bus.on('ui:nickname', nickname)
-    root.find('校园昵称').value = '  麓山学子 '
+    root.find('我的校园昵称').value = '  麓山学子 '
     root.find('solo-button').click()
     expect(nickname).toHaveBeenCalledExactlyOnceWith('麓山学子')
     expect(enabled).toHaveBeenLastCalledWith(true)
@@ -230,7 +280,7 @@ describe('campus UI lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0)
     expect(root.children).toHaveLength(0)
     mount()
-    expect(root.find('校园昵称').value).toBe('麓山学子')
+    expect(root.find('我的校园昵称').value).toBe('麓山学子')
     mount()
     expect(root.children).toHaveLength(1)
     ui.dispose()
@@ -364,10 +414,17 @@ describe('campus UI lifecycle', () => {
     settings.find('high').click()
     settings.find('first-person').click()
     settings.find('静音').click()
-    settings.find('主音量').value = '41'
-    settings.find('主音量').oninput?.()
+    const music = vi.fn(), effects = vi.fn()
+    bus.on('audio:bgm-volume', music)
+    bus.on('audio:sfx-volume', effects)
+    settings.find('bgm-volume').value = '41'
+    settings.find('bgm-volume').oninput?.()
+    settings.find('sfx-volume').value = '62'
+    settings.find('sfx-volume').oninput?.()
+    expect(music.mock.calls).toEqual([[.41]])
+    expect(effects.mock.calls).toEqual([[.62]])
     expect(patch.mock.calls.map(([value]) => value)).toEqual([
-      { quality: 'high' }, { cameraMode: 'first-person' }, { muted: true }, { volume: .41 },
+      { quality: 'high' }, { cameraMode: 'first-person' }, { muted: true },
     ])
     settings.find('开启').click()
     settings.find('close').click()

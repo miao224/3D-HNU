@@ -37,6 +37,7 @@ export function createModeHudPanel(context: Context) {
   }, 'brawl-duration')
   length.select('5')
   const brawl = button('开启大乱斗（PVP / 单人4AI）', 'primary brawl-start', () => {
+    if (!state.session.isHost) return
     bus.emit('room:action', { type: 'brawl-start', durationSec: 60 * Number(minutes), botsCount: isSolo(state) ? 4 : 0 })
   }, 'play')
   setup.append(length.element, brawl)
@@ -132,8 +133,8 @@ export function createModeHudPanel(context: Context) {
       counter.textContent = '已破坏 ' + damage.filter(target => target.destroyed).length + ' / ' + damage.length
       const sandbox = !state.gameplay.demolitionMatch || state.gameplay.demolitionMatch.phase === 'sandbox'
       slots.hidden = local !== 'alive'
-      setup.hidden = !sandbox || local !== 'alive'
-      brawl.disabled = !isSolo(state) && (!state.session.hostId || state.session.status !== 'connected')
+      setup.hidden = !sandbox || local !== 'alive' || !state.session.isHost
+      brawl.disabled = !state.session.isHost || (!isSolo(state) && state.session.status !== 'connected')
       restore.hidden = restore.disabled = !isSolo(state) || local !== 'alive'
       automatic.hidden = isSolo(state)
     }

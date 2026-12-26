@@ -123,6 +123,10 @@ export class DemolitionMode {
 
   handleAction(action: GameplayAction, actorId: string): void {
     const session = this.ctx.network.getSession()
+    if (action.type === 'tree-topple') {
+      if (!session.isHost && session.hostId === actorId && this.pvp.phase !== 'victory') this.trees.applyTopple(action)
+      return
+    }
     if (action.type === 'brawl-start') {
       if (!session.isHost || actorId !== session.localId || this.pvp.active) return
       this.resetCampus(false)

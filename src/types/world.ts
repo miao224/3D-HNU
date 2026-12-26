@@ -79,6 +79,15 @@ export interface DestructibleTreeSpec {
   trunkColorHex: string
 }
 
+/** World-space box. Rotation is around +Y in radians. */
+export interface SolidBox {
+  id: string
+  position: Vec3
+  halfExtents: Vec3
+  rotationY?: number
+  tag?: string
+}
+
 export interface PropCatalogItem {
   id: string
   name: string
@@ -114,18 +123,14 @@ export interface IWorldSystem {
   getDestructibleSpecs(): DestructibleTargetSpec[]
   getPropCatalog(): PropCatalogItem[]
   getInteriorZones?(): InteriorZoneSpec[]
+  /** View-local streaming state. The authoritative hunt layout still spans every zone. */
+  isInteriorActive?(id: string): boolean
   getInteriorAt?(pos: Vec3): InteriorZoneSpec | null
   setPlayerPositionForStreaming?(pos: Vec3): void
   getDestructibleTrees?(): DestructibleTreeSpec[]
   getSurfaceAt?(pos: Vec3): SurfaceMaterial
   isInsideDongfanghongBgmQuietZone?(pos: Vec3): boolean
-  getExtraSolidColliders?(): Array<{
-    id: string
-    position: Vec3
-    halfExtents: Vec3
-    rotationY?: number
-    tag?: string
-  }>
+  getExtraSolidColliders?(): SolidBox[]
   /** Static, non-destructible surfaces with unique names and current world matrices. */
   getColliderMeshes(): Mesh[]
   update(dt: number): void

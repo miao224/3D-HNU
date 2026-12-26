@@ -14,7 +14,12 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
     loader.follow(position)
   }
   const offPlayer = bus.on('physics:player', player => follow(player.position))
-  const offTeleport = bus.on('physics:teleported', follow)
+  const offTeleport = bus.on('physics:teleported', position => {
+    follow(position)
+    // A teleport may cross the streaming radius in a single frame.
+    loader.setPlayerPositionForStreaming(position)
+    loader.update(atmosphere.evening)
+  })
   let disposed = false
 
   return {
@@ -42,6 +47,7 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
     getDestructibleSpecs: () => loader.getDestructibles(),
     getPropCatalog: () => loader.getProps(),
     getInteriorZones: () => loader.getInteriorZones(),
+    isInteriorActive: id => loader.isInteriorActive(id),
     getInteriorAt: pos => loader.getInteriorAt(pos),
     setPlayerPositionForStreaming: pos => loader.setPlayerPositionForStreaming(pos),
     getDestructibleTrees: () => loader.getDestructibleTrees(),

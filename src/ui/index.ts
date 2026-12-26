@@ -85,6 +85,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   }
 
   let controlsEnabled: boolean | undefined
+  let typing = false
   let blind = false
 
   function updateTouch() {
@@ -119,9 +120,12 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     updateTouch()
     refreshHud()
     const enabled = !hud.hidden && !state.chatOpen
+    if (state.chatOpen !== typing) {
+      typing = state.chatOpen
+      bus.emit('chat:typing', typing)
+    }
     if (state.ready && enabled !== controlsEnabled) {
       controlsEnabled = enabled
-      if (!enabled && document.pointerLockElement) document.exitPointerLock?.()
       bus.emit('controls:enabled', enabled)
     }
   }
@@ -157,6 +161,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   // Its existing countdown and close action both publish controls:enabled.
   function syncNotice() {
     const showing = !solemn.element.hidden
+    lobby.element.inert = veil.inert = hud.inert = showing
     // The notice is rendered above every layer. Keep its focus trap independent
     // from inert, because embedded browsers and the light DOM test harness do
     // not consistently implement HTMLElement.inert.

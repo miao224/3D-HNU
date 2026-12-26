@@ -3,5 +3,12 @@
 .mode-guide { display:none; width:min(340px,calc(100vw - 24px)); padding:12px 14px; border-radius:14px; background:rgba(18,25,52,.82); border:1px solid rgba(137,224,255,.35); box-shadow:0 10px 30px #05081680; color:#f1f7ff; }
 .mode-guide.visible { display:block; }
 .mode-guide p { margin:7px 0 10px; line-height:1.5; font-size:12px; }
-.guide-pill { min-height:34px; border-radius:18px; background:#25345fcc; color:#dffaff; }
-@media (pointer:coarse) { .mode-guide-wrap { top:auto; bottom:calc(var(--bottom, 12px) + 148px); } }
+.mode-guide .quiet { color:#25345f; padding:6px 12px; }
+.hud.chatting .mode-guide-wrap, .hud[data-life="downed"] .mode-guide-wrap { display:none; }
+.guide-pill { padding-inline:12px; min-height:34px; border-radius:18px; background:#25345fcc; color:#dffaff; }
+.touch .mode-guide-wrap { top:auto; bottom:calc(var(--bottom, 12px) + 148px); }
+.touch .mode-guide.visible { margin-bottom:50px; }
+@media (max-height:560px) {
+  .mode-guide.visible { max-height:50vh; overflow:auto; }
+  .touch .mode-guide-wrap { bottom:var(--bottom); right:50%; transform:translateX(50%); }
+}

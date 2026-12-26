@@ -2,9 +2,9 @@ import {
   Color, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Group, InstancedMesh,
   Object3D, Quaternion, Shape, ShapeGeometry, SphereGeometry, Vector3,
 } from 'three'
-import type { DemolitionEvent, GameplayContext } from '../types/gameplay'
+import type { DemolitionEvent, GameplayAction, GameplayContext } from '../types/gameplay'
 import type { DestructibleTreeSpec, Vec3 } from '../types/world'
-import { BlastRules } from './BlastRules'
+import { blast, BlastRules } from './BlastRules'
 import { ink } from './Effects'
 import { disposeTree, Model, seededRandom, TAU } from './geometry'
 
@@ -146,10 +146,29 @@ export class DestructibleTrees {
       const dy = Math.max(0, y - event.origin[1], event.origin[1] - y - height)
       const d = Math.hypot(dx, dy, dz)
       if (d > event.radius + 2.5 || this.rules.zone(tree.spec.position, this.extent(tree.spec))) continue
-      this.topple(tree, new Vector3(dx, 0, dz), 1 - d / (event.radius + 2.5))
+      const intensity = 1 - d / (event.radius + 2.5)
+      const away = new Vector3(dx, 0, dz)
+      this.topple(tree, away, intensity)
+      const session = this.ctx.network.getSession()
+      if (session.isHost && session.status === 'connected') {
+        this.ctx.network.sendAction({
+          type: 'tree-topple', treeId: id, origin: event.origin, impulse: away.multiplyScalar(intensity).toArray(),
+        })
+      }
       hits++
     }
     return hits
+  }
+
+  applyTopple({ treeId, origin, impulse }: Extract<GameplayAction, { type: 'tree-topple' }>): void {
+    const tree = this.trees.get(treeId)
+    if (!tree || this.fallen.has(treeId) || !origin || !impulse?.every(Number.isFinite)) return
+    const { position } = tree.spec
+    if (this.rules.zone(origin) || this.rules.zone(position, this.extent(tree.spec))) return
+    const distance = Math.hypot(position[0] - origin[0], position[2] - origin[2])
+    if (distance > blast['shock-grenade'].radius + 2.5) return
+    const away = new Vector3(impulse[0], 0, impulse[2])
+    this.topple(tree, away, Math.min(1, away.length()))
   }
 
   private extent({ height, canopyRadius: radius }: DestructibleTreeSpec): number {

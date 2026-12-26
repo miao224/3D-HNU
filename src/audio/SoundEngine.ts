@@ -110,7 +110,6 @@ export class SoundEngine implements ISoundEngine {
         if (patch.bgmVolume !== undefined) this.setBgmVolume(patch.bgmVolume)
         if (patch.sfxVolume !== undefined) this.setSfxVolume(patch.sfxVolume)
       }),
-      bus.on('chat:bubble', message => { if (!message.system && message.channel !== 'sos') this.play('chat-bubble') }),
     )
     // Core also calls unlock. It is safe to repeat, including after a mobile
     // interruption. Never construct an AudioContext from a pre-gesture play().

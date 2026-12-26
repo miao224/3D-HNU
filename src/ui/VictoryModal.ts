@@ -16,6 +16,7 @@ export function createVictoryModal({ bus, state, open, on }: Context) {
   for (let i = 0; i < 24; i++) {
     const piece = el('i')
     piece.style.setProperty('--i', String(i))
+    piece.style.setProperty('--x', (i * 43) % 100 + '%')
     confetti.append(piece)
   }
   const crown = el('div', 'victory-crown')
@@ -40,6 +41,7 @@ export function createVictoryModal({ bus, state, open, on }: Context) {
   board.append(ranking)
   const actions = el('footer', 'victory-actions')
   const rematch = button('再来一局', 'primary rematch', () => {
+    if (!state.session.isHost) return
     const match = state.gameplay.demolitionMatch
     open(null)
     // One authoritative start resets buildings, trees and players together.
@@ -59,6 +61,7 @@ export function createVictoryModal({ bus, state, open, on }: Context) {
   function present() {
     if (!state.ready || state.panel === 'lobby') return
     const match = state.gameplay.demolitionMatch
+    rematch.hidden = !state.session.isHost
     const id = result?.winnerId ?? match?.winnerId
     const name = result?.winnerName ?? match?.winnerName ?? (id && match?.players[id]?.nickname)
     winner.textContent = name || '本局结束'

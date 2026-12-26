@@ -3,9 +3,13 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Matrix4, Scene } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { connectWorldPhysics } from '../core/WorldPhysics'
 import { createPhysicsWorld } from '../physics'
+import { BlastRules } from '../gameplay/BlastRules'
 import { PropLayout, separated } from '../gameplay/PropLayout'
 import { CampusLoader } from './CampusLoader'
+import { localPoint, stairPlan, worldPoint, type Building } from './InteriorCatalog'
+import type { Vec3 } from '../types/world'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -36,16 +40,19 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
   const bus = new EventBus()
   const physics = createPhysicsWorld(bus)
   await physics.init()
+  const registerCampus = connectWorldPhysics(bus, physics)
   const error = vi.fn()
   bus.on('app:error', error)
   const loader = new CampusLoader(bus)
-  loader.init(new Scene())
+  const scene = new Scene()
+  loader.init(scene)
   try {
     await loader.loadInitialChunks(() => {})
     expect(error).not.toHaveBeenCalled()
     expect(imageSizes.length).toBeGreaterThan(0)
     expect(Math.min(...imageSizes)).toBeGreaterThan(0)
     const surfaces = loader.getColliderMeshes()
+    registerCampus(loader)
     expect(new Set(surfaces.map(m => m.name)).size).toBe(surfaces.length)
     const identity = new Matrix4()
     let triangles = 0
@@ -57,7 +64,6 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
       const indices = Uint32Array.from(mesh.geometry.index!.array)
       triangles += indices.length / 3
       world.createCollider(RAPIER.ColliderDesc.trimesh(positions as Float32Array, indices))
-      physics.registerStaticTrimesh(mesh.name, mesh)
     }
     world.step()
     const capsule = new RAPIER.Capsule(.54, .34)
@@ -85,9 +91,20 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
       }
       expect(physics.raycast([x, y + .5, z], [0, -1, 0], 1)?.entityId, id).toMatch(/^campus\//)
     }
-    for (const { id, position: [x, y, z], size } of loader.getDestructibles()) {
+    const targets = loader.getDestructibles()
+    const rules = new BlastRules(loader.getLandmarks(), targets)
+    for (const mesh of surfaces) rules.protectMesh(mesh)
+    for (const target of targets) {
+      const { id, position: [x, y, z], size } = target
+      expect(rules.allowed(target), id).toBe(true)
       const foot = y - size[1] / 2
-      expect(foot - ground(x, foot, z), id).toBeLessThan(.32)
+      // The manifest seats a box on the highest of nine samples across its
+      // footprint. Preserve the full 32 cm slope limit even on uneven streets.
+      const samples = [-.5, 0, .5].flatMap(dx => [-.5, 0, .5].map(dz =>
+        ground(x + dx * size[0], foot, z + dz * size[2])))
+      expect(foot, id).toBeCloseTo(Math.max(...samples), 3)
+      expect(foot - Math.min(...samples), id).toBeLessThan(.32)
+      expect(loader.getInteriorAt([x, y, z]), id).toBeNull()
       const box = new RAPIER.Cuboid(size[0] / 2, size[1] / 2 - .065, size[2] / 2)
       expect(world.intersectionWithShape({ x, y, z }, rotation, box), id).toBeNull()
     }
@@ -115,7 +132,57 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
         verify([...layout.decorations, ...bots])
       }
     }
-    console.info('Verified campus collision meshes', surfaces.length, 'triangles', triangles)
+    expect(triangles).toBeGreaterThan(10000)
+    const trees = loader.getDestructibleTrees()
+    expect(trees).toHaveLength(28)
+    for (const { id, position, canopyRadius, height } of trees) {
+      const [x, y, z] = position
+      expect(rules.zone(position, height + canopyRadius * 1.4), id).toBeUndefined()
+      expect(ground(x, y, z), id).toBeCloseTo(y, 3)
+      expect(loader.getInteriorAt([x, y + height / 2, z]), id).toBeNull()
+    }
+    const zones = loader.getInteriorZones()
+    const manifest = JSON.parse(readFileSync('public/assets/campus/manifest.json', 'utf8'))
+    expect(zones).toHaveLength(28)
+    expect(zones).toMatchObject(manifest.interiors)
+    loader.setQuality('low')
+    const walk = (b: Building, from: Vec3, endZ: number) => {
+      physics.teleportPlayer(from)
+      const input = { forward: 0, right: 0, yaw: b.entranceYaw, jump: false, sprint: false }
+      let feet = from
+      for (let frame = 0; frame < 195; frame++) {
+        if (frame === 15) input.forward = 1
+        feet = physics.stepPlayer(input, 1 / 60).position
+        physics.step(1 / 60)
+        if (localPoint(b, feet)[2] <= endZ) break
+      }
+      expect(localPoint(b, feet)[2], b.id).toBeLessThanOrEqual(endZ)
+      return feet
+    }
+    // Include the smallest touch-device streaming budget. Each transition
+    // unloads previous bodies and activates the new interior before the walk.
+    for (const b of zones) {
+      loader.setPlayerPositionForStreaming(b.entrancePosition)
+      loader.update(0)
+      expect(scene.getObjectByName('furniture/' + b.id)?.children.length, b.id).toBeGreaterThan(0)
+      const from = worldPoint(b, b.offset, 0, b.depth / 2 + b.approach.run + 1.5)
+      const hit = physics.raycast([from[0], from[1] + .5, from[2]], [0, -1, 0], 5)
+      expect(hit, b.id).toBeTruthy()
+      from[1] = hit!.point[1] + .03
+      const inside = walk(b, from, b.depth / 2 - 2)
+      expect(loader.getInteriorAt(inside)?.id, b.id).toBe(b.id)
+      expect(inside[1], b.id).toBeCloseTo(b.center[1] + .03, 2)
+      const stair = stairPlan(b)
+      for (let level = 1; level < b.floors; level++) {
+        const bottom = worldPoint(b, stair.x, (level - 1) * b.floorHeight + .03, stair.start + .8)
+        const top = walk(b, bottom, stair.end - .8)
+        expect(top[1], b.id + ' floor ' + (level + 1)).toBeCloseTo(b.center[1] + level * b.floorHeight + .03, 2)
+      }
+    }
+    loader.setPlayerPositionForStreaming([1000, 0, 0])
+    loader.update(0)
+    expect(loader.getExtraSolidColliders().some(box => box.tag?.startsWith('interior-'))).toBe(false)
+    expect(scene.getObjectByName('Enterable interiors')?.children).toHaveLength(0)
   } finally {
     loader.dispose()
     physics.dispose()

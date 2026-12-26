@@ -1,7 +1,7 @@
 import type { CameraMode, PlayerProfile } from './avatar'
 import type { GameplayState, WeaponId } from './gameplay'
 import type { NetworkSession } from './network'
-import type { LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay } from './world'
+import type { LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay, Vec3 } from './world'
 
 export interface UISettings {
   quality: QualityTier
@@ -14,6 +14,7 @@ export interface UISettings {
 }
 
 export interface UIState {
+  hasLineOfSight?: (from: Vec3, to: Vec3) => boolean
   profile: PlayerProfile
   settings: UISettings
   session: NetworkSession

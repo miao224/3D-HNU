@@ -2,6 +2,7 @@ import { Box3, PerspectiveCamera, Ray, Scene, Vector3 } from 'three'
 import type { Object3D } from 'three'
 import { vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { connectChat } from '../core/Chat'
 import type { AvatarPoseState, CameraMode } from '../types/avatar'
 import type { DemolitionEvent, GameplayContext, GameplayState } from '../types/gameplay'
 import type { NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from '../types/network'
@@ -118,6 +119,7 @@ export async function fixture(
   bus.on('controls:enabled', enabled => controls.push(enabled))
   bus.on('ui:toast', ({ text }) => toasts.push(text))
   await game.init(context)
+  connectChat(bus, context.network, context.avatar, sound, () => game.getState().localLifeState ?? 'alive')
   bus.on('room:action', action => {
     actions.push(action)
     if (!session.isHost) context.network.sendAction(action)

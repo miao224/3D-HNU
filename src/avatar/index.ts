@@ -1,6 +1,8 @@
-import { Group, Mesh, PerspectiveCamera, Scene, Vector3 } from 'three'
-import type { IAvatarSystem, AvatarPoseState, AvatarPresetId, CameraMode } from '../types/avatar'
+import { Group, Mesh, PerspectiveCamera, Scene, Vector3, type MeshBasicMaterial, type Object3D } from 'three'
+import type { IAvatarSystem, AvatarPoseState, AvatarPresetId, CameraMode, LifeState, SpeechBubbleData } from '../types/avatar'
 import type { RemotePlayerState } from '../types/network'
+import type { GameplayState } from '../types/gameplay'
+import { peerVisibility, type SightCheck } from '../core/PlayerVisibility'
 import type { IEventBus } from '../types/events'
 import { AnimeCharacterBuilder, setCharacterAnimation } from './AnimeCharacterBuilder'
 import { Nameplate, attachNameplate } from './Nameplate'
@@ -10,17 +12,17 @@ import { CameraRig } from './CameraRig'
 import { PropMorphVisuals } from './PropMorphVisuals'
 import { VrmAvatarAdapter } from './VrmAvatarAdapter'
 import { sanctuaryId } from '../core/Monuments'
-import type { QualityTier } from '../types/world'
+import type { PropCatalogItem, QualityTier } from '../types/world'
 
 interface RemoteAvatar {
   root: Group
   plate: Nameplate
   state: RemotePlayerState
-  propId: string | null
-  bubble?: SpeechBubble
-  ghost?: GhostVisual
-  downedRing?: Mesh
 }
+
+function bubbleOn(root: Group): SpeechBubble | undefined { return root.userData.speechBubble }
+
+function ghostOn(root: Group): GhostVisual | undefined { return root.userData.ghost }
 
 export class AvatarSystem implements IAvatarSystem {
   private scene?: Scene
@@ -32,18 +34,27 @@ export class AvatarSystem implements IAvatarSystem {
   private readonly target = new Vector3()
   private localMorph: string | null = null
   private cameraMode: CameraMode = 'third-person'
-  private localLifeState: import('../types/avatar').LifeState = 'alive'
+  private localLifeState: LifeState = 'alive'
   private localViewerGhost = false
+  private localId = 'local'
+  private hostId: string | null = null
+  private gameplay?: GameplayState
   private readonly builder = new AnimeCharacterBuilder()
   private readonly vrm = new VrmAvatarAdapter()
   private readonly props = new PropMorphVisuals(root => this.applyQuality(root))
+  private readonly hiddenByGhost = new WeakMap<Group, Object3D[]>()
   private readonly remote = new Map<string, RemoteAvatar>()
   private readonly off: (() => void)[] = []
 
-  constructor(private readonly bus: IEventBus) {
+  constructor(private readonly bus: IEventBus, private readonly sight?: SightCheck) {
     this.off.push(
-      bus.on('world:ready', ({ propCatalog }) => this.props.registerCatalog(propCatalog)),
+      bus.on('world:ready', ({ propCatalog }) => this.setPropCatalog(propCatalog)),
       bus.on('avatar:life-state', ({ peerId, state }) => peerId === 'local' ? this.setLocalLifeState(state) : this.setRemoteLifeState(peerId, state)),
+      bus.on('network:session', session => {
+        this.localId = session.localId
+        this.hostId = session.hostId
+      }),
+      bus.on('gameplay:state', state => { this.gameplay = state }),
       bus.on('camera:shake', ({ intensity }) => this.triggerCameraShake(intensity)),
     )
   }
@@ -84,8 +95,7 @@ export class AvatarSystem implements IAvatarSystem {
     this.localRoot = root
     this.applyQuality(root)
     this.scene?.add(root)
-    if (this.localMorph) this.props.set(root, this.localMorph)
-    this.applyLocalLifeState()
+    this.applyLife(root, this.localLifeState, this.localMorph)
   }
 
   async loadCustomVrm(fileOrUrl: File | string): Promise<void> {
@@ -97,80 +107,97 @@ export class AvatarSystem implements IAvatarSystem {
 
   private releaseLocal() {
     if (!this.localRoot) return
-    this.props.set(this.localRoot, null)
+    this.clearVisuals(this.localRoot)
     this.localRoot.removeFromParent()
     if (!this.localRoot.userData.vrm) this.disposeObject(this.localRoot)
     this.localRoot = undefined
   }
 
-  setLocalLifeState(state: import('../types/avatar').LifeState): void {
+  setPropCatalog(items: PropCatalogItem[]): void { this.props.registerCatalog(items) }
+
+  setLocalLifeState(state: LifeState): void {
+    if (state === this.localLifeState) return
     this.localLifeState = state
-    this.applyLocalLifeState()
+    if (this.localRoot) this.applyLife(this.localRoot, state, this.localMorph)
   }
 
   setLocalViewerGhost(isGhost: boolean): void {
-    this.localViewerGhost = !!isGhost
+    this.localViewerGhost = isGhost
     this.applyRemoteVisibility()
   }
 
-  private applyLocalLifeState() {
-    if (!this.localRoot) return
-    this.localRoot.userData.lifeState = this.localLifeState
-    const downed = this.localLifeState === 'downed'
-    if (this.localLifeState === 'ghost') {
-      if (!this.localRoot.userData.ghost) this.localRoot.userData.ghost = new GhostVisual()
-      const ghost = this.localRoot.userData.ghost as GhostVisual
-      if (!ghost.root.parent) this.localRoot.add(ghost.root)
-      this.localRoot.children.forEach(child => {
-        if (child !== ghost.root && child.name !== 'nameplate' && child.name !== 'speech-bubble') child.visible = false
-      })
-      ghost.root.traverse(node => { node.visible = true })
-      ghost.root.visible = true
-    } else {
-      const ghost = this.localRoot.userData.ghost as GhostVisual | undefined
-      if (ghost) ghost.root.visible = false
-      this.localRoot.children.forEach(child => { if (child !== ghost?.root) child.visible = true })
-      this.localRoot.userData.downedRing ??= createDownedRing()
-      const ring = this.localRoot.userData.downedRing as Mesh
-      if (downed && !ring.parent) this.localRoot.add(ring)
-      ring.visible = downed
+  // Save only the visible parts of the model. Forcing all children visible
+  // every frame would reveal the human inside a disguise and stale bubbles.
+  private applyLife(root: Group, life: LifeState, morph: string | null) {
+    if (root.userData.lifeState !== life) {
+      this.props.set(root, null)
+      bubbleOn(root)?.dispose()
+      for (const child of this.hiddenByGhost.get(root) ?? []) child.visible = true
+      this.hiddenByGhost.delete(root)
+      root.userData.lifeState = life
+      if (life === 'ghost' && !ghostOn(root)) {
+        const ghost = new GhostVisual()
+        root.userData.ghost = ghost
+        root.add(ghost.root)
+      }
+      if (life === 'downed' && !root.userData.downedRing) {
+        root.userData.downedRing = createDownedRing()
+        root.add(root.userData.downedRing)
+      }
+      const ghost = ghostOn(root)
+      if (ghost) ghost.root.visible = life === 'ghost'
+      const ring = root.userData.downedRing as Mesh | undefined
+      if (ring) ring.visible = life === 'downed'
+      if (life === 'ghost') {
+        const body = root.children.filter(c => c.visible && c !== ghost?.root && c.name !== 'nameplate')
+        this.hiddenByGhost.set(root, body)
+        for (const part of body) part.visible = false
+      }
+    }
+    const next = life === 'alive' ? morph : null
+    if (root.userData.morphPropId !== next) this.props.set(root, next)
+  }
+
+  private updateVisuals(root: Group, pose: AvatarPoseState, dt: number) {
+    const bubble = pose.speechBubble
+    if (bubble && bubble.id !== bubbleOn(root)?.id) this.showSpeechBubble(root.userData.peerId, bubble)
+    const active = bubbleOn(root)
+    if (active && (!active.update() || (active.channel === 'ghost' && !this.localViewerGhost))) active.dispose()
+    if (pose.lifeState === 'ghost') ghostOn(root)?.update(dt)
+    const ring = root.userData.downedRing as Mesh | undefined
+    if (ring?.visible) (ring.material as MeshBasicMaterial).opacity = .5 + Math.sin(performance.now() * .008) * .25
+  }
+
+  private clearVisuals(root: Group) {
+    this.props.set(root, null)
+    bubbleOn(root)?.dispose()
+    ghostOn(root)?.dispose()
+    const ring = root.userData.downedRing as Mesh | undefined
+    if (ring) {
+      ring.removeFromParent()
+      ring.geometry.dispose()
+      ;(ring.material as MeshBasicMaterial).dispose()
     }
   }
 
-  private setRemoteLifeState(peerId: string, state: import('../types/avatar').LifeState) {
+  private setRemoteLifeState(peerId: string, state: LifeState) {
     const current = this.remote.get(peerId)
     if (!current) return
     current.state = { ...current.state, pose: { ...current.state.pose, lifeState: state } }
-    current.root.userData.lifeState = state
+    this.applyLife(current.root, state, current.state.pose.morphedPropId)
     this.applyRemoteVisibility()
   }
 
   private applyRemoteVisibility() {
-    for (const current of this.remote.values()) {
-      const ghost = current.state.pose.lifeState === 'ghost'
-      const visible = !ghost || this.localViewerGhost
-      current.root.visible = visible
-      if (current.ghost) current.ghost.root.visible = visible && ghost
-      if (current.downedRing) current.downedRing.visible = visible && current.state.pose.lifeState === 'downed'
-      current.plate.setVisible(visible && !(current.state.role === 'hider' && !!current.state.pose.morphedPropId))
-      const bubble = current.root.userData.speechBubble as SpeechBubble | undefined
-      if (bubble) bubble.sprite.visible = visible && (current.state.pose.speechBubble?.channel !== 'ghost' || this.localViewerGhost)
+    for (const { root, state, plate } of this.remote.values()) {
+      const viewer = this.localViewerGhost ? 'ghost' : this.localLifeState === 'downed' ? 'downed' : 'alive'
+      const visibility = peerVisibility(this.gameplay, this.localId, viewer,
+        this.localRoot?.position.toArray() ?? [0, 0, 0], state, this.sight)
+      root.visible = visibility.avatar
+      plate.update(state.nickname, this.hostId === state.peerId, visibility)
+      const bubble = bubbleOn(root)
+      if (bubble && (!visibility.bubble || (bubble.channel === 'ghost' && !this.localViewerGhost))) bubble.sprite.visible = false
     }
-  }
-
-  private ensureRemoteLifeVisual(current: RemoteAvatar, state: RemotePlayerState) {
-    const life = state.pose.lifeState ?? 'alive'
-    current.root.userData.lifeState = life
-    if (life === 'ghost' && !current.ghost) {
-      current.ghost = new GhostVisual()
-      current.root.add(current.ghost.root)
-    }
-    if (life !== 'ghost' && current.ghost) current.ghost.root.visible = false
-    if (life === 'downed' && !current.downedRing) {
-      current.downedRing = createDownedRing()
-      current.root.add(current.downedRing)
-    }
-    if (life !== 'downed' && current.downedRing) current.downedRing.visible = false
   }
 
   triggerCameraShake(intensity: number): void {
@@ -185,26 +212,21 @@ export class AvatarSystem implements IAvatarSystem {
 
   setLocalMorphProp(propId: string | null): void {
     this.localMorph = propId
-    if (this.localRoot) this.props.set(this.localRoot, propId)
+    if (this.localRoot) this.applyLife(this.localRoot, this.localLifeState, propId)
   }
 
   updateLocal(pose: AvatarPoseState, dt: number): void {
     if (!this.localRoot) return
     this.localRoot.position.set(...pose.position)
     this.localRoot.rotation.y = pose.yaw
-    this.localLifeState = pose.lifeState ?? this.localLifeState
-    this.localRoot.userData.lifeState = this.localLifeState
-    this.applyLocalLifeState()
-    const ghost = this.localRoot.userData.ghost as GhostVisual | undefined
-    ghost?.update(dt, pose.lifeState === 'downed')
-    const localBubble = this.localRoot.userData.speechBubble as SpeechBubble | undefined
-    if (pose.speechBubble && localBubble?.id !== pose.speechBubble.id) showSpeechBubble(this.localRoot, pose.speechBubble)
-    ;(this.localRoot.userData.speechBubble as SpeechBubble | undefined)?.update()
+    this.setLocalLifeState(pose.lifeState ?? this.localLifeState)
+    this.updateVisuals(this.localRoot, pose, dt)
+    if (this.camera) bubbleOn(this.localRoot)?.fitLocal(this.camera)
     const eye = this.target.copy(this.localRoot.position)
     eye.y += 1.54
     this.localRoot.visible = this.cameraMode === 'third-person' &&
       (!this.camera || this.camera.position.distanceToSquared(eye) > .38 ** 2)
-    if (this.localMorph) return
+    if (this.localMorph || this.localLifeState === 'ghost') return
     if (this.vrm.root === this.localRoot) this.vrm.update(pose, dt, pose.emote)
     else setCharacterAnimation(this.localRoot, pose.speed, pose.grounded, pose.emote, dt)
   }
@@ -219,6 +241,10 @@ export class AvatarSystem implements IAvatarSystem {
         : original
       seen.add(state.peerId)
       let current = this.remote.get(state.peerId)
+      if (current && current.root.userData.presetId !== state.presetId) {
+        this.removeRemotePlayer(state.peerId)
+        current = undefined
+      }
       if (!current) {
         const root = this.builder.build(state.presetId)
         root.userData.peerId = state.peerId
@@ -231,40 +257,8 @@ export class AvatarSystem implements IAvatarSystem {
           root,
           plate: attachNameplate(root, state.nickname, state.role),
           state,
-          propId: null,
-        }
-        root.userData.lifeState = state.pose.lifeState ?? 'alive'
-        if (state.pose.lifeState === 'ghost') {
-          current.ghost = new GhostVisual()
-          root.add(current.ghost.root)
-        } else if (state.pose.lifeState === 'downed') {
-          current.downedRing = createDownedRing()
-          root.add(current.downedRing)
         }
         this.remote.set(state.peerId, current)
-      } else if (current.root.userData.presetId !== state.presetId) {
-        this.props.set(current.root, null)
-        current.bubble?.dispose()
-        current.ghost?.dispose()
-        current.plate.dispose()
-        current.root.removeFromParent()
-        this.disposeObject(current.root)
-        const root = this.builder.build(state.presetId)
-        root.userData.peerId = state.peerId
-        root.userData.remote = true
-        root.position.set(...state.pose.position)
-        root.rotation.y = state.pose.yaw
-        this.applyQuality(root)
-        this.scene.add(root)
-        current.root = root
-        current.plate = attachNameplate(root, state.nickname, state.role)
-        current.propId = null
-        current.ghost = undefined
-        current.downedRing = undefined
-      }
-      if (current.state.nickname !== state.nickname || current.state.role !== state.role) {
-        current.plate.dispose()
-        current.plate = attachNameplate(current.root, state.nickname, state.role)
       }
       const target = state.pose.position
       const alpha = 1 - Math.exp(-Math.max(0, Math.min(0.05, dt)) * 14)
@@ -274,21 +268,9 @@ export class AvatarSystem implements IAvatarSystem {
       const delta = state.pose.yaw - current.root.rotation.y
       current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * alpha
       current.state = state
-      this.ensureRemoteLifeVisual(current, state)
-      current.plate.setVisible(!(state.role === 'hider' && !!state.pose.morphedPropId))
-      current.root.userData.lifeState = state.pose.lifeState ?? 'alive'
-      if (state.pose.speechBubble && current.bubble?.id !== state.pose.speechBubble.id) {
-        current.bubble = showSpeechBubble(current.root, state.pose.speechBubble)
-      }
-      current.bubble?.update()
-      current.ghost?.update(dt, state.pose.lifeState === 'downed')
-      if (current.downedRing) (current.downedRing.material as import('three').MeshBasicMaterial).opacity =
-        .5 + Math.sin(performance.now() * .008) * .25
-      if (current.propId !== state.pose.morphedPropId) {
-        current.propId = state.pose.morphedPropId
-        this.props.set(current.root, current.propId)
-      }
-      if (!current.propId) setCharacterAnimation(current.root, state.pose.speed, state.pose.grounded, state.pose.emote, dt)
+      this.applyLife(current.root, state.pose.lifeState ?? 'alive', state.pose.morphedPropId)
+      this.updateVisuals(current.root, state.pose, dt)
+      if (!state.pose.morphedPropId && state.pose.lifeState !== 'ghost') setCharacterAnimation(current.root, state.pose.speed, state.pose.grounded, state.pose.emote, dt)
     }
     this.applyRemoteVisibility()
     for (const [peerId] of this.remote) if (!seen.has(peerId)) this.removeRemotePlayer(peerId)
@@ -297,20 +279,18 @@ export class AvatarSystem implements IAvatarSystem {
   removeRemotePlayer(peerId: string): void {
     const current = this.remote.get(peerId)
     if (!current) return
-    this.props.set(current.root, null)
-    current.bubble?.dispose()
-    current.ghost?.dispose()
-    current.downedRing?.geometry.dispose()
-    ;(current.downedRing?.material as { dispose?: () => void } | undefined)?.dispose?.()
+    this.clearVisuals(current.root)
     current.plate.dispose()
     current.root.removeFromParent()
     this.disposeObject(current.root)
     this.remote.delete(peerId)
   }
 
-  showSpeechBubble(peerId: string | 'local', bubble: import('../types/avatar').SpeechBubbleData): void {
+  showSpeechBubble(peerId: string | 'local', bubble: SpeechBubbleData): void {
     const root = peerId === 'local' ? this.localRoot : this.remote.get(peerId)?.root
-    if (!root || (peerId !== 'local' && root.userData.lifeState === 'ghost' && !this.localViewerGhost)) return
+    if (!root || (bubble.expiresAt > 0 && bubble.expiresAt <= Date.now())) return
+    if ((bubble.channel === 'ghost' || root.userData.lifeState === 'ghost') && !this.localViewerGhost) return
+    if (bubble.id === bubbleOn(root)?.id) return
     showSpeechBubble(root, bubble)
   }
 
@@ -338,8 +318,8 @@ export class AvatarSystem implements IAvatarSystem {
   }
 }
 
-export function createAvatarSystem(bus: IEventBus): IAvatarSystem {
-  return new AvatarSystem(bus)
+export function createAvatarSystem(bus: IEventBus, sight?: SightCheck): IAvatarSystem {
+  return new AvatarSystem(bus, sight)
 }
 export { AnimeCharacterBuilder, setCharacterAnimation } from './AnimeCharacterBuilder'
 export { VrmAvatarAdapter } from './VrmAvatarAdapter'

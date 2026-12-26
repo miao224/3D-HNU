@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DemolitionEvent, PlayerCombatState } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
+import { BlastRules } from './BlastRules'
 import { blastHit } from './DemolitionPvp'
+import { PvpEffects } from './PvpEffects'
 import { fixture, rangeHall, player, pose, snapshot } from './testFixture'
 
 const event: DemolitionEvent = {
@@ -25,6 +27,26 @@ async function arena(local: Vec3 = [150, 0, 0], guest: Vec3 = [152, 0, 0]) {
 }
 
 describe('PVP demolition damage and settlement', () => {
+  it('keeps nearby bot SOS text inside either edge of a portrait viewport', async () => {
+    const f = await fixture([])
+    f.camera.aspect = 390 / 844
+    f.camera.updateProjectionMatrix()
+    const fx = new PvpEffects(f.context, new BlastRules(), f.bus)
+    const bot: PlayerCombatState = {
+      peerId: 'bot', nickname: '小鹿', hp: 0, maxHp: 100, lifeState: 'downed', downedTimeLeft: 18,
+      damageDealt: 0, eliminations: 0, demolitions: 0, revives: 0,
+    }
+    for (const x of [-.85, .85]) {
+      fx.sos(bot, [x, 0, -4], .016, true)
+      const label = f.scene.getObjectByName('label-sos')!
+      const half = 4 / f.camera.projectionMatrix.elements[0]
+      expect(label.scale.x).toBeCloseTo(.84 * half)
+      expect(Math.abs(x + label.position.x) + label.scale.x / 2).toBeLessThan(half)
+    }
+    fx.dispose()
+    f.game.dispose()
+  })
+
   it('attenuates 18..68 damage and returns radial upward knockback', () => {
     expect(blastHit(event, [10, 0, 0])?.damage).toBe(18)
     expect(blastHit(event, [10.01, 0, 0])).toBeUndefined()
@@ -69,6 +91,7 @@ describe('PVP demolition damage and settlement', () => {
     expect(f.context.avatar.showSpeechBubble).toHaveBeenCalledWith('local',
       expect.objectContaining({ text: '救救我！还有 20 秒！', channel: 'sos' }))
     expect(f.sound.play).toHaveBeenCalledWith('sos-call', expect.any(Array))
+    expect(f.sound.play).toHaveBeenCalledWith('chat-bubble')
     f.tick(19.999)
     expect(f.state().phase).toBe('brawl-active')
     expect(f.state().players.local.downedTimeLeft).toBeCloseTo(.001)

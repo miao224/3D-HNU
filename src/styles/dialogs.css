@@ -248,6 +248,23 @@
 @media (max-width: 930px) {
   .hud:has(.props:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { display: none; }
 }
+@media (min-width: 760px) and (pointer: fine) {
+  .feedback[data-layer="game"] .toast-stack {
+    top: auto;
+    bottom: calc(var(--bottom) + 45px);
+    width: min(360px, 34vw);
+  }
+}
+@media (max-width: 759px) {
+  .feedback[data-layer="game"] .toast-stack { top: calc(var(--top) + 94px); }
+  .hud:is([data-mode="demolition"], [data-mode="hide-and-seek"], [data-life="ghost"]) ~ .feedback[data-layer="game"] .toast-stack {
+    top: auto;
+    bottom: calc(var(--bottom) + 238px);
+  }
+  .hud:has(.revive-prompt:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack {
+    bottom: calc(18% + 194px);
+  }
+}
 .feedback:not([data-layer="game"]) .toast-stack { top: var(--top); }
 .feedback:not([data-layer="game"]) .toast:not(:last-child) { display: none; }
 .keyboard-open .modal { max-height: calc(var(--visible-height) - var(--top) - var(--bottom)); }

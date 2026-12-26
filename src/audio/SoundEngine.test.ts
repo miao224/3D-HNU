@@ -188,7 +188,7 @@ describe('Procedural sound engine', () => {
     bus.emit('audio:bgm-volume', .27)
     expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(.27, 12.62)
     bus.emit('audio:bgm-zone', 'quiet-dongfanghong')
-    expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 13)
+    expect(music.setValueAtTime).toHaveBeenLastCalledWith(0, 12)
     expect(sfx.value).toBe(.61)
     context.currentTime = 15
     engine.update(3)

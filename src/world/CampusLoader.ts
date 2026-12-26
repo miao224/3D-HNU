@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, LoadingManager, Mesh, Raycaster, Vector3 } from 'three'
+import { Group, LoadingManager, Mesh, Raycaster, Vector3 } from 'three'
 import type { Object3D, Scene } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -53,8 +53,9 @@ export class CampusLoader {
   getLandmarks() { return this.manifest?.landmarks.slice() ?? [] }
   getDestructibles() { return this.manifest?.destructibles.slice() ?? [] }
   getProps() { return this.manifest?.propCatalog.slice() ?? [] }
-  getColliderMeshes(): Mesh[] { return this.colliders.meshes.concat(this.colliders.getSolidMeshes()) }
-  getInteriorZones(): InteriorZoneSpec[] { return this.interiorZones.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
+  getColliderMeshes(): Mesh[] { return this.colliders.meshes.slice() }
+  getInteriorZones() { return this.interiorZones.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
+  isInteriorActive(id: string): boolean { return this.interiors.isActive(id) }
   getInteriorAt(pos: Vec3): InteriorZoneSpec | null { return this.interiors.getInteriorAt(pos) }
   setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
@@ -74,12 +75,11 @@ export class CampusLoader {
 
   follow(position: Vec3): void {
     this.presentation.follow(position)
-    this.interiors.setPlayerPosition(position)
   }
 
   update(evening: number): void {
     this.presentation.update(evening)
-    this.interiors.update(1 / 60)
+    this.interiors.update()
   }
 
   dispose(): void {
@@ -134,7 +134,6 @@ export class CampusLoader {
     else if (failed.size) this.patchMissingAreas(failed)
     this.presentation.setQuality(this.tier)
     this.interiorZones = this.catalog.build(this.colliders.ground)
-    this.colliders.finalizeSolids()
     this.interiors.register(this.interiorZones)
     this.interiors.setQuality(this.tier)
     this.trees = generateCampusTrees(this.colliders.ground)
@@ -177,21 +176,14 @@ export class CampusLoader {
     const replaced = this.catalog.inspect(scene)
     this.presentation.add(scene, replaced)
     const start = this.colliders.meshes.length
+    const firstSolid = this.colliders.barriers.solids.length
     this.colliders.add(collision, id, replaced)
-    if (this.ready) {
-      for (const solid of this.colliders.barriers.solids) {
-        const mesh = new Mesh(new BoxGeometry(2, 2, 2))
-        mesh.name = solid.id
-        mesh.position.fromArray(solid.position)
-        mesh.rotation.y = solid.rotationY ?? 0
-        mesh.scale.set(solid.halfExtents[0] * 2, solid.halfExtents[1] * 2, solid.halfExtents[2] * 2)
-        mesh.updateMatrixWorld()
-        this.bus.emit('world:collider-added', { id: mesh.name, mesh })
-      }
-    }
     // Initial meshes are consumed by getColliderMeshes() once. Any chunks
     // streamed after that handoff become raycastable as soon as they attach.
     if (this.ready) {
+      for (const solid of this.colliders.barriers.solids.slice(firstSolid)) {
+        this.bus.emit('world:solid-added', solid)
+      }
       for (const mesh of this.getColliderMeshes().slice(start)) {
         this.bus.emit('world:collider-added', { id: mesh.name, mesh })
       }

@@ -1,3 +1,4 @@
+import { campusNickname } from '../core/Nickname'
 import type { AvatarPoseState, LifeState, PlayerProfile } from '../types/avatar'
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type { DemolitionEvent, GameplayState, HideSeekRole } from '../types/gameplay'
@@ -17,8 +18,6 @@ const POSE_INTERVAL = 1000 / 20
 const HEARTBEAT_MS = 2500
 const STALE_MS = 15_000
 const DISCOVERY_MS = 5000
-
-type PublishedState = GameplayState & Pick<RoomStateSnapshot, 'toppledTreeIds'>
 
 interface Peer {
   lastSeen: number
@@ -41,7 +40,7 @@ function initialSnapshot(roomCode: string, hostId: string): RoomStateSnapshot {
 
 // Never serialize a File, URL or custom avatar filename.
 function publicProfile(profile: PlayerProfile, peerId: string): PlayerProfile {
-  return { peerId, nickname: displayText(profile.nickname, 32) || '湖大学子', presetId: profile.presetId }
+  return { peerId, nickname: campusNickname(profile.nickname), presetId: profile.presetId }
 }
 
 /** Room state, authority and replication stay independent from WebRTC. */
@@ -118,7 +117,9 @@ export class NetworkManager extends EventTarget implements INetworkManager {
 
   setProfile(profile: PlayerProfile): void {
     if (this.disposed) return
-    this.profile = publicProfile(profile, this.session.localId)
+    // A room member can change outfit, never identity mid-match.
+    const nickname = this.session.status === 'offline' ? profile.nickname : this.profile.nickname
+    this.profile = publicProfile({ ...profile, nickname }, this.session.localId)
     if (this.connected) this.send({ type: 'profile', profile: this.profile })
   }
 
@@ -128,7 +129,15 @@ export class NetworkManager extends EventTarget implements INetworkManager {
 
   getRemotePlayers(): RemotePlayerState[] {
     const players: RemotePlayerState[] = []
-    for (const peer of this.peers.values()) if (peer.player) players.push(peer.player)
+    for (const { player } of this.peers.values()) {
+      if (!player) continue
+      // A capture or elimination snapshot can arrive between two poses.
+      // Apply it immediately so a stale pose cannot reveal a ghost for a frame.
+      const lifeState = player.pose.lifeState === 'ghost' ? 'ghost' : roundLife(this.snapshot, player.peerId)
+      players.push(lifeState && lifeState !== player.pose.lifeState
+        ? { ...player, pose: { ...player.pose, lifeState, speechBubble: null } }
+        : player)
+    }
     return players
   }
 
@@ -436,7 +445,16 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       updatedAt: Math.max(Date.now(), (last?.updatedAt ?? 0) + 1),
     }
     this.lastPose = player
-    this.send({ type: 'pose', player })
+    if (player.pose.speechBubble?.channel === 'ghost') {
+      const redacted = { ...player, pose: { ...player.pose, speechBubble: null } }
+      for (const [id, peer] of this.peers) {
+        this.send({ type: 'pose', player: this.isGhostPeer(id, peer) ? player : redacted }, id)
+      }
+    } else this.send({ type: 'pose', player })
+  }
+
+  private isGhostPeer(id: string, peer: Peer): boolean {
+    return (roundLife(this.snapshot, id) ?? peer.player?.pose.lifeState) === 'ghost'
   }
 
   sendChat(text: string): void {
@@ -459,7 +477,11 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     if (!this.fresh('chat:' + message.senderId + ':' + message.id)) return
     this.deliverChat(message)
     // Chat is peer-to-peer. A living host must never have to forward ghost speech.
-    this.send(action ? { type: 'action', action: { type: 'chat-bubble', message } } : { type: 'chat', message })
+    const packet: NetworkMessage = action
+      ? { type: 'action', action: { type: 'chat-bubble', message } }
+      : { type: 'chat', message }
+    if (!ghost) this.send(packet)
+    else for (const [id, peer] of this.peers) if (this.isGhostPeer(id, peer)) this.send(packet, id)
   }
 
   private receiveChat(id: string, peer: Peer, input: ChatMessage): void {
@@ -483,13 +505,19 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     // Online restoration is part of the host's brawl-start transaction only.
     if (action.type === 'reset-damage' && this.session.status !== 'offline') return
     if (this.session.isHost) {
+      if (action.type === 'tree-topple') {
+        // Send the direction before the durable snapshot. Delayed effects
+        // must never knock over a tree restored in a subsequent round.
+        if (this.connected) this.send({ type: 'action', action: { ...action, revision: (this.snapshot?.revision ?? 0) + 1 } })
+        return
+      }
       this.bus.emit('network:action', { actorId: this.session.localId, action })
     } else if (this.session.hostId) {
       this.send({ type: 'action', action }, this.session.hostId)
     }
   }
 
-  publishState(state: PublishedState, timeOfDay: TimeOfDay): void {
+  publishState(state: GameplayState, timeOfDay: TimeOfDay): void {
     const { isHost, roomCode, localId } = this.session
     if (this.disposed || this.migrating || !isHost) return
     this.updateVitals(state)
@@ -527,7 +555,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     switch (data.type) {
       case 'heartbeat': break
       case 'profile': {
-        peer.profile = publicProfile(data.profile, id)
+        const nickname = peer.profile?.nickname ?? peer.player?.nickname ?? data.profile.nickname
+        peer.profile = publicProfile({ ...data.profile, nickname }, id)
         if (peer.player) {
           peer.player = { ...peer.player, ...peer.profile }
           this.emitPlayers()
@@ -554,6 +583,10 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       case 'action':
         if (data.action.type === 'chat-bubble') return this.receiveChat(id, peer, data.action.message)
         if (data.action.type === 'reset-damage') return
+        if (!isHost && id === hostId && data.action.type === 'tree-topple'
+          && (data.action.revision ?? -1) > (this.snapshot?.revision ?? -1)) {
+          this.bus.emit('network:action', { actorId: id, action: data.action })
+        }
         if (isHost) this.bus.emit('network:action', { actorId: id, action: data.action })
         break
       case 'demolition':

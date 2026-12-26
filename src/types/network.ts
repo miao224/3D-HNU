@@ -3,7 +3,7 @@ import type {
   BuildingDamageState, DemolitionEvent, GameModeId, GameplayAction, GameplayState,
   DemolitionMatchState, HideSeekRole, HideSeekState,
 } from './gameplay'
-import type { TimeOfDay, Vec3 } from './world'
+import type { TimeOfDay } from './world'
 
 export type ConnectionStatus = 'offline' | 'connecting' | 'connected' | 'reconnecting'
 
@@ -53,12 +53,6 @@ export interface NetworkSession {
 export type RoomAction =
   | { type: 'set-mode'; mode: GameModeId }
   | { type: 'set-time'; timeOfDay: TimeOfDay }
-  | { type: 'pvp-damage'; targetPeerId: string; damage: number; direction?: Vec3; sourceId?: string }
-  | { type: 'pvp-sos'; activeUntil?: number }
-  | { type: 'pvp-revive'; targetPeerId: string; progress?: number }
-  | { type: 'brawl-start'; durationSec?: number; botsCount?: number }
-  | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3 }
-  | { type: 'chat-bubble'; message: ChatMessage }
   | GameplayAction
 
 /** Serializable protocol. Sender identity comes from the transport. */

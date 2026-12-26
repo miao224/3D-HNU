@@ -13,6 +13,7 @@ type Physics = Pick<IPhysicsWorld, 'raycast'>
 
 export interface Placement {
   zone: string
+  indoor?: true
   item: PropCatalogItem
   position: Vec3
   yaw: number
@@ -266,7 +267,7 @@ export class PropLayout {
       if (Math.abs(entry[1] - y) < 2 && Math.hypot(entry[0] - x, entry[2] - z) < radius + 1.3) return
       if (taken.some(p => Math.abs(p.position[1] - y) < 2.25 &&
         Math.hypot(p.position[0] - x, p.position[2] - z) < radius + p.radius + .12)) return
-      return { position: [...slot.at], yaw: slot.yaw, radius, item, zone: slot.zone }
+      return { position: [...slot.at], yaw: slot.yaw, radius, item, zone: slot.zone, indoor: true }
     }
     if (!separated(slot.at, radius, taken, this.landmarks)) return
     const yaw = slot.yaw + (shape === 'bike' ? (random() - .5) * .13 : 0)

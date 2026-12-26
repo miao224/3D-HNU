@@ -1,8 +1,7 @@
 import { InstancedMesh, Matrix4, Vector3 } from 'three'
 import type { Mesh } from 'three'
-import type { IWorldSystem, Vec3 } from '../types/world'
+import type { SolidBox, Vec3 } from '../types/world'
 
-export type SolidBox = ReturnType<NonNullable<IWorldSystem['getExtraSolidColliders']>>[number]
 const railing = /rail|fence|balu(?:ster|strade)|parapet|guard(?:rail)?|banister|barrier|wall|栏|护墙|女儿墙|围墙|挡墙|栅|隔离带/i
 
 export function isBarrier(mesh: Mesh): boolean {

@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Vector3,
+  BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Vector3,
 } from 'three'
 import type { Object3D } from 'three'
 import { Barriers, isBarrier } from './barriers'
@@ -14,7 +14,6 @@ export class CampusColliders {
   readonly meshes: Mesh[] = []
   readonly barriers = new Barriers()
   readonly ground = new CampusGround()
-  private readonly solidMeshes: Mesh[] = []
   private readonly material = new MeshBasicMaterial({ side: DoubleSide })
 
   add(root: Object3D, id: string, replaced?: Set<Mesh>): void {
@@ -34,31 +33,10 @@ export class CampusColliders {
     })
   }
 
-  finalizeSolids(): void {
-    for (const solid of this.barriers.solids) {
-      const mesh = new Mesh(new BoxGeometry(2, 2, 2))
-      mesh.name = solid.id
-      mesh.position.fromArray(solid.position)
-      mesh.rotation.y = solid.rotationY ?? 0
-      mesh.scale.set(solid.halfExtents[0] * 2, solid.halfExtents[1] * 2, solid.halfExtents[2] * 2)
-      mesh.updateMatrixWorld()
-      mesh.geometry.applyMatrix4(mesh.matrixWorld)
-      mesh.position.set(0, 0, 0)
-      mesh.rotation.set(0, 0, 0)
-      mesh.scale.set(1, 1, 1)
-      mesh.updateMatrixWorld()
-      this.solidMeshes.push(mesh)
-    }
-  }
-
-  getSolidMeshes(): Mesh[] { return this.solidMeshes.slice() }
-
   dispose(): void {
     this.barriers.clear()
     this.ground.clear()
     for (const mesh of this.meshes) mesh.geometry.dispose()
-    for (const mesh of this.solidMeshes) mesh.geometry.dispose()
-    this.solidMeshes.length = 0
     this.material.dispose()
     this.meshes.length = 0
   }

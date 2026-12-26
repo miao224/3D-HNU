@@ -1,187 +1,175 @@
-import { Mesh } from 'three'
-import type { Group } from 'three'
-import type { Vec3 } from '../types/world'
-import { buildingGroup, CollisionBatch, InteriorResources, Paint, releaseBatch } from './InteriorMeshes'
-import type { Building } from './InteriorCatalog'
-import { worldPoint } from './InteriorCatalog'
+import { Group, Mesh } from 'three'
+import type { SolidBox } from '../types/world'
+import { buildingGroup, CollisionBatch, FloorBatch, InteriorResources, Paint, releaseBatch } from './InteriorMeshes'
+import { indoorAnchors, stairPlan, worldPoint, type Building } from './InteriorCatalog'
+import { furnish } from './InteriorFurnishings'
 
 export interface GeneratedInterior {
   building: Building
   visual: Group
   collision: Mesh
-  colliders: Array<{ id: string; position: Vec3; halfExtents: Vec3; rotationY?: number; tag?: string }>
   doors: Mesh[]
-  extraColliders: Array<{ id: string; position: Vec3; halfExtents: Vec3; rotationY?: number; tag?: string }>
+  extraColliders: SolidBox[]
   dispose(): void
 }
 
-const colors = {
-  wall: 0xffdfc0, floor: 0xd8c5a6, trim: 0x446e7d, glass: 0x79b8d0, wood: 0x9b613f, desk: 0xb2774f,
-  chair: 0x5e9fb1, book: 0xffc45d, green: 0x4b957f, dark: 0x294858, white: 0xf5f1df,
-  metal: 0x708a94, red: 0xd14f4f, plant: 0x62a65b, tile: 0xddd8d2, night: 0xffc767,
-}
+const trim = 0x285669, timber = 0xb2734f, cream = 0xf6e7cc, gold = 0xffc369
+const facade = { academic: 0xce8267, library: 0xb76653, lab: 0x95adbb, 'cafe-club': 0x67a595,
+  shop: 0x4b8797, dorm: 0xd49a72 }
 
-const row = (p: Paint, count: number, x: number, z: number, sx: number, sz: number, y: number, color: number): void => {
-  for (let i = 0; i < count; i++) p.box(x + (i - (count - 1) / 2) * sx, y, z, .75, 1.45, sz, color, 'box')
-}
+/** Build the visual and physical envelope from the same plan. Static boxes
+ * cover flat surfaces. A single mesh holds the sloped walking surfaces. */
+export function generateInterior(b: Building, pool: InteriorResources): GeneratedInterior {
+  if (!b.propAnchors.length) b = { ...b, propAnchors: indoorAnchors(b) }
+  const visual = buildingGroup(b, 'interior')
+  const p = new Paint()
+  const finish = new FloorBatch()
+  const slopes = new CollisionBatch(b)
+  const extraColliders: SolidBox[] = []
+  const { width: w, depth: d, floorHeight: storey, offset: entry, doorWidth, floors } = b
+  const h = storey * floors, left = -w / 2, right = w / 2, front = d / 2, back = -d / 2
+  const doorLeft = entry - doorWidth / 2, doorRight = entry + doorWidth / 2
+  const stair = stairPlan(b)
+  const a = stair.x - stair.width / 2, c = stair.x + stair.width / 2
+  const stone = facade[b.archetype]
+  const wood = ['library', 'cafe-club', 'dorm'].includes(b.archetype)
+  const floorColor = 0xf2efe7
 
-function seedStep(seed: number): number {
-  let x = seed || 1
-  x ^= x << 13
-  x ^= x >>> 17
-  x ^= x << 5
-  return (x >>> 0) / 0xffffffff
-}
-
-function furnishing(b: Building, p: Paint): void {
-  const scale = Math.min(1.2, Math.max(.78, Math.min(b.width, b.depth) / 18))
-  const roomW = Math.max(5.2, b.width - 3.4), roomD = Math.max(5.2, b.depth - 3.6)
-  for (let floor = 0; floor < b.floors; floor++) {
-    const y = floor * b.floorHeight + .8
-    const side = floor % 2 ? -1 : 1
-    switch (b.archetype) {
-      case 'academic':
-        p.box(-roomW * .24, y, -roomD * .27, 5.8, .14, .76, colors.green)
-        for (let i = 0; i < 4; i++) row(p, Math.max(4, Math.floor(roomW / 3.5)), roomW * .2, -roomD * .12 + i * 1.35,
-          1.95, .58, y, colors.desk)
-        p.box(0, y + .72, roomD * .18, 1.4, 1.35, .6, colors.wood)
-        p.box(-roomW * .24, y + 1.35, -roomD * .27, 5.8, .08, .08, colors.white)
-        p.box(side * roomW * .38, y + .44, 1.2, 1.4, .85, .35, colors.trim)
-        break
-      case 'library':
-        for (let j = -1; j <= 1; j++) {
-          p.box(j * roomW * .22, y + .9, -roomD * .12, .64, 1.8, Math.max(3, roomD * .52), colors.wood)
-          for (let k = 0; k < 8; k++) p.box(j * roomW * .22, y + .24 + (k % 4) * .37, -roomD * .12 - roomD * .22 + (k >> 2) * roomD * .38,
-            .72, .24, .55, [colors.book, colors.red, colors.green, colors.chair][k % 4])
-        }
-        for (let k = 0; k < 3; k++) {
-          p.box((k - 1) * 2.6, y + .42, roomD * .27, 2.1, .15, 1, colors.wood)
-          p.box((k - 1) * 2.6, y + .8, roomD * .27, .12, .38, .05, colors.night)
-        }
-        break
-      case 'lab':
-        for (let k = -1; k <= 1; k++) {
-          p.box(k * roomW * .25, y + .65, -roomD * .18, Math.min(10, roomW * .25), .1, 1.1, colors.white)
-          for (let n = -1; n <= 1; n++) p.box(k * roomW * .25 + n * 1.35, y + .98, -roomD * .18, .35, .62, .35, colors.metal)
-        }
-        p.box(side * roomW * .4, y + .9, roomD * .24, .62, 1.8, 1.2, colors.dark)
-        p.box(-side * roomW * .4, y + .72, roomD * .24, .4, 1.1, .4, colors.red)
-        p.box(0, y + 1.5, roomD * .2, 2.4, .8, .05, colors.white)
-        break
-      case 'cafe-club':
-        p.box(0, y + .62, -roomD * .4, roomW * .56, 1.25, .8, colors.wood)
-        for (let k = -1; k <= 1; k++) {
-          p.box(k * 2.6, y + .36, roomD * .1, 1.3, .12, 1.3, colors.wood, 'round')
-          p.box(k * 2.6, y + .63, roomD * .1, .35, .42, .35, colors.chair, 'round')
-        }
-        for (let k = -1; k <= 1; k++) p.box(k * roomW * .36, y + 1.1, roomD * .32, .22, .22, .22, colors.night, 'round')
-        p.box(side * roomW * .38, y + .7, -roomD * .03, .85, 1.2, .65, colors.green)
-        break
-      case 'dorm':
-        p.box(-roomW * .28, y + .34, -roomD * .2, 2.2, .12, 1.6, colors.wood)
-        p.box(-roomW * .28, y + .95, -roomD * .2, 2.1, .8, .12, colors.white)
-        p.box(roomW * .28, y + .36, roomD * .18, 1.25, .13, 1.2, colors.desk)
-        p.box(roomW * .28, y + .76, roomD * .18, .42, .62, .42, colors.chair, 'round')
-        p.box(0, y + .65, roomD * .43, .6, 1.3, .4, colors.metal)
-        break
-      case 'shop':
-        p.box(0, y + .7, -roomD * .42, roomW * .62, 1.4, .7, colors.wood)
-        for (let k = -2; k <= 2; k++) p.box(k * 1.05, y + .95, roomD * .25, .55, 1.75, .45, [colors.book, colors.green, colors.red][(k + 2) % 3])
-        for (let k = -1; k <= 1; k++) p.box(k * 1.35, y + .38, roomD * .4, .6, .52, .6, colors.chair, 'round')
-        break
-    }
-    // A landing and an alternating flight of stairs give every storey a
-    // contiguous route. The open edge is protected by a full-height rail.
-    const sx = side * roomW * .38
-    p.box(sx, y + .02, -roomD * .35, 2.1, .12, 1.4, colors.floor)
-    for (let i = 0; i < 7; i++) p.box(sx, y + .12 + i * .25, -roomD * .35 + i * .18, 1.8, .24, .55, colors.wood)
-    p.box(sx + 1.0, y + .9, -roomD * .04, .22, 1.8, .22, colors.trim)
+  function box(tag: string, x: number, y: number, z: number, width: number, height: number, depth: number, color?: number) {
+    if (width <= 0 || height <= 0 || depth <= 0) return
+    extraColliders.push({
+      id: visual.name + '/' + tag + '/' + extraColliders.length,
+      position: worldPoint(b, x, y, z), halfExtents: [width / 2, height / 2, depth / 2],
+      rotationY: b.entranceYaw, tag,
+    })
+    if (color !== undefined) p.box(x, y, z, width, height, depth, color)
   }
-}
+  function slab(tag: string, x1: number, x2: number, z1: number, z2: number, top: number, depth: number, color: number) {
+    box(tag, (x1 + x2) / 2, top - depth / 2, (z1 + z2) / 2, x2 - x1, depth, z2 - z1)
+    const skin = tag === 'interior-roof' ? 0 : .012
+    if (skin) finish.add(x1, x2, z1, z2, top)
+    p.box((x1 + x2) / 2, top - (depth + skin) / 2, (z1 + z2) / 2, x2 - x1, depth - skin, z2 - z1, color)
+  }
 
-function shell(b: Building, pool: InteriorResources, mounted: Group): { collision: Mesh, doors: Mesh[] } {
-  const visual = new Paint()
-  const collision = new CollisionBatch(b)
-  const w = b.width, d = b.depth, h = b.floors * b.floorHeight, t = .32
-  visual.box(0, h / 2, -d / 2 + t / 2, w, h, t, colors.wall)
-  visual.box(-w / 2 + t / 2, h / 2, 0, t, h, d, colors.wall)
-  visual.box(w / 2 - t / 2, h / 2, 0, t, h, d, colors.wall)
-  const doorHalf = b.doorWidth / 2
-  visual.box(-w / 2 + (w / 2 - doorHalf) / 2, h / 2, d / 2, w / 2 - doorHalf, h, t, colors.wall)
-  visual.box(w / 2 - (w / 2 - doorHalf) / 2, h / 2, d / 2, w / 2 - doorHalf, h, t, colors.wall)
-  visual.box(0, h - .3, d / 2, b.doorWidth, .6, t, colors.trim)
-  for (let floor = 0; floor < b.floors; floor++) {
-    const y = floor * b.floorHeight + 1.6
-    for (let i = -Math.floor(w / 5); i <= Math.floor(w / 5); i++) {
-      visual.box(i * 4, y, d / 2 - .03, 2.5, 1.5, .05, colors.glass, 'glass')
-      visual.box(i * 4, y, -d / 2 + .03, 2.5, 1.5, .05, colors.glass, 'glass')
+  // A positive X rotation raises the -Z edge. Place the upper face (not
+  // its centre) on the exact line between landings to avoid a lip at either end.
+  function incline(x: number, z: number, y: number, run: number, rise: number, width: number, exterior: boolean) {
+    const slope = Math.atan2(rise, run)
+    const half = .075
+    const length = Math.hypot(run, rise)
+    const cy = y + rise / 2 - half * Math.cos(slope)
+    const cz = z - run / 2 - half * Math.sin(slope)
+    slopes.box(x, cy, cz, width, half * 2, length, 0, slope)
+    p.box(x, cy, cz, width, half * 2, length, exterior ? 0xbcb5a5 : trim, 'box', 0, slope)
+    if (exterior) {
+      for (const side of [-1, 1]) {
+        p.box(x + side * (width / 2 - .09), cy + .077, cz, .095, .02, length, gold, 'box', 0, slope)
+      }
+      return
+    }
+    const steps = Math.ceil(rise / .19)
+    for (let i = 0; i < steps; i++) {
+      const top = y + (i + 1) * rise / steps
+      const tread = z - (i + .5) * run / steps
+      p.box(x, top - rise / steps / 2, tread, width, rise / steps, run / steps, timber)
+      p.box(x, top + .003, tread + run / steps / 2 - .018, width, .012, .036, gold)
+    }
+    for (const side of [-1, 1]) {
+      const sx = x + side * width / 2
+      for (let i = 0; i <= 6; i++) p.box(sx, y + rise * i / 6 + .5, z - run * i / 6, .055, 1, .055, trim)
+      p.box(sx, y + rise / 2 + 1, z - run / 2, .095, .1, length, trim, 'box', 0, slope)
+      p.box(sx, y + rise / 2 + .5, z - run / 2, .022, .72, length, 0x82bdce, 'glass', 0, slope)
     }
   }
-  visual.flush(mounted, pool)
-  collision.box(0, .04, 0, w, .12, d)
-  collision.box(0, h + .12, 0, w, .24, d)
-  collision.box(0, h / 2, -d / 2, w, h, t)
-  collision.box(-w / 2, h / 2, 0, t, h, d)
-  collision.box(w / 2, h / 2, 0, t, h, d)
-  collision.box(-w / 4 - doorHalf / 2, h / 2, d / 2, w / 2 - doorHalf, h, t)
-  collision.box(w / 4 + doorHalf / 2, h / 2, d / 2, w / 2 - doorHalf, h, t)
-  collision.box(0, h - .3, d / 2, b.doorWidth, .6, t)
+
+  slab('interior-floor', left, right, back, front, 0, b.foundation, floorColor)
+  slab('interior-roof', left, right, back, front, h + .22, .22, cream)
+  box('interior-wall', 0, h / 2, back, w, h, .28, cream)
+  for (const side of [-1, 1]) box('interior-wall', side * w / 2, h / 2, 0, .28, h, d, cream)
+  for (const [x1, x2] of [[left, doorLeft], [doorRight, right]]) {
+    box('interior-wall', (x1 + x2) / 2, h / 2, front, x2 - x1, h, .28, cream)
+  }
+  box('interior-wall', entry, (h + 2.65) / 2, front, doorWidth, h - 2.65, .28, cream)
+  incline(entry, front + b.approach.run, -b.approach.rise, b.approach.run, b.approach.rise, doorWidth + .84, true)
+  // Side guards are continuous on the open edge of every flight, including
+  // the top floor where one can otherwise walk sideways into the stairwell.
+  for (const sx of [a, c]) {
+    box('interior-railing', sx, (h - storey + 1.08) / 2, (stair.start + stair.end) / 2,
+      .1, h - storey + 1.08, stair.run)
+    p.box(sx, h - storey + .99, (stair.start + stair.end) / 2, .075, .09, stair.run, trim)
+    for (let n = 0; n <= 6; n++) p.box(sx, h - storey + .5, stair.start - n * stair.run / 6, .045, 1, .045, trim)
+  }
+  const landing = h - storey
+  box('interior-railing', stair.x, landing + .52, stair.start, stair.width, 1.04, .09)
+  p.box(stair.x, landing + .99, stair.start, stair.width, .1, .09, trim)
+  p.box(stair.x, landing + .48, stair.start, stair.width, .88, .04, 0x82bdce, 'glass')
+
+  for (let level = 0; level < floors; level++) {
+    const y = level * storey
+    if (level) {
+      slab('interior-floor', left, a, back, front, y, .18, floorColor)
+      slab('interior-floor', c, right, back, front, y, .18, floorColor)
+      slab('interior-floor', a, c, stair.start, front, y, .18, floorColor)
+      slab('interior-stair', a, c, back, stair.end, y, .18, floorColor)
+    }
+    if (level < floors - 1) incline(stair.x, stair.start, y, stair.run, storey, stair.width, false)
+    // Coloured spandrels and window reveals on the street and the courtyard.
+    for (const side of [-1, 1]) {
+      const z = side * (front + .16)
+      p.box(0, y + storey - .23, z, w + .2, .46, .23, stone)
+      const count = Math.max(1, Math.floor(w / 4))
+      const bay = w / count
+      for (let i = 0; i < count; i++) {
+        const x = left + (i + .5) * bay
+        if (side === 1 && !level && Math.abs(x - entry) < doorWidth / 2 + bay / 2) continue
+        p.box(x, y + 1.72, z, bay * .77, 1.78, .08, trim)
+        p.box(x, y + 1.72, z + side * .04, bay * .72, 1.62, .04, 0x74aec2)
+        p.box(x, y + 1.72, z + side * .07, .055, 1.62, .05, cream)
+        p.box(x, y + .84, z, bay * .81, .09, .32, cream)
+        p.box(x, y + 1.72, side * (front - .155), bay * .75, 1.62, .055, 0xbaddec)
+        p.box(x, y + 1.72, side * (front - .19), .06, 1.65, .07, trim)
+      }
+    }
+    const lampCount = Math.max(1, Math.floor(w / 6))
+    for (let i = 0; i < lampCount; i++) {
+      for (let z = back + 2.1; z < front; z += 5) {
+        const x = left + (i + .5) * w / lampCount
+        if (x > a - .8 && x < c + .8 && z > stair.end && z < stair.start) continue
+        p.box(x, y + storey - .215, z, 1.55, .045, .33, 0xfff4db, 'glow')
+      }
+    }
+    if (level < floors - 1) {
+      p.box(stair.x, y + 2.64, stair.start, 1.88, .32, .08, trim)
+      pool.label(visual, (level + 1) + 'F   ↑   ' + (level + 2) + 'F', stair.x, y + 2.64, stair.start + .045, 1.83, .31)
+    }
+  }
   const doors: Mesh[] = []
   for (const side of [-1, 1]) {
-    const door = new Mesh(pool.face, pool.pane)
-    door.name = mounted.name + '/glass-door'
-    door.position.set(side * b.doorWidth / 4, 1.28, d / 2 + .02)
-    door.rotation.y = Math.PI
-    mounted.add(door)
-    doors.push(door)
+    const pane = new Mesh(pool.face, pool.pane)
+    pane.name = visual.name + '/glass-door'
+    pane.position.set(entry + side * doorWidth / 4, 1.325, front + .19)
+    pane.scale.set(doorWidth / 2, 2.65, 1)
+    pane.rotation.y = side * Math.PI / 2 + Math.PI / 2
+    visual.add(pane)
+    doors.push(pane)
+    // Slightly overlap the masonry so no face is coplanar with the reveal.
+    p.box(entry + side * (doorWidth / 2 + .065), 1.325, front, .15, 2.65, .42, trim)
   }
-  return { collision: collision.finish(pool, 'shell'), doors }
-}
-
-function anchors(b: Building): Vec3[] {
-  const out: Vec3[] = []
-  const roomW = Math.max(5.2, b.width - 3.4), roomD = Math.max(5.2, b.depth - 3.6)
-  for (let floor = 0; floor < b.floors; floor++) {
-    const y = floor * b.floorHeight + .03
-    const n = Math.min(4, Math.max(2, Math.floor(roomW / 10)))
-    for (let i = 0; i < n; i++) out.push(worldPoint(b, -roomW * .3 + i * roomW * .6 / Math.max(1, n - 1), y, -roomD * .13))
-    out.push(worldPoint(b, roomW * .28, y, roomD * .28))
-  }
-  return out.slice(0, 18)
-}
-
-export function generateInterior(input: Building, pool = new InteriorResources()): GeneratedInterior {
-  const building: Building = { ...input, propAnchors: anchors(input) }
-  const visual = buildingGroup(building, 'interior')
-  const shellResult = shell(building, pool, visual)
-  const paint = new Paint()
-  furnishing(building, paint)
-  paint.flush(visual, pool)
-  const doors: Mesh[] = []
-  doors.push(...shellResult.doors)
-  const colliders: GeneratedInterior['extraColliders'] = []
-  const roomW = Math.max(5.2, building.width - 3.4)
-  const roomD = Math.max(5.2, building.depth - 3.6)
-  for (let floor = 0; floor < building.floors; floor++) {
-    const y = floor * building.floorHeight
-    const side = floor % 2 ? -1 : 1
-    const sx = side * roomW * .38
-    for (let i = 0; i < 7; i++) {
-      colliders.push({
-        id: visual.name + '/step/' + floor + '/' + i,
-        position: worldPoint(building, sx, y + .12 + i * .25, -roomD * .35 + i * .18),
-        halfExtents: [.9, .12, .275], rotationY: building.entranceYaw, tag: 'interior-stair',
-      })
-    }
-    colliders.push({
-      id: visual.name + '/stair-rail/' + floor,
-      position: worldPoint(building, sx + 1, y + .9, -roomD * .04),
-      halfExtents: [.11, .9, .11], rotationY: building.entranceYaw, tag: 'interior-railing',
-    })
-  }
+  p.box(entry, 2.93, front + .32, doorWidth + 1.6, .56, .22, trim)
+  p.box(entry, 3.25, front + .84, doorWidth + 1.98, .12, 1.84, gold)
+  pool.label(visual, b.name, entry, 2.93, front + .44, doorWidth + 1.55, .53)
+  pool.label(visual, '出口  EXIT', entry, 2.91, front - .16, 2.15, .32, '#ffffff', '#288774', Math.PI)
+  p.flush(visual, pool)
+  const floor = finish.mesh(wood ? pool.wood : pool.tile)
+  visual.add(floor)
+  const furniture = new Group()
+  furniture.name = 'furniture/' + b.id
+  visual.add(furniture)
+  furnish(b, p)
+  p.flush(furniture, pool)
+  const collision = slopes.finish(pool, 'inclines')
   return {
-    building, visual, collision: shellResult.collision, colliders, doors,
-    extraColliders: colliders,
-    dispose() { releaseBatch(visual); shellResult.collision.geometry.dispose() },
+    building: b, visual, collision, doors, extraColliders,
+    dispose() { releaseBatch(visual); floor.geometry.dispose(); collision.geometry.dispose() },
   }
 }

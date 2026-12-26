@@ -2,7 +2,6 @@ import { button, clock, el, holdButton, life, type Context } from './dom'
 import { icon } from './icons'
 
 const DOWNED_SECONDS = 20
-const REVIVE_MS = 3000
 
 /** Stats live in the mode panel. Damage feedback and rescue controls share the game layer. */
 export function createCombatHud({ state, bus, signal, on }: Context) {
@@ -53,7 +52,7 @@ export function createCombatHud({ state, bus, signal, on }: Context) {
   const sos = button('[F] 呼救 (SOS)', 'sos-button', requestHelp, 'people')
   downed.append(countdown, remaining, sos)
   function requestHelp() {
-    if (!element.hidden && !downed.hidden) bus.emit('room:action', { type: 'pvp-sos' })
+    if (!element.hidden && !downed.hidden) bus.emit('controls:sos')
   }
   on('gameplay:pvp-sos', ({ peerId }) => {
     const player = state.gameplay.demolitionMatch?.players[peerId]
@@ -80,53 +79,9 @@ export function createCombatHud({ state, bus, signal, on }: Context) {
     ring.textContent = percent + '%'
   }
 
-  let heldTarget: string | undefined
-  let holdTimer: number | undefined
-  function stopHold(cancel = true) {
-    if (!heldTarget) return
-    const targetPeerId = heldTarget
-    heldTarget = undefined
-    window.clearInterval(holdTimer)
-    holdTimer = undefined
-    if (cancel && !signal.aborted && state.gameplay.revivePrompt?.targetPeerId === targetPeerId) {
-      progress(0)
-      bus.emit('room:action', { type: 'pvp-revive', targetPeerId, progress: 0 })
-    }
-  }
-  function startHold() {
-    const target = state.gameplay.revivePrompt
-    if (heldTarget || element.hidden || rescue.hidden || !target) return
-    const { targetPeerId } = target
-    heldTarget = targetPeerId
-    const started = performance.now()
-    // This is visual progress and an intent. Only the host may actually revive
-    // a player, after checking distance, life state and elapsed time.
-    function advance() {
-      const value = Math.min(1, (performance.now() - started) / REVIVE_MS)
-      progress(value)
-      if (value === 1) stopHold(false)
-      bus.emit('room:action', { type: 'pvp-revive', targetPeerId, progress: value })
-    }
-    holdTimer = window.setInterval(advance, 100)
-    advance()
-  }
-  const release = holdButton(touch, signal, down => down ? startHold() : stopHold())
-  document.addEventListener('keydown', event => {
-    if (element.hidden || event.isComposing || event.altKey || event.metaKey || event.ctrlKey
-      || (event.target as HTMLElement | null)?.tagName === 'INPUT') return
-    const help = event.code === 'KeyF' && !downed.hidden
-    const revive = event.code === 'KeyE' && !rescue.hidden
-    if (!help && !revive) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.repeat) {
-      if (help) requestHelp()
-      else startHold()
-    }
-  }, { signal, capture: true })
-  document.addEventListener('keyup', event => { if (event.code === 'KeyE') stopHold() }, { signal })
-  window.addEventListener('blur', () => stopHold(), { signal })
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopHold() }, { signal })
+  // InputManager samples this together with E. Gameplay alone times the hold,
+  // sends heartbeats and cancels it on a target change or lost input.
+  const release = holdButton(touch, signal, held => bus.emit('controls:hold', { control: 'revive', held }))
 
   let ticker: number | undefined
   let roundSeconds = -1
@@ -161,14 +116,11 @@ export function createCombatHud({ state, bus, signal, on }: Context) {
     element.hidden = !inMode || !state.ready || !!state.panel || state.chatOpen || local === 'ghost'
     downed.hidden = element.hidden || local !== 'downed'
     rescue.hidden = element.hidden || local !== 'alive' || !target || target.distance > 3.2
-    if (rescue.hidden || (heldTarget && heldTarget !== target?.targetPeerId)) {
-      release()
-      stopHold()
-    }
+    if (rescue.hidden) release()
     if (!rescue.hidden && target) {
       prompt.textContent = (state.touch ? '救援 ' : '按住 [E] 救援 ') + target.targetName
       touch.hidden = !state.touch
-      if (!heldTarget) progress(target.progress)
+      progress(target.progress)
     }
     if (element.hidden) clearEffects()
     else if (previousHp !== undefined && currentHp < previousHp) {
@@ -209,7 +161,6 @@ export function createCombatHud({ state, bus, signal, on }: Context) {
   signal.addEventListener('abort', () => {
     clearEffects()
     stopTicker()
-    stopHold(false)
   }, { once: true })
   refresh()
   return { element, stats, refresh }
