@@ -1,0 +1,108 @@
+import { readRoomCodeFromUrl, sanitizeRoomCode } from '../network/RoomCode'
+import { createAvatarPicker } from './AvatarPicker'
+import { button, el, label, modal, readPreference, savePreference, type Context } from './dom'
+import { icon } from './icons'
+
+function roomOptions({ bus, state, open }: Context, enter: () => void) {
+  const element = el('div', 'room-options')
+  const create = button('创建联机房间', 'create-button', () => {
+    if (!state.ready) return
+    enter()
+    open(null)
+    bus.emit('room:create')
+  }, 'people')
+  create.append(el('small', '', '0元 P2P 房主'))
+  const form = el('form', 'join-form')
+  const code = el('input', 'room-code')
+  label(code, '4 位房间码')
+  code.placeholder = '4 位房间码'
+  code.setAttribute('autocapitalize', 'characters')
+  code.autocomplete = 'off'
+  code.spellcheck = false
+  code.value = readRoomCodeFromUrl() ?? ''
+  if (code.value) {
+    form.classList.add('invited')
+    form.setAttribute('aria-label', '已收到房间邀请')
+  }
+  code.oninput = () => {
+    code.value = sanitizeRoomCode(code.value)
+    code.removeAttribute('aria-invalid')
+    form.classList.remove('invited')
+  }
+  const join = button('加入房间', 'join-button', () => {}, 'arrow')
+  join.type = 'submit'
+  form.onsubmit = event => {
+    event.preventDefault()
+    if (!state.ready) return
+    const value = sanitizeRoomCode(code.value)
+    if (value.length !== 4) {
+      code.setAttribute('aria-invalid', 'true')
+      code.focus()
+      bus.emit('ui:toast', { level: 'warning', text: '请输入 4 位房间码，不含 0、O、1 和 I。' })
+      return
+    }
+    enter()
+    open(null)
+    bus.emit('room:join', value)
+  }
+  form.append(icon('ticket'), code, join)
+  element.append(create, form)
+  return element
+}
+
+export function createLobbyModal(context: Context) {
+  const { state, bus, open } = context
+  const element = el('section', 'lobby campus-scene')
+  element.setAttribute('role', 'dialog')
+  element.setAttribute('aria-modal', 'true')
+  element.setAttribute('aria-label', '3D-HNU · 千年学府二次元漫游')
+  element.tabIndex = -1
+  const petals = el('div', 'petals')
+  petals.setAttribute('aria-hidden', 'true')
+  for (let i = 0; i < 12; i++) petals.append(el('i'))
+  const hero = el('header', 'campus-title')
+  const title = el('h1')
+  title.append(el('strong', '', '3D-HNU'), el('span', 'title-separator', ' · '), el('span', 'subtitle', '千年学府二次元漫游'))
+  hero.append(title)
+  const card = el('div', 'glass welcome-card')
+  const intro = el('header', 'welcome-heading')
+  intro.append(icon('sparkle'), el('h2', '', '入校登记'))
+  const nameField = el('label', 'nickname')
+  const nickname = el('input')
+  nickname.value = (readPreference('nickname') || state.profile.nickname).slice(0, 16)
+  nickname.maxLength = 16
+  nickname.setAttribute('autocomplete', 'nickname')
+  nickname.placeholder = '输入你的昵称'
+  label(nickname, '校园昵称')
+  nameField.append(icon('user'), el('span', '', '昵称'), nickname, icon('edit'))
+
+  function enter() {
+    const value = nickname.value.trim() || '湖大学子'
+    savePreference('nickname', value)
+    bus.emit('ui:nickname', value)
+  }
+  const avatar = createAvatarPicker(context)
+  const solo = button('单人立刻开玩', 'primary solo-button', () => {
+    if (!state.ready) return
+    enter()
+    if (readRoomCodeFromUrl()) bus.emit('room:leave')
+    open(null)
+  }, 'play')
+  solo.append(icon('next'))
+  nickname.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault()
+      nickname.blur()
+    }
+  }
+  const options = roomOptions(context, enter)
+  card.append(intro, nameField, avatar.element, solo, options)
+  element.append(petals, hero, card)
+
+  const room = modal(context, '联机大厅', 'room-modal')
+  room.append(
+    el('p', 'hint', '创建房间后复制邀请链接，或输入同学的 4 位房间码。'),
+    roomOptions(context, () => {}),
+  )
+  return { element, room, refresh: avatar.refresh }
+}

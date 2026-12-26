@@ -1,39 +1,164 @@
-html, body, #app {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  overflow: hidden;
-}
+@import './lobby.css';
+@import './hud.css';
+@import './dialogs.css';
 
-#app {
-  position: relative;
-  color: #213c56;
-  background: #d9efff;
-  font-family: system-ui, "Microsoft YaHei", sans-serif;
-}
+@layer base {
+  html, body, #app {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
 
-#game-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-}
+  #app {
+    position: relative;
+    background: #d9efff;
+    color: #24344b;
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  }
 
-#ui-root {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
+  #game-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    outline: none;
+  }
 
-#ui-root > * {
-  pointer-events: auto;
-}
+  #ui-root, .hnu-ui, .hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
 
-.boot-status {
-  position: absolute;
-  left: max(1rem, env(safe-area-inset-left));
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  margin: 0;
-  font-size: 0.95rem;
-  letter-spacing: 0.06em;
+  .hnu-ui {
+    --ink: #263650;
+    --soft: #576880;
+    --red: #b8293d;
+    --rose: #ec6984;
+    --sky: #38bdf8;
+    --blue: #126689;
+    --top: max(12px, env(safe-area-inset-top, 0px));
+    --bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    --left: max(12px, env(safe-area-inset-left, 0px));
+    --right: max(12px, env(safe-area-inset-right, 0px));
+    --shadow: 0 8px 24px #72344c1c, 0 2px 6px #623d5121;
+    color-scheme: light;
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    isolation: isolate;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .hnu-ui *, .hnu-ui *::before, .hnu-ui *::after { box-sizing: border-box; }
+  .hnu-ui [hidden] { display: none !important; }
+  .hnu-ui :where(h1, h2, h3, p) { margin: 0; }
+  .hnu-ui :where(button, input) { font: inherit; color: inherit; }
+  .hnu-ui :where(button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .4em;
+    padding: 0;
+    border: 0;
+    background: none;
+    white-space: nowrap;
+    cursor: pointer;
+    font-weight: 650;
+    border-radius: 10px;
+    touch-action: manipulation;
+    transition: color .16s, background-color .16s, box-shadow .16s, transform .16s, filter .16s;
+  }
+  .hnu-ui :where(input) { min-width: 0; border: none; padding: 0; background: none; user-select: text; }
+  .hnu-ui input::placeholder { color: #75859a; }
+  .hnu-ui :focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+  .hnu-ui [role="dialog"]:focus { outline: none; }
+  .hnu-ui button:disabled { cursor: default; opacity: .55; }
+  .hnu-ui button:active:enabled { scale: .97; }
+  @media (hover: hover) {
+    .hnu-ui button:enabled:hover { filter: brightness(1.04); box-shadow: 0 3px 11px #30487725; }
+    .hnu-ui :is(.segment-item, .quiet, .emote):enabled:hover:not([aria-pressed="true"]) {
+      color: var(--red);
+      background: #fff;
+    }
+  }
+
+  .glass {
+    pointer-events: auto;
+    background: rgba(255, 252, 248, .82);
+    border: 1px solid #ffffffec;
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+
+  .icon { display: inline-grid; place-items: center; flex: none; width: 1.35em; height: 1.35em; }
+  .icon svg { display: block; width: 100%; height: 100%; }
+  .icon-only { width: 36px; height: 36px; flex: none; }
+  .icon-only .button-text, .title-separator {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+  }
+
+  .primary {
+    min-height: 40px;
+    color: white;
+    border-radius: 14px;
+    background: linear-gradient(112deg, #dc4860, var(--red));
+    box-shadow: 0 5px 13px #c32a402f, inset 0 1px #ffffff40;
+    letter-spacing: .06em;
+  }
+
+  .quiet {
+    min-height: 36px;
+    padding: 0 10px;
+    background: #fffafad9;
+    border: 1px solid #f1dae0;
+  }
+  .quiet[aria-pressed="true"], .prop[aria-pressed="true"] { background: #ffdce4; color: #9b233a; }
+  .hint { color: var(--soft); font-size: 13px; }
+
+  .segment {
+    display: flex;
+    align-items: stretch;
+    padding: 4px;
+    border-radius: 15px;
+  }
+  .segment-item {
+    flex: 1;
+    min-height: 34px;
+    padding: 0 11px;
+    color: var(--soft);
+    font-size: 13px;
+  }
+  .segment-item[aria-pressed="true"] {
+    box-shadow: 0 3px 9px #96364724;
+    color: white;
+    background: var(--red);
+  }
+
+  .boot-status {
+    position: absolute;
+    inset: auto 16px max(16px, env(safe-area-inset-bottom, 0px));
+    padding: 14px;
+    background: #fffefa;
+    color: #9f293b;
+    border-radius: 14px;
+    text-align: center;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hnu-ui *, .hnu-ui *::before, .hnu-ui *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
