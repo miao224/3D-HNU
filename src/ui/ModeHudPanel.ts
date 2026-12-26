@@ -1,5 +1,6 @@
 import { localFacing } from '../network/LocalFacing'
 import type { HideSeekPhase, WeaponId } from '../types/gameplay'
+import type { HideSeekArenaId } from '../types/world'
 import { createCombatHud } from './CombatHud'
 import { button, clock, el, group, isBlind, isSeeker, isSolo, life, pressed, segment, type Context } from './dom'
 import type { Icon } from './icons'
@@ -10,6 +11,16 @@ const weapons: [WeaponId, string, Icon][] = [
 const phases: Record<HideSeekPhase, string> = {
   lobby: '等待开局', hiding: '藏身时间', seeking: '搜寻时间', 'round-end': '本局结束',
 }
+const arenaChoices: readonly [HideSeekArenaId, string, string][] = [
+  ['core-academic', '核心教学圈(推荐)', '核心教学圈'],
+  ['yuelu-hall', '书院礼堂', '书院礼堂'],
+  ['full-campus', '桃子湖全图', '桃子湖全图'],
+]
+const durationChoices: readonly ['quick' | 'standard' | 'long', string][] = [
+  ['quick', '快局 60s/6分'],
+  ['standard', '标准 90s/10分(默认)'],
+  ['long', '持久 120s/15分'],
+]
 export function createModeHudPanel(context: Context) {
   const { bus, state, signal, on } = context
   const facing = localFacing(bus)
@@ -49,14 +60,34 @@ export function createModeHudPanel(context: Context) {
   const phase = el('span', 'phase')
   const time = el('b', 'timer')
   const counts = el('span', 'alive-count')
+  const metaRow = el('div', 'hide-seek-meta')
+  const arenaPill = el('span', 'arena-pill')
   const layout = el('span', 'layout-code')
+  metaRow.append(arenaPill, layout)
   summary.append(badge, phase, time, counts)
-  const duration = el('div', 'duration-presets')
-  for (const [preset, label] of [['quick','快节奏 30秒/4分'], ['standard','标准大校园 60秒/7分'], ['long','全校持久战 90秒/10分']] as const) {
-    const choice = button(label, 'quiet', () => bus.emit('room:action', { type: 'set-duration', preset }))
+
+  const arenaSection = el('div', 'preset-group arena-group')
+  const arenaTitle = el('span', 'preset-label', '游玩区域')
+  const arenaPresets = group('游玩区域', 'arena-presets')
+  for (const [arenaId, labelText] of arenaChoices) {
+    const choice = button(labelText, 'quiet preset-chip', () => bus.emit('room:action', { type: 'set-arena', arenaId }))
+    choice.dataset.arena = arenaId
+    choice.dataset.value = arenaId
+    arenaPresets.append(choice)
+  }
+  arenaSection.append(arenaTitle, arenaPresets)
+
+  const durationSection = el('div', 'preset-group duration-group')
+  const durationTitle = el('span', 'preset-label', '对局时长')
+  const duration = group('对局时长', 'duration-presets')
+  for (const [preset, labelText] of durationChoices) {
+    const choice = button(labelText, 'quiet preset-chip', () => bus.emit('room:action', { type: 'set-duration', preset }))
     choice.dataset.preset = preset
+    choice.dataset.value = preset
     duration.append(choice)
   }
+  durationSection.append(durationTitle, duration)
+
   const start = button('开始新一局', 'primary round-start', () => {
     bus.emit('room:action', { type: 'start-round' })
   }, 'play')
@@ -75,7 +106,7 @@ export function createModeHudPanel(context: Context) {
     pressed(lock, yaw !== null)
   })
   actions.append(choose, lock, taunt)
-  game.append(summary, layout, duration, start, actions, props)
+  game.append(summary, metaRow, arenaSection, durationSection, start, actions, props)
   element.append(demolition, game)
 
   const blind = el('section', 'blindfold')
@@ -160,13 +191,22 @@ export function createModeHudPanel(context: Context) {
     time.hidden = !active
     counts.textContent = '存活 ' + alive + ' · 抓到 ' + hideSeek.caughtIds.length
     counts.hidden = hideSeek.phase === 'lobby'
+    const activeArena: HideSeekArenaId = hideSeek.arenaId ?? 'core-academic'
+    const activePreset = hideSeek.durationPreset ?? 'standard'
+    const arenaShort = state.hideSeekArenas?.find(a => a.id === activeArena)?.name
+      ?? arenaChoices.find(([id]) => id === activeArena)?.[2]
+      ?? '核心教学圈'
+    arenaPill.textContent = '区域 · ' + arenaShort
     layout.hidden = hideSeek.layoutSeed === undefined
     if (hideSeek.layoutSeed !== undefined) {
       layout.textContent = '随机布景 #' + (hideSeek.layoutSeed & 0xffff).toString(16).toUpperCase().padStart(4, '0')
     }
-    start.hidden = !state.session.isHost || active
-    duration.hidden = !state.session.isHost || active
-    for (const item of duration.children) pressed(item, (item as HTMLElement).dataset.preset === hideSeek.durationPreset)
+    const showSetup = state.session.isHost && !active
+    start.hidden = !showSetup
+    arenaSection.hidden = !showSetup
+    durationSection.hidden = !showSetup
+    for (const item of arenaPresets.children) pressed(item, (item as HTMLElement).dataset.arena === activeArena)
+    for (const item of duration.children) pressed(item, (item as HTMLElement).dataset.preset === activePreset)
     const preview = !active && state.session.status === 'offline'
     actions.hidden = !preview && (!active || seeker || caught)
     lock.hidden = taunt.hidden = preview

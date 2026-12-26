@@ -7,6 +7,8 @@ export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
 export const ROLES = ['spectator', 'hider', 'seeker'] as const
 export const LIFE_STATES = ['alive', 'downed', 'ghost'] as const
 export const CHANNELS = ['all', 'ghost', 'sos'] as const
+export const ARENAS = ['core-academic', 'yuelu-hall', 'full-campus'] as const
+export const MAX_TOPPLED_TREE_IDS = 1000
 const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo']
 const MODES = ['free-roam', 'demolition', 'hide-and-seek']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
@@ -92,6 +94,7 @@ function roundTiming(value: Record<string, unknown>) {
 function hideSeek(value: unknown): value is HideSeekState {
   return record(value) && choice(value.phase, PHASES) && finite(value.timeLeft, 0, 86400)
     && roundTiming(value) && (value.durationPreset === undefined || choice(value.durationPreset, DURATIONS))
+    && (value.arenaId === undefined || choice(value.arenaId, ARENAS))
     && (value.layoutSeed === undefined || integer(value.layoutSeed, 0xffffffff))
     && idList(value.seekerIds) && idList(value.caughtIds) && integer(value.soloBotsCount, 128)
     && (value.winner === undefined || value.winner === 'hiders' || value.winner === 'seekers')
@@ -123,7 +126,7 @@ function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !text(value.roomCode, 4) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
-    || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, 16384))
+    || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, MAX_TOPPLED_TREE_IDS))
     || !hideSeek(value.hideSeek) || !record(value.demolitionDamage)) return false
   const targets = Object.entries(value.demolitionDamage)
   return targets.length <= 4096 && targets.every(([id, damage]) =>
@@ -149,8 +152,12 @@ export function validAction(value: unknown): value is RoomAction {
     case 'detonate':
     case 'reset-damage':
     case 'end-round': return true
-    case 'start-round': return roundTiming(value) && (value.soloBotsCount === undefined || integer(value.soloBotsCount, 128))
+    case 'start-round':
+      return roundTiming(value)
+        && (value.soloBotsCount === undefined || integer(value.soloBotsCount, 128))
+        && (value.arenaId === undefined || choice(value.arenaId, ARENAS))
     case 'set-duration': return choice(value.preset, DURATIONS)
+    case 'set-arena': return choice(value.arenaId, ARENAS)
     case 'morph': return value.propId === null || validId(value.propId)
     case 'tag': return validId(value.targetId)
     case 'pvp-damage':

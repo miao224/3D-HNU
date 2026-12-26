@@ -101,19 +101,54 @@
   color: #fff;
   background: var(--red);
 }
-.hide-seek { display: grid; gap: 9px; }
+.hide-seek { display: grid; gap: 8px; }
 .round-summary { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.role-pill { padding: 6px 10px; border-radius: 10px; background: #d7f2ff; color: #195e7d; }
+.role-pill { padding: 5px 10px; border-radius: 10px; background: #d7f2ff; color: #195e7d; }
 .timer { font: 800 18px/1.1 "Trebuchet MS", sans-serif; color: var(--red); font-variant-numeric: tabular-nums; }
 .alive-count { margin-left: auto; color: var(--soft); }
+.hide-seek-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.arena-pill {
+  color: #932033;
+  background: #ffe7ec;
+  border: 1px solid #f2c0ca;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 700 11.5px/1.25 system-ui, sans-serif;
+  white-space: nowrap;
+}
 .layout-code {
-  justify-self: start;
   color: #27695f;
   background: #def5eb;
-  padding: 4px 9px;
-  border-radius: 12px;
-  font: 600 12px/1.2 system-ui, sans-serif;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 600 11.5px/1.25 system-ui, sans-serif;
   white-space: nowrap;
+}
+.preset-group { display: grid; gap: 4px; }
+.preset-label {
+  padding-left: 2px;
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .04em;
+}
+.arena-presets, .duration-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.preset-chip {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 11px;
+}
+.preset-chip[aria-pressed="true"] {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+  box-shadow: 0 3px 9px rgba(184, 41, 61, .24);
 }
 .hider-actions { grid-template-columns: 1.12fr 1fr 1fr; }
 .hider-actions .quiet { padding-inline: 5px; font-size: 12px; }
@@ -335,7 +370,7 @@
 }
 
 @media (max-width: 759px) {
-  .hud { --panel-top: calc(var(--top) + 2 * (var(--bar) + var(--gap))); }
+  .hud { --bar: 42px; --panel-top: calc(var(--top) + 2 * (var(--bar) + var(--gap))); }
   .top-hud {
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     grid-template-areas: "location room map settings" "modes modes time time";
@@ -344,14 +379,16 @@
   .mode-switch, .time-switch { grid-column: 1 / -1; grid-row: 2; }
   .mode-switch { width: calc(100% - 139px); }
   .time-switch { width: 134px; justify-self: end; }
-  .mode-switch .segment-item { padding-inline: 3px; }
-  .time-switch .segment-item { padding: 0; }
+  .mode-switch .segment-item { padding-inline: 3px; min-height: 38px; }
+  .time-switch .segment-item { padding: 0; min-height: 38px; }
+  .hud-button { width: 42px; }
   .landmark { max-width: max-content; white-space: normal; line-height: 1.15; }
   .landmark span:last-child { max-height: 2.3em; text-wrap: balance; font-size: 11px; }
   .landmark .icon { width: 14px; }
   .room-pill:has(.room-status.online) { gap: 3px; }
   .mode-panel { width: min(356px, calc(100% - var(--left) - var(--right))); }
   .mode-panel .timer { font-size: 16px; }
+  .weapon-slot, .restore, .hider-actions .quiet, .preset-chip, .round-start, .brawl-start { min-height: 42px; }
   .emote { padding: 0 9px; }
   .hider-actions .quiet { padding: 0 3px; font-size: 12px; }
   .chatting .mode-panel { display: none; }
@@ -382,6 +419,9 @@
   .damage-count { font-size: 12px; }
   .restore { min-height: 35px; }
   .hide-seek { grid-template-columns: auto auto; align-items: center; }
+  .hide-seek-meta, .preset-group { grid-column: 1 / -1; }
+  .preset-group { display: flex; align-items: center; gap: 6px; }
+  .preset-chip { min-height: 32px; padding: 0 8px; font-size: 11px; }
   .round-summary { gap: 6px; white-space: nowrap; }
   .round-summary .timer { font-size: 16px; }
   .hider-actions { display: flex; }
@@ -410,8 +450,6 @@
 .keyboard-open .chatting :is(.top-hud, .mode-panel) { display: none; }
 .keyboard-open .chat-panel.expanded { bottom: 6px; }
 .keyboard-open .expanded .chat-log { max-height: clamp(0px, calc(var(--visible-height) - 142px), 285px); }
-.duration-presets { display:flex; gap:4px; flex-wrap:wrap; margin:4px 0; }
-.duration-presets .quiet { min-height:28px; font-size:11px; padding:0 7px; }
 
 /* V2 combat, ghost flight and chat */
 .chat-channel {

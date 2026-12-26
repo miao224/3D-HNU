@@ -11,7 +11,7 @@ import { electHost, migrateHost, MIGRATION_NOTICE } from './HostElection'
 import { localFacing } from './LocalFacing'
 import { OfflineTransport } from './OfflineTransport'
 import { localLife, roundLife } from './PlayerState'
-import { displayText, isNetworkMessage, validAction, validId } from './Protocol'
+import { displayText, isNetworkMessage, MAX_TOPPLED_TREE_IDS, validAction, validId } from './Protocol'
 import { generateRoomCode, parseRoomCode, updateRoomUrl } from './RoomCode'
 
 const POSE_INTERVAL = 1000 / 20
@@ -36,6 +36,20 @@ function initialSnapshot(roomCode: string, hostId: string): RoomStateSnapshot {
     roomCode, hostId, revision: 0, timeOfDay: 'noon', mode: 'free-roam', demolitionDamage: {},
     hideSeek: { phase: 'lobby', timeLeft: 0, seekerIds: [], caughtIds: [], scores: {}, soloBotsCount: 0 },
   }
+}
+
+// Deduplicate and cap synced tree IDs so large instanced campus groves replicate compactly.
+function compactTreeIds(ids: readonly string[] | undefined): string[] | undefined {
+  if (!ids) return undefined
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (!validId(id) || seen.has(id)) continue
+    seen.add(id)
+    unique.push(id)
+    if (unique.length >= MAX_TOPPLED_TREE_IDS) break
+  }
+  return unique
 }
 
 // Never serialize a File, URL or custom avatar filename.
@@ -523,8 +537,9 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     this.updateVitals(state)
     if (!this.connected || !roomCode) return
     const { mode, demolitionDamage, hideSeek, demolitionMatch } = state
-    const toppledTreeIds = state.toppledTreeIds
+    const rawTreeIds = state.toppledTreeIds
       ?? (demolitionMatch?.treesToppled === 0 ? [] : this.snapshot?.toppledTreeIds)
+    const toppledTreeIds = compactTreeIds(rawTreeIds)
     this.snapshot = structuredClone({
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
       ...(demolitionMatch && { demolitionMatch }),

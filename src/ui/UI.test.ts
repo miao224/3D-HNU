@@ -23,8 +23,13 @@ class ElementStub extends EventTarget {
     },
   }
   dataset: Record<string, string> = {}
-  style = {
-    transform: '', top: '', bottom: '',
+  style: Record<string, unknown> & {
+    transform: string; top: string; bottom: string; left: string; width: string; height: string;
+    aspectRatio: string; backgroundImage: string;
+    setProperty: ReturnType<typeof vi.fn>;
+  } = {
+    transform: '', top: '', bottom: '', left: '', width: '', height: '',
+    aspectRatio: '', backgroundImage: '',
     setProperty: vi.fn(),
   }
   textContent = ''
@@ -533,5 +538,126 @@ describe('campus UI lifecycle', () => {
     expect(travel).toHaveBeenCalledExactlyOnceWith('a')
     expect(root.find('map-drawer').shown).toBe(false)
     ui.dispose()
+  })
+
+  it('uses exact 1:1 orthographic mapBounds without displacing pins, rotates player arrow accurately, and draws Hide-and-Seek arena circle', () => {
+    const { root, bus, state, play, ui } = render()
+    play()
+    const bounds = { minX: -420, maxX: 1010, minZ: -470, maxZ: 440 }
+    const landmarks: UIState['landmarks'] = [
+      { id: 'dongfanghong_square', name: '东方红广场', subtitle: '向西望向纪念台与岳麓山', position: [20.5, 0.024, -0.5], lookAt: [0, 5.8, 0], chunkId: 'core_plaza' },
+      { id: 'near_plaza', name: '广场东侧', subtitle: '紧邻广场', position: [22.5, 0, 1.5], lookAt: [22.5, 0, -10], chunkId: 'core_plaza' },
+      { id: 'fulin_hall', name: '复临舍', subtitle: '红砖与玻璃幕墙', position: [139, -2.172, 116], lookAt: [131, 1, 124.5], chunkId: 'core_plaza' },
+    ]
+    bus.emit('world:ready', {
+      landmarks,
+      propCatalog: [],
+      minimap: { url: 'assets/campus/minimap.webp', bounds, northUp: true },
+      hideSeekArenas: [
+        { id: 'core-academic', name: '核心教学圈', subtitle: '紧凑高密', center: [95, 0, 55], radius: 135, spawnPosition: [20.5, 0.024, -0.5], landmarkIds: ['dongfanghong_square'] },
+        { id: 'yuelu-hall', name: '书院礼堂', subtitle: '古建园林', center: [-145, 3, -55], radius: 130, spawnPosition: [-185, 3.492, -70], landmarkIds: [] },
+      ],
+    })
+    root.find('map-button').click()
+    const chart = root.find('map-chart')
+    expect(chart.classList.contains('has-minimap')).toBe(true)
+    expect(chart.style.backgroundImage).toContain('assets/campus/minimap.webp')
+    expect(chart.style.aspectRatio).toBe('1430 / 910')
+    expect(root.find('compass').text).toBe('N ↑')
+    expect(root.find('map-scale-label').text).toBe('200m')
+
+    // Exact 1:1 pin placement — standing at Dongfanghong Square matches Pin dongfanghong_square to < 0.01%
+    bus.emit('physics:player', { position: [20.5, 0.024, -0.5], velocity: [0, 0, 0], grounded: true })
+    const dfhPin = root.find('传送至东方红广场')
+    const nearPin = root.find('传送至广场东侧')
+    const playerDot = root.find('map-player')
+    const expectedDfh = projection(landmarks, bounds)([20.5, 0.024, -0.5])
+    const expectedNear = projection(landmarks, bounds)([22.5, 0, 1.5])
+    expect(Math.abs(parseFloat(dfhPin.style.left) - expectedDfh[0])).toBeLessThan(0.01)
+    expect(Math.abs(parseFloat(dfhPin.style.top) - expectedDfh[1])).toBeLessThan(0.01)
+    expect(Math.abs(parseFloat(playerDot.style.left) - parseFloat(dfhPin.style.left))).toBeLessThan(0.01)
+    expect(Math.abs(parseFloat(playerDot.style.top) - parseFloat(dfhPin.style.top))).toBeLessThan(0.01)
+    // Nearby pin MUST NOT be radially displaced by any separate() offset
+    expect(Math.abs(parseFloat(nearPin.style.left) - expectedNear[0])).toBeLessThan(0.01)
+    expect(Math.abs(parseFloat(nearPin.style.top) - expectedNear[1])).toBeLessThan(0.01)
+
+    // Live distance readout in landmark list
+    const distTexts = root.find('destinations').all().filter(n => n.classList.contains('destination-dist')).map(n => n.text)
+    expect(distTexts[0]).toBe('距离 0m')
+    expect(distTexts[2]).toBe('距离 ' + Math.round(Math.hypot(139 - 20.5, 116 - (-0.5))) + 'm')
+
+    // Heading rotation: facing North (yaw=0) -> 0rad; turning East (yaw=-PI/2) -> +PI/2 rad (+90deg clockwise)
+    localFacing(bus).yaw = -Math.PI / 2
+    bus.emit('physics:player', { position: [20.5, 0.024, -0.5], velocity: [0, 0, 0], grounded: true })
+    const eastMatch = /rotate\(([-0-9.e]+)rad\)/.exec(playerDot.style.transform)
+    expect(eastMatch).not.toBeNull()
+    expect(Number(eastMatch![1])).toBeCloseTo(Math.PI / 2, 5)
+
+    // Heading updates immediately on world:teleport (near_plaza looks straight North -> yaw = 0)
+    bus.emit('world:teleport', 'near_plaza')
+    const northMatch = /rotate\(([-0-9.e]+)rad\)/.exec(playerDot.style.transform)
+    expect(Math.abs(Number(northMatch![1]))).toBeLessThan(1e-6)
+
+    // Arena circle hidden in free-roam, shown with exact projected center & radius in hide-and-seek
+    expect(root.find('map-arena-layer').hidden).toBe(true)
+    bus.emit('gameplay:state', {
+      ...state.gameplay,
+      mode: 'hide-and-seek',
+      hideSeek: { ...state.gameplay.hideSeek, arenaId: 'core-academic' },
+    })
+    expect(root.find('map-arena-layer').hidden).toBe(false)
+    const ring = root.find('map-arena-ring')
+    const expectedCenter = projection(landmarks, bounds)([95, 0, 55])
+    expect(Math.abs(parseFloat(ring.style.left) - expectedCenter[0])).toBeLessThan(0.01)
+    expect(Math.abs(parseFloat(ring.style.top) - expectedCenter[1])).toBeLessThan(0.01)
+    expect(parseFloat(ring.style.width)).toBeCloseTo((270 / 1430) * 100, 2)
+    expect(parseFloat(ring.style.height)).toBeCloseTo((270 / 910) * 100, 2)
+    expect(root.find('map-arena-tag').text).toContain('核心教学圈')
+    ui.dispose()
+  })
+
+  it('renders Hide-and-Seek arena zone chips and 6m/10m/15m presets, emits exact actions, and smoothly fades loading', () => {
+    const { root, bus, state, ui } = render()
+    const loading = root.find('loading')
+    expect(loading.text).toContain('正在加载东方红广场与核心教学区')
+    bus.emit('app:ready')
+    expect(loading.classList.contains('is-fading')).toBe(true)
+    vi.advanceTimersByTime(500)
+    expect(loading.parent).toBeUndefined()
+
+    root.find('单人立刻开玩').click()
+    const actions: unknown[] = []
+    bus.on('room:action', action => actions.push(action))
+    bus.emit('gameplay:state', {
+      ...state.gameplay,
+      mode: 'hide-and-seek',
+      hideSeek: { ...state.gameplay.hideSeek, phase: 'lobby', arenaId: 'core-academic', durationPreset: 'standard' },
+    })
+
+    const arenaGroup = root.find('arena-presets')
+    expect(arenaGroup.children.map(c => c.dataset.arena)).toEqual(['core-academic', 'yuelu-hall', 'full-campus'])
+    expect(arenaGroup.children.map(c => c.text)).toEqual(['核心教学圈(推荐)', '书院礼堂', '桃子湖全图'])
+    expect(arenaGroup.children[0].attributes.get('aria-pressed')).toBe('true')
+
+    const durationGroup = root.find('duration-presets')
+    expect(durationGroup.children.map(c => c.dataset.preset)).toEqual(['quick', 'standard', 'long'])
+    expect(durationGroup.children.map(c => c.text)).toEqual(['快局 60s/6分', '标准 90s/10分(默认)', '持久 120s/15分'])
+    expect(durationGroup.children[1].attributes.get('aria-pressed')).toBe('true')
+
+    arenaGroup.children[1].click()
+    arenaGroup.children[2].click()
+    durationGroup.children[0].click()
+    durationGroup.children[2].click()
+    expect(actions).toEqual([
+      { type: 'set-arena', arenaId: 'yuelu-hall' },
+      { type: 'set-arena', arenaId: 'full-campus' },
+      { type: 'set-duration', preset: 'quick' },
+      { type: 'set-duration', preset: 'long' },
+    ])
+    expect(root.find('mode-guide').text).toContain('90 秒')
+    expect(root.find('mode-guide').text).toContain('10 分钟')
+    expect(root.find('mode-guide').text).toContain('14 种')
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
