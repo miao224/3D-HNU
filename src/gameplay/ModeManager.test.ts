@@ -2,7 +2,7 @@ import { Group } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { createGameplaySystem } from './index'
-import { campuses, fixture, hall, player, pose, snapshot } from './testFixture'
+import { campuses, fixture, rangeHall, player, pose, snapshot } from './testFixture'
 
 describe('Mode manager', () => {
   it('returns isolated solo defaults before boot and cleans up safely after a partial init', async () => {
@@ -25,7 +25,7 @@ describe('Mode manager', () => {
 
   it('does not leave scene objects, active colliders, locks or duplicate listeners after repeated switches', async () => {
     const f = await fixture()
-    f.camera.position.x = 100
+    f.camera.position.x = 150
     const foreign = new Group()
     f.scene.add(foreign)
     const emitted = vi.fn()
@@ -37,12 +37,13 @@ describe('Mode manager', () => {
       f.game.setMode('demolition')
       expect(f.scene.getObjectByName('square-petals')).toBeUndefined()
       expect(f.boxes.size).toBe(1)
-      f.advance(.016, pose([100, 0, 0]))
+      f.advance(.016, pose([150, 0, 0]))
       f.bus.emit('controls:primary')
       expect(f.scene.getObjectByName('remote-c4')).toBeDefined()
       f.bus.emit('controls:secondary')
+      f.advance(.33, pose([150, 0, 0]))
       expect(f.boxes.size).toBe(0)
-      expect(f.game.getDebrisMeshes()).toHaveLength(hall.shardCount)
+      expect(f.game.getDebrisMeshes()).toHaveLength(rangeHall.shardCount)
       f.act({ type: 'reset-damage' })
       f.game.setMode('hide-and-seek')
       expect(f.boxes.size).toBe(0)
@@ -82,18 +83,18 @@ describe('Mode manager', () => {
   })
 
   it('routes camera-centred weapon actions to core and rejects stale or impossible remote actions', async () => {
-    const f = await fixture([hall], [player('peer', [100, 0, 0])])
+    const f = await fixture([rangeHall], [player('peer', [150, 0, 0])])
     f.game.setMode('demolition')
-    f.camera.position.set(100, 1.51, 4)
-    f.advance(.05, pose([100, 0, 0]))
+    f.camera.position.set(150, 1.51, 4)
+    f.advance(.05, pose([150, 0, 0]))
     f.bus.emit('gameplay:weapon', 'firework-rpg')
     f.bus.emit('controls:primary')
     const fire = f.actions.at(-1)!
     if (fire.type !== 'fire') throw new Error('Expected a fire request')
     expect(fire.weapon).toBe('firework-rpg')
-    expect(fire.origin).toEqual([100, 1.51, 0])
+    expect(fire.origin).toEqual([150, 1.51, 0])
     expect(fire.direction[2]).toBe(-1)
-    f.game.handleAction({ ...fire, origin: [100, 4, 300] }, 'peer')
+    f.game.handleAction({ ...fire, origin: [150, 4, 300] }, 'peer')
     f.game.handleAction({ ...fire, direction: [0, 0, 0] }, 'peer')
     f.game.handleAction(fire, 'unknown')
     f.advance(.2)
@@ -107,7 +108,7 @@ describe('Mode manager', () => {
   })
 
   it('applies only elected, newer room snapshots atomically and never lets a guest change damage', async () => {
-    const f = await fixture([hall], [player('host')], false)
+    const f = await fixture([rangeHall], [player('host')], false)
     const next = snapshot({ ...f.game.getState(), mode: 'demolition' }, 4)
     f.game.applySnapshot({ ...next, hostId: 'someone-else' })
     f.game.applySnapshot({ ...next, roomCode: 'OTHER' })
@@ -116,8 +117,8 @@ describe('Mode manager', () => {
     f.game.applySnapshot(next)
     expect(f.states).toHaveLength(count + 1)
     f.game.applySnapshot({ ...next, revision: 3, mode: 'hide-and-seek' })
-    f.camera.position.x = 100
-    f.advance(.01, pose([100, 0, 0]))
+    f.camera.position.x = 150
+    f.advance(.01, pose([150, 0, 0]))
     f.bus.emit('controls:primary')
     expect(f.scene.getObjectByName('remote-c4')).toBeDefined()
     f.bus.emit('controls:secondary')

@@ -13,6 +13,14 @@ export const defaultProps: PropCatalogItem[] = [
   { id: 'cone', name: '路锥', fallbackShape: 'cone', scale: 1, colliderSize: [.47, .72, .47] },
   { id: 'stall', name: '小摊', fallbackShape: 'stall', scale: 1, colliderSize: [2.2, 2.24, 1.2] },
   { id: 'planter', name: '花盆', fallbackShape: 'planter', scale: 1, colliderSize: [.98, 1.03, .98] },
+  { id: 'desk', name: '课桌', fallbackShape: 'desk', scale: 1, colliderSize: [1.18, .8, .72] },
+  { id: 'chair', name: '椅子', fallbackShape: 'chair', scale: 1, colliderSize: [.54, .88, .54] },
+  { id: 'extinguisher', name: '灭火器', fallbackShape: 'extinguisher', scale: 1, colliderSize: [.32, .78, .32] },
+  { id: 'box-stack', name: '箱子', fallbackShape: 'box-stack', scale: 1, colliderSize: [.72, .9, .72] },
+  { id: 'dispenser', name: '饮水机', fallbackShape: 'dispenser', scale: 1, colliderSize: [.58, 1.46, .58] },
+  { id: 'bookshelf', name: '书架', fallbackShape: 'bookshelf', scale: 1, colliderSize: [1.12, 1.92, .38] },
+  { id: 'locker', name: '储物柜', fallbackShape: 'locker', scale: 1, colliderSize: [1.18, 1.82, .48] },
+  { id: 'coffee-table', name: '茶几', fallbackShape: 'coffee-table', scale: 1, colliderSize: [1.18, .54, .7] },
 ]
 
 const steel = 0x304858
@@ -82,6 +90,79 @@ function fallback(prop: PropCatalogItem): Object3D {
         model.box(0x172731, [0, .807, .287 * sign], [.42, .113, .014])
         model.box(cream, [0, .488, .25 * sign], [.166, .166, .017], [0, 0, Math.PI / 4])
       }
+      break
+    case 'desk':
+      model.box(teak, [0, .71, 0], [1.16, .074, .68])
+      model.box(0xd09260, [0, .515, -.238], [1.02, .28, .054])
+      for (const x of [-.47, .47]) {
+        model.box(steel, [x, .34, 0], [.064, .68, .078])
+        model.box(steel, [x, .025, 0], [.089, .05, .56])
+        model.box(steel, [x, .65, 0], [.064, .05, .51])
+      }
+      model.box(0x307681, [-.29, .762, -.07], [.32, .04, .24], [0, .19, 0])
+      model.box(cream, [-.29, .77, -.067], [.314, .019, .247], [0, .19, 0])
+      break
+    case 'chair':
+      model.box(teak, [0, .48, 0], [.5, .08, .5])
+      model.box(teak, [0, .79, -.22], [.5, .235, .06], [-.11, 0, 0])
+      for (const x of [-.19, .19]) {
+        model.box(steel, [x, .22, .18], [.045, .44, .045])
+        model.box(steel, [x, .375, -.19], [.045, .75, .045])
+      }
+      break
+    case 'extinguisher':
+      model.add(new CylinderGeometry(.14, .17, .63, 10), 0xd5493f, [0, .37, 0])
+      model.add(new CylinderGeometry(.173, .175, .065, 10), steel, [0, .04, 0])
+      model.box(cream, [0, .4, .148], [.18, .215, .024])
+      model.box(0xc43939, [0, .444, .162], [.11, .04, .012])
+      model.add(new CylinderGeometry(.1, .11, .15, 10), steel, [0, .76, 0])
+      model.rod(steel, [-.1, .77, 0], [.1, .86, 0], .025)
+      model.rod(steel, [.057, .78, 0], [.197, .654, 0], .021)
+      model.rod(steel, [.197, .654, 0], [.197, .266, 0], .021)
+      break
+    case 'box-stack':
+      for (const x of [-.2, .2]) for (const y of [.2, .6]) {
+        model.box(y > .4 ? 0xd68e50 : 0xb8754c, [x, y, 0], [.386, .39, .54])
+        model.box(0xedbc7e, [x, y, 0], [.069, .399, .546])
+        model.box(cream, [x + .097, y + .067, .273], [.09, .064, .008])
+      }
+      break
+    case 'dispenser':
+      model.box(0xe9f6f1, [0, .54, 0], [.54, 1.08, .5])
+      model.add(new CylinderGeometry(.153, .186, .32, 12), 0x61add1, [0, 1.258, 0])
+      for (const y of [1.15, 1.33, 1.41]) model.add(new CylinderGeometry(.189, .189, .027, 12), 0x89cfe8, [0, y, 0])
+      model.box(steel, [0, .727, .252], [.355, .346, .024])
+      model.box(0x79b7cf, [0, .543, .276], [.38, .046, .14])
+      for (const sign of [-1, 1]) model.box(sign > 0 ? 0x55aef3 : 0xfb6860, [sign * .082, .844, .279], [.086, .069, .09])
+      break
+    case 'bookshelf': {
+      const spines = [0x4f808b, 0xba6a57, 0x427267, 0xe6b061, 0x657cac, 0xf1d5a1]
+      model.box(teak, [0, .93, -.156], [1.08, 1.86, .045])
+      for (const x of [-.526, .526]) model.box(teak, [x, .93, 0], [.068, 1.86, .36])
+      for (let level = 0; level <= 5; level++) {
+        const y = .045 + level * .36
+        model.box(0xdda069, [0, y, 0], [1.036, .044, .366])
+        if (level === 5) break
+        for (let i = 0; i < 9 - level % 3; i++) {
+          const height = .209 + ((i * 3 + level) % 5) * .019
+          model.box(spines[(i + level * 2) % spines.length], [-.423 + i * .102, y + .022 + height / 2, .023],
+            [.093, height, .242 + (i % 2) * .021])
+        }
+      }
+      break
+    }
+    case 'locker':
+      model.box(steel, [0, .9, 0], [1.12, 1.76, .43])
+      for (const x of [-.27, .27]) {
+        model.box(0xa4bfca, [x, .9, .226], [.513, 1.66, .035])
+        for (const y of [.25, .317, 1.46, 1.53, 1.6]) model.box(steel, [x, y, .247], [.27, .019, .011])
+        model.box(steel, [x + .148, .92, .262], [.046, .157, .05])
+        model.box(cream, [x, 1.29, .249], [.18, .081, .01])
+      }
+      break
+    case 'coffee-table':
+      model.box(teak, [0, .42, 0], [1.14, .09, .66])
+      for (const x of [-.42, .42]) for (const z of [-.2, .2]) model.box(steel, [x, .2, z], [.06, .4, .06])
       break
     case 'stall':
       model.box(teak, [0, .446, 0], [1.91, .892, 1])

@@ -119,6 +119,66 @@ function pavilion(spec: DestructibleTargetSpec) {
   return mesh
 }
 
+function modernTarget(spec: DestructibleTargetSpec) {
+  const [w, h, d] = spec.size
+  const model = new Model()
+  const tint = new Color(spec.colorHex)
+  if (spec.kind === 'barrel') {
+    const r = Math.min(w, d) * .49
+    model.add(new CylinderGeometry(r, r, h * .97, 16), spec.colorHex, [0, 0, 0])
+    for (const y of [-.46, -.24, .24, .46]) {
+      model.add(new CylinderGeometry(r * 1.035, r * 1.035, h * .054, 16), y < -.4 || y > .4 ? 0x3f5261 : gold, [0, h * y, 0])
+    }
+    for (const sign of [-1, 1]) {
+      model.box(0xffedbf, [0, 0, sign * r], [r * .58, r * .58, .014], [0, 0, Math.PI / 4])
+      model.box(0xe64937, [0, 0, sign * (r + .017)], [r * .27, r * .27, .022], [0, 0, Math.PI / 4])
+    }
+  } else if (spec.kind === 'prop' || spec.explosiveChain) {
+    model.box(spec.colorHex, [0, 0, 0], [w * .96, h * .93, d * .95])
+    for (const sign of [-1, 1]) {
+      model.box(wood, [0, h * .453 * sign, 0], [w, h * .094, d])
+      model.box(gold, [w * .32 * sign, 0, 0], [w * .088, h, d * 1.01])
+      const face = sign * d * .484
+      model.box(0xffefb7, [0, 0, face], [w * .35, h * .47, .022])
+      model.box(0xd3402d, [0, 0, face + .019 * sign], [w * .18, h * .22, .027], [0, 0, Math.PI / 4])
+    }
+  } else {
+    const side = w < d
+    const width = side ? d : w
+    const depth = side ? w : d
+    const box = (color: Color | string | number, x: number, y: number, z: number, a: number, b: number, c: number) =>
+      model.box(color, side ? [z, y, x] : [x, y, z], side ? [c, b, a] : [a, b, c])
+    box(0xb9aca0, 0, 0, 0, width, h, depth * .925)
+    const rows = Math.min(9, Math.ceil(h / .38)), columns = Math.min(14, Math.ceil(width / .85))
+    const step = width / columns, rise = h / rows
+    const random = seededRandom(spec.id)
+    for (const sign of [-1, 1]) {
+      for (let row = 0; row < rows; row++) {
+        const odd = row % 2
+        for (let col = 0; col < columns + odd; col++) {
+          const start = Math.max(0, col - odd * .5)
+          const end = Math.min(columns, col + 1 - odd * .5)
+          const shade = tint.clone().offsetHSL(0, .01, random() * .09 - .045)
+          box(shade, (start + end - columns) * step / 2, (row + .5) * rise - h / 2, sign * depth * .48,
+            (end - start) * step * .976, rise * .936, depth * .04)
+        }
+      }
+      if (spec.kind === 'structure') {
+        const windows = Math.max(1, Math.min(6, Math.floor(width / 1.74)))
+        for (let i = 0; i < windows; i++) {
+          const x = width * ((i + .5) / windows - .5)
+          box(0xe3d8c9, x, h * .065, depth * .502 * sign, width * .72 / windows, h * .46, .06)
+          box(0x456879, x, h * .065, (depth * .502 + .035) * sign, width * .65 / windows, h * .41, .032)
+          box(0x8bd3d9, x, h * .13, (depth * .502 + .055) * sign, width * .59 / windows, h * .22, .017)
+        }
+      }
+    }
+    box(stone, 0, h * .469, 0, width * 1.012, h * .062, depth * 1.044)
+    box(0x766c65, 0, -h * .46, 0, width * 1.012, h * .08, depth * 1.044)
+  }
+  return model.build('modern-' + (spec.kind ?? 'crate'))
+}
+
 function damageMarks([w, h, d]: Vec3, advanced: boolean) {
   const model = new Model()
   const soot = advanced ? 0x3e3435 : 0x6d4b40
@@ -127,7 +187,7 @@ function damageMarks([w, h, d]: Vec3, advanced: boolean) {
       const width = side ? d : w
       const u = (advanced ? .24 : -.29) * width
       const v = (advanced ? -.092 : .05) * h
-      const plane = (side ? .482 * w : .505 * d) * sign
+      const plane = (side ? .504 * w : .505 * d) * sign
       function onWall(x: number, y: number): Vec3 {
         return side ? [plane, v + y * h, u + x * width] : [u + x * width, v + y * h, plane]
       }
@@ -154,6 +214,7 @@ export class Architecture {
   private readonly bar = new Group()
   private readonly fill = new Mesh(new PlaneGeometry(1, .056), new MeshBasicMaterial({ color: 0x4fe1af, toneMapped: false }))
   private readonly building
+  private restoring = 0
   private readonly cracks
   private readonly scorch
 
@@ -161,7 +222,7 @@ export class Architecture {
     this.root.name = 'destructible-' + spec.id
     this.root.userData.targetId = spec.id
     this.root.position.set(...spec.position)
-    this.building = pavilion(spec)
+    this.building = spec.kind || spec.explosiveChain ? modernTarget(spec) : pavilion(spec)
     this.cracks = damageMarks(spec.size, false)
     this.scorch = damageMarks(spec.size, true)
     this.building.add(this.cracks, this.scorch)
@@ -175,7 +236,7 @@ export class Architecture {
   }
 
   setHealth(fraction: number): void {
-    this.cracks.visible = fraction < .65
+    this.cracks.visible = fraction < 1
     this.scorch.visible = fraction < .3
     this.building.material.color.setScalar(this.scorch.visible ? .56 : this.cracks.visible ? .82 : 1)
     this.building.rotation.z = this.scorch.visible ? -.065 : this.cracks.visible ? -.016 : 0
@@ -184,7 +245,19 @@ export class Architecture {
     this.fill.position.x = (fraction - 1) * .5
   }
 
-  update(camera: PerspectiveCamera): void {
+  restore(animate: boolean): void {
+    this.restoring = animate ? .48 : 0
+    this.root.scale.y = animate ? .04 : 1
+    this.root.position.y = this.spec.position[1] - (1 - this.root.scale.y) * this.spec.size[1] / 2
+  }
+
+  update(camera: PerspectiveCamera, dt = 0): void {
+    if (this.restoring > 0) {
+      this.restoring = Math.max(0, this.restoring - dt)
+      const t = 1 - this.restoring / .48
+      this.root.scale.y = .04 + .96 * (1 - (1 - t) ** 3) + .06 * Math.sin(Math.PI * t)
+      this.root.position.y = this.spec.position[1] - (1 - this.root.scale.y) * this.spec.size[1] / 2
+    }
     this.bar.visible = this.root.position.distanceToSquared(camera.position) < 45 ** 2
     if (this.bar.visible) this.bar.quaternion.copy(camera.quaternion)
   }
@@ -206,9 +279,12 @@ export function prefracture(spec: DestructibleTargetSpec): Fragment[] {
   const [x, y, z] = spec.position
   const random = seededRandom(spec.id)
   const tint = new Color(spec.colorHex).getHex()
-  const piece = Math.min(.86, w * .21, h * .22, d * .36)
+  const piece = Math.min(.86, Math.max(w, d) * .21, h * .22, Math.max(.46, Math.min(d, w) * .36))
   const spin = () => (random() > .5 ? 1 : -1) * (3 + random() * 9)
-  return Array.from({ length: spec.shardCount }, (_, i) => {
+  const count = spec.kind === 'wall' || spec.kind === 'structure'
+    ? Math.max(24, Math.min(42, spec.shardCount))
+    : spec.shardCount
+  return Array.from({ length: count }, (_, i) => {
     const a = x + (random() - .5) * w * .88
     const b = z + (random() - .5) * d * .8
     const s = piece * (.6 + random() * .43)

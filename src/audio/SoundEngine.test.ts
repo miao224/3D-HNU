@@ -2,11 +2,16 @@ import { PerspectiveCamera } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import type { SoundId } from '../types/gameplay'
-import { createSoundEngine, SoundEngine } from './index'
+import { BgmSynthesizer, createSoundEngine, SoundEngine } from './index'
 import { playCue } from './cues'
 import type { SoundCue } from './cues'
 
-const sounds: SoundId[] = ['ui', 'footstep', 'jump', 'land', 'morph', 'tag', 'fuse', 'launch', 'explosion', 'round-start', 'round-end']
+const sounds: SoundId[] = [
+  'ui', 'footstep', 'jump', 'land', 'morph', 'tag', 'fuse', 'launch', 'explosion', 'round-start', 'round-end',
+  'footstep-stone', 'footstep-grass', 'footstep-indoor', 'weapon-switch', 'c4-tick', 'debris-shatter',
+  'tree-fall', 'hitmarker', 'player-hurt', 'downed-alarm', 'sos-call', 'revive-tick', 'revive-done',
+  'chat-bubble', 'ghost-whoosh', 'victory-fanfare', 'door-open', 'chain-blast',
+]
 const cues: SoundCue[] = [
   'ui-click', 'c4-place', 'c4-beep', 'rpg-fire', 'grenade-throw', 'prop-morph', 'whistle',
   'tag-hit', 'tag-miss', 'round-win', 'restore',
@@ -14,6 +19,7 @@ const cues: SoundCue[] = [
 
 const parameter = () => ({
   value: 0,
+  cancelScheduledValues: vi.fn(),
   setValueAtTime: vi.fn(),
   linearRampToValueAtTime: vi.fn(),
   exponentialRampToValueAtTime: vi.fn(),
@@ -37,7 +43,7 @@ function audioWindow() {
     createGain: vi.fn(() => ({ ...nodes, gain: parameter() })),
     createOscillator: vi.fn(output),
     createBufferSource: vi.fn(output),
-    createBiquadFilter: () => ({ ...nodes, frequency: parameter(), Q: parameter() }),
+    createBiquadFilter: vi.fn(() => ({ ...nodes, frequency: parameter(), Q: parameter() })),
     createBuffer: vi.fn(() => ({ getChannelData: () => new Float32Array(8000) })),
     createPanner: vi.fn(() => ({ ...nodes, positionX: parameter(), positionY: parameter(), positionZ: parameter() })),
     close: vi.fn(async () => { context.state = 'closed' }),
@@ -53,7 +59,10 @@ function audioWindow() {
   return { browser, context, sources }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Procedural sound engine', () => {
   it('is safe before audio exists, while muted and after disposal in Node', async () => {
@@ -162,5 +171,96 @@ describe('Procedural sound engine', () => {
     other.dispose()
     browser.dispatchEvent(new Event('keydown'))
     expect(browser.AudioContext).toHaveBeenCalledOnce()
+  })
+
+  it('fades only music to exact silence in the square, then resumes with independent bus volumes', async () => {
+    const { context, sources, browser } = audioWindow()
+    const bus = new EventBus()
+    const engine = new SoundEngine(bus)
+    await engine.unlock()
+    const [sfx, music] = context.createGain.mock.results.map(result => result.value.gain)
+    expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(.35, 12.62)
+    engine.update(.016)
+    expect(sources.length).toBeGreaterThan(4)
+    expect(sources.every(source => ['triangle', 'sine'].includes((source as unknown as OscillatorNode).type))).toBe(true)
+    const before = sources.length
+    bus.emit('audio:sfx-volume', .61)
+    bus.emit('audio:bgm-volume', .27)
+    expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(.27, 12.62)
+    bus.emit('audio:bgm-zone', 'quiet-dongfanghong')
+    expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 13)
+    expect(sfx.value).toBe(.61)
+    context.currentTime = 15
+    engine.update(3)
+    expect(sources).toHaveLength(before)
+    engine.play('footstep-grass')
+    expect(sources.length).toBeGreaterThan(before)
+    const steps = sources.length
+    engine.setSfxVolume(0)
+    engine.play('explosion')
+    expect(sources).toHaveLength(steps)
+    engine.setBgmZone('campus')
+    expect(music.linearRampToValueAtTime).toHaveBeenLastCalledWith(.27, 15.62)
+    engine.update(.01)
+    expect(sources.length).toBeGreaterThan(steps)
+    engine.setBgmZone('interior')
+    expect(context.createBiquadFilter.mock.results[0].value.frequency.linearRampToValueAtTime)
+      .toHaveBeenLastCalledWith(1280, 15.62)
+    for (const zone of ['interior', 'action', 'ghost'] as const) {
+      engine.setBgmZone(zone)
+      const old = sources.length
+      for (let i = 0; i < 60; i++) {
+        context.currentTime += .1
+        engine.update(.1)
+      }
+      expect(sources.length).toBeGreaterThan(old)
+    }
+    engine.setMuted(true)
+    expect(music.setValueAtTime).toHaveBeenLastCalledWith(0, context.currentTime)
+    engine.dispose()
+    engine.dispose()
+    expect(browser.AudioContext).toHaveBeenCalledOnce()
+    expect(context.close).toHaveBeenCalledOnce()
+    expect(sources.every(source => source.stop.mock.calls.length === 2)).toBe(true)
+  })
+
+  it('varies footstep pitch and gain, and gives a blast a 55 to 24 Hz sub drop', async () => {
+    const { context, sources } = audioWindow()
+    const sound = new SoundEngine()
+    await sound.unlock()
+    sound.play('explosion')
+    expect(sources.some(s => s.frequency.setValueAtTime.mock.calls[0]?.[0] === 55 &&
+      s.frequency.exponentialRampToValueAtTime.mock.calls[0]?.[0] === 24)).toBe(true)
+    const noise = vi.spyOn(Math, 'random')
+    const steps = []
+    for (const value of [.01, .99]) {
+      noise.mockReturnValue(value)
+      sound.play('footstep-stone')
+      steps.push([
+        sources.at(-1)?.frequency.setValueAtTime.mock.calls[0][0],
+        context.createGain.mock.results.at(-1)?.value.gain.linearRampToValueAtTime.mock.calls[0][0],
+      ])
+    }
+    expect(steps[0][0]).toBeLessThan(steps[1][0])
+    expect(steps[0][1]).toBeLessThan(steps[1][1])
+    sound.dispose()
+  })
+
+  it('allows a standalone synth with or without a Web Audio implementation', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const synth = new BgmSynthesizer()
+    await synth.unlock()
+    synth.setBgmVolume(.21)
+    synth.setBgmZone('quiet-dongfanghong')
+    synth.update(1)
+    const { context, sources } = audioWindow()
+    await synth.unlock()
+    synth.update(.02)
+    expect(sources).toHaveLength(0)
+    synth.setBgmZone('campus')
+    synth.update(.02)
+    expect(sources.length).toBeGreaterThan(0)
+    synth.dispose()
+    expect(context.close).toHaveBeenCalledOnce()
   })
 })

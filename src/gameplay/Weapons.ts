@@ -6,8 +6,8 @@ import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, WeaponId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
-import { crossesSanctuary, inSanctuary, MONUMENT_NOTICE } from '../core/Monuments'
-import { protectedBlast, protectedReason } from './BlastRules'
+import { defaultRules, protectionNotice, type BlastRules } from './BlastRules'
+import { traceTrajectory, positionAt, releaseOffset, releaseWeight, type Trajectory } from './TrajectoryPreview'
 import { ink } from './Effects'
 import { disposeTree, Model } from './geometry'
 
@@ -25,22 +25,18 @@ interface Pack {
 
 interface Projectile {
   actorId: string
-  weapon: 'firework-rpg' | 'shock-grenade'
+  weapon: WeaponId
   root: Group
   body: Group
   trail?: InstancedMesh
   offset: Vector3
-  velocity: Vector3
-  life: number
+  path: Trajectory
+  pack?: ReturnType<typeof buildPack>
+  detonateAt?: number
   age: number
 }
 
-const MOUNTAIN_NOTICE = '岳麓山安息着革命先烈，属于受保护区域，禁止爆破'
-const HERITAGE_NOTICE = '该建筑为湖南大学红色历史建筑/重点文保地标，禁止爆破'
 const up = new Vector3(0, 1, 0)
-const delta = new Vector3()
-const normal = new Vector3()
-const segment = new Vector3()
 const spark = new Object3D()
 
 function buildPack() {
@@ -104,15 +100,14 @@ export class Weapons {
   private readonly packs = new Set<Pack>()
   private readonly shots = new Set<Projectile>()
   private readonly cooldown = new Map<string, number>()
-  private readonly emptyWorld: boolean
   private time = 0
 
   constructor(
     private readonly ctx: GameplayContext,
     private readonly bus: IEventBus,
     private readonly explode: Detonator,
+    private readonly rules: BlastRules = defaultRules,
   ) {
-    this.emptyWorld = ctx.world.getLandmarks().length === 0
     this.root.name = 'campus-weapons'
     ctx.scene.add(this.root)
   }
@@ -122,74 +117,85 @@ export class Weapons {
   fire({ origin, direction, weapon }: Fire, actorId: string): void {
     const aim = new Vector3(...direction)
     if (!origin.every(Number.isFinite) || !direction.every(Number.isFinite) || aim.lengthSq() < .00001) return
+    if (!['c4', 'shock-grenade', 'firework-rpg'].includes(weapon) || this.shots.size >= 32) return
+    const c4 = weapon === 'c4'
+    if (!c4 && (this.cooldown.get(actorId) ?? 0) > this.time) return
+    if (c4) {
+      const count = [...this.packs, ...this.shots].filter(p => p.actorId === actorId && (!('weapon' in p) || p.weapon === 'c4')).length
+      if (count >= 6) {
+        this.hint(actorId, '最多携带 6 枚炸药，用副动作连环引爆')
+        return
+      }
+    }
+    const path = traceTrajectory(this.ctx.physics, { origin, direction }, weapon, this.rules)
+    if (path.protectedId) {
+      this.hint(actorId, protectionNotice(path.protectedId))
+      return
+    }
+    if (c4 && !path.hit) {
+      this.hint(actorId, '请瞄准弧线范围内的墙面或地面')
+      return
+    }
     aim.normalize()
-    if (inSanctuary(origin, weapon === 'c4' ? 0 : 1.2)) {
-      this.hint(actorId, protectedReason(origin, weapon) === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(origin, weapon) ? HERITAGE_NOTICE : MONUMENT_NOTICE)
-      return
-    }
-    if (weapon === 'c4') {
-      this.place(origin, aim.toArray(), actorId)
-      return
-    }
-    if ((this.cooldown.get(actorId) ?? 0) > this.time || this.shots.size >= 32) return
     const grenade = weapon === 'shock-grenade'
-    this.cooldown.set(actorId, this.time + (grenade ? .84 : .42))
+    if (!c4) this.cooldown.set(actorId, this.time + (grenade ? .84 : .42))
     const root = new Group()
     root.name = weapon
     root.position.set(...origin)
     const body = new Group()
     root.add(body)
     let trail: InstancedMesh | undefined
-    if (grenade) orb(body)
+    const pack = c4 ? buildPack() : undefined
+    if (pack) body.add(pack.root)
+    else if (grenade) orb(body)
     else {
       trail = rocket(body)
       root.quaternion.setFromUnitVectors(up, aim)
     }
     this.root.add(root)
-    playCue(this.ctx.sound, grenade ? 'grenade-throw' : 'rpg-fire', origin)
-    const velocity = aim.multiplyScalar(grenade ? 11.2 : 43)
-    if (grenade) velocity.y += 5.3
+    playCue(this.ctx.sound, trail ? 'rpg-fire' : 'grenade-throw', origin)
     const offset = new Vector3()
     if (actorId === this.ctx.network.getSession().localId) {
-      offset.set(.42, -.28, 0).applyQuaternion(this.ctx.camera.quaternion).applyQuaternion(root.quaternion.clone().invert())
+      releaseOffset(this.ctx, offset).applyQuaternion(root.quaternion.clone().invert())
     }
     body.visible = false
-    this.shots.add({ root, body, trail, offset, weapon, velocity, actorId, age: 0, life: grenade ? 1.6 : 2.8 })
+    this.shots.add({ root, body, trail, offset, weapon, path, pack, actorId, age: 0 })
   }
 
-  private place(origin: Vec3, aim: Vec3, actorId: string): void {
-    const count = [...this.packs].filter(pack => pack.actorId === actorId).length
-    if (count >= 6) {
-      this.hint(actorId, '已放置 6 枚炸药，用副动作连环引爆')
+  private land(shot: Projectile): void {
+    const { actorId, weapon, path, pack } = shot
+    const origin = path.impact
+    if (this.rules.impact(origin, weapon)) return
+    if (!pack) {
+      this.explode(origin, weapon, actorId)
       return
     }
-    const hit = this.ctx.physics.raycast(origin, aim, 18)
-    const end: Vec3 = hit?.point ?? new Vector3(...origin).addScaledVector(new Vector3(...aim), 18).toArray()
-    if (crossesSanctuary(origin, end) || (hit && protectedBlast(hit.point, 'c4'))) {
-      this.hint(actorId, protectedReason(end, 'c4') === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(end, 'c4') ? HERITAGE_NOTICE : MONUMENT_NOTICE)
-      return
-    }
-    if (!hit) {
-      this.hint(actorId, '请瞄准 18 米内的墙面或地面')
-      return
-    }
-    const { root, light } = buildPack()
-    root.position.set(...hit.point)
-    root.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(...hit.normal).normalize())
+    const { root, light } = pack
+    root.position.set(...origin)
+    root.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(...path.normal).normalize())
     this.root.add(root)
-    this.packs.add({ actorId, origin: [...hit.point], root, light, beepAt: this.time + .9, detonateAt: Infinity })
-    playCue(this.ctx.sound, 'c4-place', hit.point)
-    this.hint(actorId, '遥控炸药 ' + (count + 1) + ' / 6  ·  副动作或 R 引爆')
+    const detonateAt = shot.detonateAt ?? Infinity
+    this.packs.add({ actorId, origin, root, light, beepAt: this.time + .75, detonateAt })
+    playCue(this.ctx.sound, 'c4-place', origin)
+    if (shot.detonateAt === undefined) this.hint(actorId, '炸药已吸附 · 副动作或 R 引爆')
+    this.tickPacks()
   }
 
   private hint(actorId: string, text: string): void {
-    if (actorId === this.ctx.network.getSession().localId) this.bus.emit('ui:toast', { text, level: 'info', durationMs: text === MONUMENT_NOTICE ? 2600 : 1350 })
+    if (actorId === this.ctx.network.getSession().localId) this.bus.emit('ui:toast', { text, level: 'info', durationMs: 1800 })
   }
 
   detonate(actorId: string): void {
-    let count = 0
+    let at = this.time
     for (const pack of this.packs) {
-      if (pack.actorId === actorId && pack.detonateAt === Infinity) pack.detonateAt = this.time + .12 * count++
+      if (pack.actorId !== actorId || pack.detonateAt !== Infinity) continue
+      pack.detonateAt = at
+      at += .12
+    }
+    for (const shot of this.shots) {
+      if (shot.actorId !== actorId || !shot.pack || shot.detonateAt !== undefined) continue
+      shot.detonateAt = Math.max(at, this.time + shot.path.duration - shot.age)
+      at = shot.detonateAt + .12
     }
     this.tickPacks()
   }
@@ -205,7 +211,7 @@ export class Weapons {
       const remaining = pack.beepAt - this.time
       pack.light.scale.setScalar(remaining < .145 ? 1.9 : .75)
       if (remaining <= 0) {
-        playCue(this.ctx.sound, 'c4-beep', pack.origin)
+        this.ctx.sound.play('c4-tick', pack.origin)
         pack.beepAt = this.time + 1.42
       }
     }
@@ -215,34 +221,20 @@ export class Weapons {
     this.time += dt
     this.tickPacks()
     for (const shot of this.shots) {
-      const { root, actorId, weapon } = shot
-      const grenade = weapon === 'shock-grenade'
-      let remaining = Math.min(dt, shot.life - shot.age)
-      let hit = false
-      let blocked = false
-      while (remaining > 1e-8) {
-        const step = Math.min(remaining, grenade ? 1 / 60 : remaining)
-        remaining -= step
-        shot.age += step
-        const before = root.position.toArray()
-        hit = this.advance(shot, step)
-        // Cover the rocket nose, hand offset and ribbon width at every substep.
-        blocked = crossesSanctuary(before, root.position.toArray(), 1.2)
-        if (hit || blocked) break
-      }
-      if (blocked || hit || shot.life - shot.age < 1e-7) {
+      const { root, path } = shot
+      shot.age += dt
+      if (shot.age + 1e-8 >= path.duration) {
         this.shots.delete(shot)
+        this.land(shot)
         disposeTree(root)
-        const origin = root.position.toArray()
-        if (blocked || protectedBlast(origin, weapon)) this.hint(actorId, protectedReason(origin, weapon) === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(origin, weapon) ? HERITAGE_NOTICE : MONUMENT_NOTICE)
-        else this.explode(origin, weapon, actorId)
         continue
       }
+      root.position.set(...positionAt(path, shot.age))
       const { body, trail } = shot
       // Keep the ribbons in front of the first-person near plane. Offset just
       // the visual release from the hand, never the authoritative shot ray.
       body.visible = true
-      body.position.copy(shot.offset).multiplyScalar(Math.max(0, 1 - shot.age * (grenade ? 4 : 8)))
+      body.position.copy(shot.offset).multiplyScalar(releaseWeight(path, shot.age))
       const distance = this.ctx.camera.position.distanceTo(root.position)
       if (trail) {
         body.scale.setScalar(Math.min(1, distance * .19, shot.age * 10))
@@ -260,35 +252,6 @@ export class Weapons {
         body.scale.setScalar(Math.min(1, distance * .54) * (1 + .09 * Math.sin(shot.age * 26)))
       }
     }
-  }
-
-  /** Sweep the full segment, including the nose. Substep only curved flight. */
-  private advance({ root, velocity, weapon }: Projectile, dt: number): boolean {
-    const grenade = weapon === 'shock-grenade'
-    if (grenade) velocity.y -= dt * 15.8
-    const position = root.position
-    delta.copy(velocity).multiplyScalar(dt)
-    const length = delta.length()
-    if (length < 1e-9) return false
-    const reach = grenade ? .158 : .42
-    segment.copy(delta).normalize()
-    const hit = this.ctx.physics.raycast(position.toArray(), segment.toArray(), length + reach)
-    if (hit && hit.distance <= length + reach + .0001) {
-      normal.set(...hit.normal).normalize()
-      position.set(...hit.point)
-      if (!grenade) return true
-      position.addScaledVector(normal, reach + .002)
-      if (velocity.dot(normal) < 0) velocity.reflect(normal).multiplyScalar(.55)
-    } else {
-      position.add(delta)
-      // No terrain data in the bootstrap world.
-      if (grenade && position.y < .16 && this.emptyWorld) {
-        position.y = .16
-        velocity.y = Math.abs(velocity.y)
-        velocity.multiplyScalar(.55)
-      }
-    }
-    return false
   }
 
   removeActor(id: string): void {

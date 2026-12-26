@@ -1,24 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { BuildingDamageState, DemolitionEvent, GameplayAction } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
-import { fixture, hall, player, snapshot } from './testFixture'
+import { fixture, rangeHall, player, snapshot } from './testFixture'
+import { positionAt, traceTrajectory } from './TrajectoryPreview'
 
-const place = { type: 'fire', weapon: 'c4', origin: [100, 1.51, 0], direction: [0, 0, -2] } satisfies GameplayAction
+const place = { type: 'fire', weapon: 'c4', origin: [150, 1.51, 0], direction: [0, 0, -2] } satisfies GameplayAction
 const shot = { ...place, weapon: 'firework-rpg' } satisfies GameplayAction
 const grenade = { ...place, weapon: 'shock-grenade' } satisfies GameplayAction
 const event: DemolitionEvent = {
-  id: 'e1', timestamp: 1, actorId: 'host', weapon: 'c4', power: 145, radius: 6.8, origin: [100, 1.51, -5],
+  id: 'e1', timestamp: 1, actorId: 'host', weapon: 'c4', power: 145, radius: 6.8, origin: [150, 1.51, -5],
 }
 
-const damage = (hp: number): BuildingDamageState => ({ targetId: hall.id, hp, maxHp: hall.maxHp, destroyed: hp === 0 })
+const damage = (hp: number): BuildingDamageState => ({ targetId: rangeHall.id, hp, maxHp: rangeHall.maxHp, destroyed: hp === 0 })
 
 describe('Campus demolition', () => {
   it('activates centred boxes only in demolition and damages from the closest surface, including large targets', async () => {
-    const f = await fixture([{ ...hall, position: [100, 1.5, -15], size: [4, 3, 20] }])
+    const f = await fixture([{ ...rangeHall, position: [150, 1.5, -15], size: [4, 3, 20] }])
     const { game, physics, scene } = f
     expect(f.boxes.size).toBe(0)
     game.setMode('demolition')
-    expect(physics.registerStaticBox).toHaveBeenCalledExactlyOnceWith('hall', [100, 1.5, -15], [2, 1.5, 10], 'destructible')
+    expect(physics.registerStaticBox).toHaveBeenCalledExactlyOnceWith('hall', [150, 1.5, -15], [2, 1.5, 10], 'destructible')
     f.act(shot)
     expect(game.getState().demolitionDamage.hall).toEqual(damage(100))
     expect(scene.getObjectByName('firework-rpg')).toBeDefined()
@@ -41,6 +42,8 @@ describe('Campus demolition', () => {
     f.act(place)
     f.act(place)
     f.act({ type: 'detonate' })
+    expect(f.explosions).toHaveLength(0)
+    f.advance(.33)
     expect(f.game.getState().demolitionDamage.hall).toEqual(damage(0))
     expect(f.scene.getObjectByName('destructible-hall')).toBeUndefined()
     expect(f.physics.removeStaticBody).toHaveBeenCalledExactlyOnceWith('hall')
@@ -65,18 +68,20 @@ describe('Campus demolition', () => {
     expect(handles).toHaveLength(0)
     f.act(place)
     f.act({ type: 'detonate' })
+    f.advance(.33)
     expect(f.physics.spawnDebris.mock.calls[1][0]).toEqual(pieces)
     f.game.dispose()
   })
 
   it('requires a surface, caps packs at six per player and keeps 120ms staggering under uneven updates', async () => {
-    const f = await fixture([hall], [player('guest', [100, 0, 0])])
+    const f = await fixture([rangeHall], [player('guest', [150, 0, 0])])
     f.game.setMode('demolition')
-    f.act({ ...place, direction: [0, 1, 0] })
+    f.physics.raycast.withImplementation(() => null, () => f.act({ ...place, direction: [0, 1, 0] }))
     expect(f.scene.getObjectByName('remote-c4')).toBeUndefined()
     for (let i = 0; i < 7; i++) f.act(place)
     f.game.handleAction(place, 'guest')
     expect(f.scene.getObjectByName('campus-weapons')?.children).toHaveLength(7)
+    f.advance(.33)
     f.act({ type: 'detonate' })
     expect(f.explosions).toHaveLength(1)
     f.advance(.119)
@@ -95,24 +100,24 @@ describe('Campus demolition', () => {
     f.game.dispose()
   })
 
-  it('arcs and bounces a gravity orb before its 1.6 second multi-target blast', async () => {
+  it('flies the preview arc and hits multiple targets on first contact with the ground', async () => {
     const f = await fixture([-3.6, 3.6].map((x, i) => ({
-      ...hall, id: 'tower-' + i, position: [x + 100, 1.5, -13] as Vec3,
+      ...rangeHall, id: 'tower-' + i, position: [x + 150, 1.5, -13] as Vec3,
     })))
     f.game.setMode('demolition')
+    const path = traceTrajectory(f.physics, grenade, grenade.weapon)
     f.act(grenade)
     const orb = f.scene.getObjectByName('shock-grenade')!
     f.advance(.25)
     expect(orb.position.y).toBeGreaterThan(1.51)
-    f.advance(.68)
-    const bounced = orb.position.y
-    f.advance(.12)
-    expect(orb.position.y).toBeGreaterThan(bounced)
-    f.advance(.549)
+    expect(orb.position.toArray()).toEqual(positionAt(path, .25))
+    f.advance(path.duration - .251)
+    expect(orb.position.y).toBeGreaterThan(0)
     expect(f.explosions).toHaveLength(0)
     f.advance(.001)
     expect(f.explosions).toHaveLength(1)
     expect(f.explosions[0].weapon).toBe('shock-grenade')
+    expect(f.explosions[0].origin).toEqual(path.impact)
     expect(f.physics.spawnDebris).toHaveBeenCalledTimes(2)
     expect(f.game.getDebrisMeshes()).toHaveLength(16)
     expect(orb.parent).toBeNull()
@@ -122,9 +127,10 @@ describe('Campus demolition', () => {
   it('restores colliders, clears flight and stagger queues, VFX, shake and debris, and publishes full health', async () => {
     const f = await fixture()
     f.game.setMode('demolition')
-    f.camera.position.x = 100
+    f.camera.position.x = 150
     f.act(place)
     f.act(place)
+    f.advance(.33)
     f.act(shot)
     f.game.handleAction(grenade, 'unknown')
     const projection = f.camera.projectionMatrix.clone()
@@ -150,7 +156,7 @@ describe('Campus demolition', () => {
   })
 
   it.each(['effect-first', 'state-first'])('hydrates damage and plays deduplicated replica effects without echo (%s)', async order => {
-    const f = await fixture([hall], [player('host')], false)
+    const f = await fixture([rangeHall], [player('host')], false)
     const state = { ...f.game.getState(), mode: 'demolition' as const, demolitionDamage: { hall: damage(28) } }
     f.game.applySnapshot(snapshot(state, 1))
     expect(f.scene.getObjectByName('scorched-masonry')?.visible).toBe(true)
@@ -175,7 +181,7 @@ describe('Campus demolition', () => {
   })
 
   it('late joins ruined buildings silently and continues with migrated authority', async () => {
-    const f = await fixture([hall], [player('host')], false)
+    const f = await fixture([rangeHall], [player('host')], false)
     const state = { ...f.game.getState(), mode: 'demolition' as const, demolitionDamage: { hall: damage(0) } }
     f.game.applySnapshot(snapshot(state, 8))
     expect(f.boxes.size).toBe(0)
@@ -186,6 +192,8 @@ describe('Campus demolition', () => {
     f.act({ type: 'reset-damage' })
     f.game.applySnapshot(snapshot(state, 9, 'host'))
     f.game.applySnapshot(snapshot(state, 7, 'local'))
+    expect(f.game.getState().demolitionDamage.hall.hp).toBe(0)
+    f.act({ type: 'brawl-start' })
     expect(f.game.getState().demolitionDamage.hall.hp).toBe(100)
     f.act(shot)
     f.advance(.14)
@@ -194,7 +202,7 @@ describe('Campus demolition', () => {
   })
 
   it('clears old scorch marks on a pristine reset and discards guest predictions on host migration', async () => {
-    const f = await fixture([hall], [player('host')], false)
+    const f = await fixture([rangeHall], [player('host')], false)
     const state = { ...f.game.getState(), mode: 'demolition' as const, demolitionDamage: { hall: damage(100) } }
     f.game.applySnapshot(snapshot(state, 1))
     f.game.applyDemolitionEvent({ ...event, origin: [110, 0, 10] })
@@ -222,6 +230,8 @@ describe('Campus demolition', () => {
     f.session.isHost = true
     f.bus.emit('network:session', f.session)
     f.act({ type: 'reset-damage' })
+    expect(f.game.getState().demolitionDamage.hall).toEqual(damage(21))
+    f.act({ type: 'brawl-start' })
     expect(f.game.getState().demolitionDamage.hall).toEqual(damage(100))
     expect(f.boxes.size).toBe(0)
     f.game.dispose()

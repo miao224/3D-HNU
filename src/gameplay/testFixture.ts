@@ -6,14 +6,18 @@ import type { AvatarPoseState, CameraMode } from '../types/avatar'
 import type { DemolitionEvent, GameplayContext, GameplayState } from '../types/gameplay'
 import type { NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from '../types/network'
 import type { IPhysicsWorld, RaycastHit } from '../types/physics'
-import type { DestructibleTargetSpec, LandmarkInfo, Vec3 } from '../types/world'
+import type { DestructibleTargetSpec, IWorldSystem, LandmarkInfo, Vec3 } from '../types/world'
 import { createGameplaySystem } from './index'
 import { defaultProps } from './PropModels'
 
-export const hall: DestructibleTargetSpec = {
-  id: 'hall', name: '志学堂', landmarkId: 'dongfanghong_square', position: [100, 1.5, -6],
+/** Keep the original camera sightline at x=100 as permanent scenery. Its
+ * footprint is too close to Zibei for demolition. The breakable copy is
+ * on an isolated range 50 metres east. */
+export const rangeHall: DestructibleTargetSpec = {
+  id: 'hall', name: '志学堂', landmarkId: 'dongfanghong_square', position: [150, 1.5, -6],
   size: [4, 3, 2], maxHp: 100, shardCount: 8, colorHex: '#d66b54',
 }
+export const hall: DestructibleTargetSpec = { ...rangeHall, id: 'campus/landmark-hall', position: [100, 1.5, -6] }
 
 export const campuses: LandmarkInfo[] = [
   { id: 'dongfanghong_square', name: '东方红广场', subtitle: '广场', position: [20.5, 0, -.5], lookAt: [0, 5.8, 0], chunkId: 'plaza' },
@@ -34,7 +38,7 @@ export function snapshot(state: GameplayState, revision: number, hostId = 'host'
 
 /** Exercises the same synchronous intent / authority wiring as core/App. */
 export async function fixture(
-  specs = [hall], players: RemotePlayerState[] = [], host = true, landmarks = campuses, catalog = defaultProps,
+  specs = [rangeHall], players: RemotePlayerState[] = [], host = true, landmarks = campuses, catalog = defaultProps,
 ) {
   const bus = new EventBus()
   const scene = new Scene()
@@ -47,8 +51,11 @@ export async function fixture(
     peerIds: players.map(p => p.peerId),
   }
   const boxes = new Map<string, Box3>()
+  const scenery = new Map<string, Box3>()
+  if (landmarks.length) scenery.set(hall.id, new Box3().setFromCenterAndSize(new Vector3(...hall.position), new Vector3(...hall.size)))
   const physics = {
     init: vi.fn(), registerStaticTrimesh: vi.fn(), stepPlayer: vi.fn(), teleportPlayer: vi.fn(), step: vi.fn(), dispose: vi.fn(),
+    applyPlayerImpulse: vi.fn(), setDownedMode: vi.fn(), setGhostMode: vi.fn(),
     registerStaticBox: vi.fn<IPhysicsWorld['registerStaticBox']>((id, centre, half) => {
       boxes.set(id, new Box3().setFromCenterAndSize(new Vector3(...centre), new Vector3(...half).multiplyScalar(2)))
     }),
@@ -61,7 +68,7 @@ export async function fixture(
         const distance = -origin[1] / direction[1]
         if (distance <= maxDist) hit = { point: ray.at(distance, new Vector3()).toArray(), distance, normal: [0, 1, 0] }
       }
-      for (const [entityId, box] of boxes) {
+      for (const [entityId, box] of [...scenery, ...boxes]) {
         const point = ray.intersectBox(box, new Vector3())
         if (!point) continue
         const distance = ray.origin.distanceTo(point)
@@ -74,7 +81,7 @@ export async function fixture(
   let mode: CameraMode = 'third-person'
   const sound = {
     unlock: vi.fn(), setMuted: vi.fn(), setVolume: vi.fn(), play: vi.fn(), playCue: vi.fn(),
-    updateListener: vi.fn(), dispose: vi.fn(),
+    updateListener: vi.fn(), setBgmZone: vi.fn(), dispose: vi.fn(),
   }
 
   const context = {
@@ -82,11 +89,17 @@ export async function fixture(
     world: {
       init: vi.fn(), loadInitialChunks: vi.fn(), setTimeOfDay: vi.fn(), setQuality: vi.fn(), update: vi.fn(), dispose: vi.fn(),
       getDestructibleSpecs: () => specs, getLandmarks: () => landmarks, getColliderMeshes: () => [], getPropCatalog: () => catalog,
+      getDestructibleTrees: vi.fn<NonNullable<IWorldSystem['getDestructibleTrees']>>(() => []),
+      getInteriorZones: vi.fn<NonNullable<IWorldSystem['getInteriorZones']>>(() => []),
+      getInteriorAt: vi.fn<NonNullable<IWorldSystem['getInteriorAt']>>(() => null),
+      getSurfaceAt: vi.fn<NonNullable<IWorldSystem['getSurfaceAt']>>(),
+      isInsideDongfanghongBgmQuietZone: vi.fn<NonNullable<IWorldSystem['isInsideDongfanghongBgmQuietZone']>>(),
     },
     avatar: {
       init: vi.fn(), setQuality: vi.fn(), setLocalPreset: vi.fn(), loadCustomVrm: vi.fn(), setLocalMorphProp: vi.fn(),
       getRemoteHitTargets: () => roots, updateLocal: vi.fn(), syncRemotePlayers: vi.fn(), removeRemotePlayer: vi.fn(),
-      getCameraMode: () => mode, setCameraMode: (value: CameraMode) => { mode = value }, dispose: vi.fn(),
+      getCameraMode: () => mode, setCameraMode: (value: CameraMode) => { mode = value },
+      setLocalLifeState: vi.fn(), setLocalViewerGhost: vi.fn(), showSpeechBubble: vi.fn(), dispose: vi.fn(),
     },
     network: {
       init: vi.fn(), setProfile: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), leaveRoom: vi.fn(), update: vi.fn(), dispose: vi.fn(),

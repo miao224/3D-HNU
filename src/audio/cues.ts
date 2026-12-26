@@ -15,6 +15,21 @@ const fallback = {
   'tag-miss': 'ui',
   'round-win': 'round-end',
   restore: 'round-end',
+  'weapon-switch': 'weapon-switch',
+  'c4-tick': 'c4-tick',
+  'debris-shatter': 'debris-shatter',
+  'tree-fall': 'tree-fall',
+  hitmarker: 'hitmarker',
+  'player-hurt': 'player-hurt',
+  'downed-alarm': 'downed-alarm',
+  'sos-call': 'sos-call',
+  'revive-tick': 'revive-tick',
+  'revive-done': 'revive-done',
+  'chat-bubble': 'chat-bubble',
+  'ghost-whoosh': 'ghost-whoosh',
+  'victory-fanfare': 'victory-fanfare',
+  'door-open': 'door-open',
+  'chain-blast': 'chain-blast',
 } as const satisfies Record<string, SoundId>
 
 export type SoundCue = keyof typeof fallback

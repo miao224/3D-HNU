@@ -1,10 +1,11 @@
 import {
-  CircleGeometry, Color, ConeGeometry, EventDispatcher, Float32BufferAttribute, FrontSide, Group,
-  IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, Vector3,
+  BoxGeometry, CircleGeometry, Color, ConeGeometry, Float32BufferAttribute, FrontSide, Group,
+  IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, PlaneGeometry, Vector3,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { inSanctuary } from '../core/Monuments'
-import { protectedBlast, protectedReason } from './BlastRules'
+import { BlastRules } from './BlastRules'
+import type { IEventBus } from '../types/events'
+import { worldLabel } from './WorldLabel'
 import { CameraRig } from '../avatar/CameraRig'
 import type { DemolitionEvent, GameplayContext } from '../types/gameplay'
 import type { DebrisSpawnConfig } from '../types/physics'
@@ -14,8 +15,36 @@ import type { Fragment } from './Architecture'
 import { Effects, ink } from './Effects'
 import { seededRandom, TAU } from './geometry'
 
+// Rapier checks the core monuments on every physics step. It syncs after the
+// gameplay update, so enforce the additional mesh footprints before rendering.
+class SafeShard extends Mesh {
+  private previous?: Vec3
+  private radius = 0
+  private blocked = false
+
+  constructor(geometry: RoundedBoxGeometry, material: MeshLambertMaterial, private readonly rules: BlastRules) {
+    super(geometry, material)
+  }
+
+  release(part: Fragment): void {
+    this.previous = [...part.position]
+    this.radius = Math.hypot(...part.size) / 2
+    this.blocked = false
+  }
+
+  override updateMatrixWorld(force?: boolean): void {
+    if (this.visible && this.previous) {
+      const next = this.position.toArray()
+      this.blocked ||= this.rules.crosses(this.previous, next, this.radius)
+      if (this.blocked) this.visible = false
+      else this.previous = next
+    }
+    super.updateMatrixWorld(force)
+  }
+}
+
 interface Slot {
-  mesh: Mesh
+  mesh: SafeShard
   part: Fragment
   age: number
 }
@@ -32,17 +61,18 @@ export class DebrisPool {
   private readonly geometry = new RoundedBoxGeometry(1, 1, 1, 1, .062)
   private readonly root = new Group()
 
-  constructor(private readonly ctx: GameplayContext, specs: DestructibleTargetSpec[]) {
+  constructor(private readonly ctx: GameplayContext, specs: DestructibleTargetSpec[],
+    private readonly rules = new BlastRules(ctx.world.getLandmarks())) {
     this.root.name = 'architectural-debris'
     ctx.scene.add(this.root)
     for (const spec of specs) {
-      const pieces = prefracture(spec).map(part => {
+      const pieces = prefracture(spec).filter(part => !rules.zone(part.position, Math.hypot(...part.size) / 2)).map(part => {
         let material = this.materials.get(part.color)
         if (!material) {
           material = new MeshLambertMaterial({ color: part.color })
           this.materials.set(part.color, material)
         }
-        const mesh = new Mesh(this.geometry, material)
+        const mesh = new SafeShard(this.geometry, material, rules)
         mesh.name = spec.id + '-' + part.kind
         mesh.receiveShadow = true
         return { mesh, part, age: 0 }
@@ -52,13 +82,14 @@ export class DebrisPool {
   }
 
   spawn(targetId: string, event: DemolitionEvent): void {
-    if (protectedBlast(event.origin, event.weapon, event.radius)) return
+    if (this.rules.impact(event.origin, event.weapon, event.radius)) return
     const pieces = this.pieces.get(targetId)
     if (!pieces?.length) return
     const blast = new Vector3(...event.origin)
     const force = event.weapon === 'shock-grenade' ? 1.8 : 1
     const configs: DebrisSpawnConfig[] = pieces.map(slot => {
       const { part, mesh } = slot
+      mesh.release(part)
       mesh.position.set(...part.position)
       mesh.quaternion.identity()
       mesh.scale.set(...part.size)
@@ -112,9 +143,6 @@ export class DebrisPool {
   }
 }
 
-/** A local event keeps presentation impulses out of replicated damage state. */
-type ShakeEvents = { 'camera-shake': { strength: number } }
-
 /** Long wedges catch the leading edge of the flash in a single draw. */
 function flare(id: string) {
   const random = seededRandom(id)
@@ -151,28 +179,34 @@ function smokeGeometry() {
 }
 
 export class ExplosionVfx extends Effects {
-  readonly impulses = new EventDispatcher<ShakeEvents>()
+  private readonly kick = new Vector3()
   private energy = 0
   private elapsed = 0
   private offset = false
   private readonly reducedMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-  constructor(private readonly context: GameplayContext) {
+  constructor(
+    private readonly context: GameplayContext, private readonly bus?: IEventBus,
+    private readonly rules = new BlastRules(context.world.getLandmarks()),
+  ) {
     super(context.scene, 'demolition-effects')
-    this.impulses.addEventListener('camera-shake', this.shake)
   }
 
-  private readonly shake = ({ strength }: { strength: number }) => {
-    console.log('DEBUGSHAKE',strength,this.reducedMotion); if (!this.reducedMotion) this.energy = Math.min(1, this.energy + strength)
-  }
-
-  spawn(event: DemolitionEvent): void {
+  spawn(event: DemolitionEvent, chain = false): void {
     const { origin, radius, weapon } = event
-    if (protectedBlast(origin, weapon, radius)) { return }
+    if (this.rules.impact(origin, weapon, radius)) return
     const shock = weapon === 'shock-grenade'
-    const distance = this.context.camera.position.distanceTo(new Vector3(...origin))
-    this.impulses.dispatchEvent({ type: 'camera-shake', strength: Math.min(1, radius / (distance + 1)) })
-    this.context.sound.play('explosion', origin)
+    const camera = this.context.camera
+    this.kick.set(...origin).sub(camera.position)
+    const distance = this.kick.length()
+    const intensity = Math.min(1, radius * 1.7 / (distance + 1))
+    this.kick.applyQuaternion(camera.quaternion.clone().invert()).normalize()
+    if (!this.reducedMotion) {
+      this.energy = Math.min(1, this.energy + intensity)
+      this.bus?.emit('camera:shake', { intensity })
+      if (distance < radius * 5 && !this.rules.zone(camera.position.toArray())) this.screenFlash(intensity)
+    }
+    this.context.sound.play(chain ? 'chain-blast' : 'explosion', origin)
     const flash = new Group()
     flash.name = 'cel-flash'
     flash.position.set(...origin)
@@ -194,6 +228,92 @@ export class ExplosionVfx extends Effects {
     this.burst(origin, 'sparks', radius * .66)
     this.smoke(event)
     this.scorch(event)
+    this.rubble(event)
+  }
+
+  private screenFlash(intensity: number): void {
+    const flash = new Mesh(new PlaneGeometry(1, 1), ink(0xffdfaa))
+    flash.name = 'impact-flash'
+    flash.frustumCulled = false
+    flash.renderOrder = 90
+    flash.material.depthTest = false
+    flash.material.fog = false
+    this.animate(flash, .135, t => {
+      const { camera } = this.context
+      const distance = camera.near * 1.4
+      const height = 2.2 * distance * Math.tan(camera.getEffectiveFOV() * Math.PI / 360)
+      flash.position.copy(camera.position)
+      flash.quaternion.copy(camera.quaternion)
+      flash.translateZ(-distance)
+      flash.scale.set(height * camera.aspect, height, 1)
+      flash.material.opacity = .32 * intensity * (1 - t) ** 2
+    })
+  }
+
+  number(at: Vec3, damage: number, combo = 0): void {
+    if (this.rules.zone(at, 1.5)) return
+    const text = combo > 1 ? '−' + damage + '  ×' + combo : '−' + damage
+    const label = worldLabel(text, combo > 1 ? 'combo' : 'damage')
+    this.animate(label, 1.15, t => {
+      label.position.set(at[0], at[1] + 1.1 + 1.9 * t * (2 - t), at[2])
+      label.quaternion.copy(this.context.camera.quaternion)
+      const width = Math.max(1.85, Math.min(4, label.position.distanceTo(this.context.camera.position) * .19))
+      label.scale.setScalar(width * (.92 + .31 * Math.sin(Math.min(1, 4 * t) * Math.PI)))
+      label.material.opacity = Math.min(1, 4 * (1 - t))
+    })
+  }
+
+  /** Quick, bounded spray for every impact. Permanent breaches additionally
+   * release Rapier fragments, while nonlethal hits shed masonry on contact. */
+  rubble(event: DemolitionEvent, target?: DestructibleTargetSpec): void {
+    const { origin, radius } = event
+    if (this.rules.impact(origin, event.weapon, radius)) return
+    const random = seededRandom(event.id + (target?.id ?? 'ground'))
+    const count = target ? Math.max(24, Math.min(42, target.shardCount)) : 18
+    const group = new Group()
+    group.name = target ? 'wall-shatter' : 'ground-rubble'
+    group.position.set(...origin)
+    const pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), count)
+    const dust = new InstancedMesh(new IcosahedronGeometry(1), ink(0xe4cab0, .46), count)
+    pieces.name = 'tumbling-shards'
+    dust.name = 'dust-trails'
+    pieces.frustumCulled = dust.frustumCulled = false
+    group.add(pieces, dust)
+    const color = new Color()
+    const palette = [target?.colorHex ?? '#947168', '#b7aaa0', '#5f5660', target ? '#9d5135' : '#b48c69']
+    const body = new Object3D()
+    const shards = Array.from({ length: count }, (_, i) => {
+      const a = TAU * i / count + random() * .31
+      pieces.setColorAt(i, color.set(palette[i % 4]))
+      return {
+        x: Math.cos(a), z: Math.sin(a), spin: 4 + random() * 14, speed: .3 + random() * .52,
+        scale: (target ? .23 : .12) * (.67 + random()), vy: 3.5 + 6.4 * random(),
+      }
+    })
+    this.animate(group, 1.58, t => {
+      for (const [i, p] of shards.entries()) {
+        for (let trail = 0; trail <= 1; trail++) {
+          const u = Math.max(0, t - trail * .064)
+          const age = u * 1.58
+          const distance = radius * p.speed * u * (2 - u)
+          const y = p.vy * age - 8 * age * age
+          const height = y < 0 ? Math.max(0, -y * .12 - y ** 2 * .03) : y
+          body.position.set(distance * p.x, height + .08, distance * p.z)
+          body.rotation.set(age * p.spin, i * .47 + age * 12, age * 7)
+          const size = p.scale * Math.min(1, (1 - t) * 3.8)
+          if (trail) body.scale.setScalar(size * (1.08 + t * 2))
+          else body.scale.set(size * (i % 4 === 3 ? 2.15 : 1), size * .49, size * (i % 4 === 3 ? .34 : .87))
+          // Keep the entire dust sprite within the validated horizontal disc.
+          const extent = trail ? body.scale.x : body.scale.length() * .5
+          if (distance + extent > radius) body.scale.multiplyScalar(Math.max(0, radius - distance) / extent)
+          body.updateMatrix()
+          const layer = trail ? dust : pieces
+          layer.setMatrixAt(i, body.matrix)
+        }
+      }
+      dust.material.opacity = .49 * (1 - t) ** 2
+      pieces.instanceMatrix.needsUpdate = dust.instanceMatrix.needsUpdate = true
+    })
   }
 
   private smoke({ origin, radius, id }: DemolitionEvent): void {
@@ -228,7 +348,7 @@ export class ExplosionVfx extends Effects {
     const below = this.context.physics.raycast([x, y + .12, z], [0, -1, 0], 32)
     if (!below && y > radius + 1) return
     const ground: Vec3 = below?.point ?? [x, 0, z]
-    if (inSanctuary(ground, radius * .41 + .02)) return
+    if (this.rules.zone(ground, radius * .41 + .02)) return
     const random = seededRandom(id)
     const shape = new CircleGeometry(radius * .41, 38)
     const positions = shape.getAttribute('position')
@@ -247,7 +367,7 @@ export class ExplosionVfx extends Effects {
   }
 
   restore(at: Vec3): void {
-    if (inSanctuary(at, 3.8)) return
+    if (this.rules.zone(at, 3.8)) return
     this.burst(at, 'stars', 2.2)
     this.ring(at, 3.8, 0x79ffdc, .81)
   }
@@ -260,8 +380,10 @@ export class ExplosionVfx extends Effects {
     if (this.energy === 0 && !this.offset) return
     const { camera } = this.context
     this.offset = this.energy > 0
-    const strength = this.energy ** 2 * .018
-    CameraRig.setLensOffset(camera, Math.sin(this.elapsed * 97) * strength, Math.cos(this.elapsed * 74) * strength)
+    const strength = this.energy ** 2 * .028
+    CameraRig.setLensOffset(camera,
+      (Math.sin(this.elapsed * 97) - this.kick.x * 1.3) * strength,
+      (Math.cos(this.elapsed * 74) - this.kick.y - .42) * strength)
   }
 
   override clear(): void {
@@ -271,8 +393,4 @@ export class ExplosionVfx extends Effects {
     this.offset = false
   }
 
-  override dispose(): void {
-    this.impulses.removeEventListener('camera-shake', this.shake)
-    super.dispose()
-  }
 }

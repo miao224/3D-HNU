@@ -1,6 +1,6 @@
-import { Vector3 } from 'three'
-import type { PerspectiveCamera } from 'three'
-import type { IEventBus } from '../types/events'
+import { Vector3, type PerspectiveCamera } from 'three'
+import { BgmSynthesizer, type BgmZone } from './BgmSynthesizer'
+import type { IEventBus, Unsubscribe } from '../types/events'
 import type { ISoundEngine, SoundId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
 import type { SoundCue } from './cues'
@@ -13,7 +13,7 @@ type Layer = [
 
 // Oscillator sweeps and filtered air share the same envelope. No samples or
 // per-frame synthesis on the main thread. Frequencies for noise drive its filter.
-const effects: Record<SoundCue, Layer[]> = {
+const effects = {
   'ui-click': [['sine', 780, 1140, .068, .13], ['triangle', 1760, 1480, .048, .042, .024]],
   'c4-place': [['noise', 2600, 520, .08, .48], ['triangle', 380, 122, .086, .17], ['sine', 910, 1320, .07, .085, .05]],
   'c4-beep': [['sine', 1340, 1340, .074, .095], ['triangle', 2680, 2560, .048, .02]],
@@ -25,9 +25,9 @@ const effects: Record<SoundCue, Layer[]> = {
   'tag-miss': [['sawtooth', 149, 84, .17, .06], ['sine', 205, 116, .19, .135]],
   'round-win': [['triangle', 410, 820, .32, .14], ['sine', 1230, 1230, .59, .14, .095], ['sine', 1640, 1640, .78, .092, .15]],
   restore: [['noise', 440, 3900, .53, .28, 0, .2], ['sine', 490, 980, .42, .14], ['sine', 1960, 1962, .91, .085, .14], ['sine', 1470, 1470, .86, .11, .17]],
-}
+} satisfies Partial<Record<SoundCue, Layer[]>>
 
-const sounds: Partial<Record<SoundId, Layer[]>> = {
+const sounds: Record<SoundId, Layer[]> = {
   ui: effects['ui-click'],
   footstep: [['noise', 1090, 290, .107, .28], ['triangle', 131, 61, .103, .105]],
   jump: [['noise', 640, 2270, .18, .15], ['sine', 245, 527, .235, .12]],
@@ -36,31 +36,82 @@ const sounds: Partial<Record<SoundId, Layer[]>> = {
   tag: effects['tag-hit'],
   fuse: effects['c4-beep'],
   launch: effects['rpg-fire'],
+  'footstep-stone': [['noise', 1640, 410, .105, .32], ['triangle', 144, 62, .09, .11]],
+  'footstep-grass': [['noise', 920, 280, .12, .27], ['noise', 4200, 1200, .17, .13, .036], ['triangle', 112, 58, .11, .08]],
+  'footstep-indoor': [['noise', 2060, 760, .09, .24], ['sine', 198, 94, .08, .093], ['noise', 1840, 510, .13, .081, .061]],
+  'weapon-switch': [['sine', 420, 760, .09, .1], ['triangle', 900, 1220, .075, .07, .03]],
+  'c4-tick': [['sine', 1340, 1220, .055, .08], ['triangle', 2680, 2450, .04, .018, .018]],
+  'debris-shatter': [
+    ['noise', 3400, 420, .24, .4], ['noise', 1500, 260, .32, .28, .04],
+    ['triangle', 830, 420, .075, .092, .115], ['noise', 4900, 1200, .085, .18, .18],
+    ['noise', 3800, 900, .093, .16, .32], ['triangle', 650, 310, .083, .06, .37],
+  ],
+  'tree-fall': [
+    ['noise', 1900, 310, .138, .53], ['triangle', 325, 121, .15, .17, .018],
+    ['noise', 2400, 280, .092, .35, .114], ['noise', 5000, 600, .78, .42, .09, .24],
+    ['sine', 88, 31, .5, .42, .76], ['noise', 940, 118, .55, .44, .77],
+  ],
+  hitmarker: [['sine', 1850, 1650, .055, .17], ['triangle', 3100, 2820, .06, .12, .025]],
+  'player-hurt': [['noise', 720, 190, .19, .3], ['sine', 124, 52, .22, .18]],
+  'downed-alarm': [['sine', 660, 480, .27, .15], ['sine', 660, 480, .27, .15, .34]],
+  'sos-call': [['triangle', 660, 1320, .2, .12], ['sine', 1320, 990, .32, .1, .17]],
+  'revive-tick': [['sine', 620, 780, .08, .07]],
+  'revive-done': [['triangle', 660, 1320, .24, .14], ['sine', 1320, 1760, .38, .1, .09]],
+  'chat-bubble': [['sine', 820, 1340, .12, .12], ['triangle', 1750, 2130, .11, .08, .04]],
+  'ghost-whoosh': [['noise', 680, 1800, .5, .2], ['sine', 245, 390, .48, .1]],
+  'victory-fanfare': [
+    ['triangle', 349, 349, .42, .15, 0, .022], ['triangle', 440, 440, .39, .14, .13, .021],
+    ['triangle', 523, 523, .46, .16, .26, .022], ['triangle', 698, 698, .98, .17, .43, .034],
+    ['sine', 349, 349, 1.1, .115, .43, .045], ['sine', 880, 880, .95, .093, .53],
+    ['sine', 1046, 1046, 1.2, .072, .66], ['sine', 1397, 1397, 1.34, .07, .85],
+  ],
+  'door-open': [['noise', 980, 220, .25, .14], ['sine', 220, 400, .22, .08]],
+  'chain-blast': [
+    ['sine', 55, 24, .82, .52], ['noise', 4200, 240, .64, .68, .04], ['noise', 1900, 320, .3, .3, .2],
+    ['sine', 114, 38, .58, .28, .153], ['noise', 740, 180, .8, .65, .162],
+  ],
   explosion: [
     ['noise', 5300, 310, .255, .73], ['sine', 176, 32, .49, .47],
-    ['noise', 640, 88, .98, .94, .036, .028], ['triangle', 87, 25, .85, .28, .041],
-    ['noise', 2280, 440, .31, .22, .19],
+    ['noise', 640, 88, .98, .94, .036, .028], ['sine', 55, 24, .85, .43, .021],
+    ['noise', 2280, 440, .31, .22, .19], ['noise', 4400, 980, .079, .21, .294],
+    ['noise', 3900, 810, .121, .18, .387],
   ],
   'round-start': [['sine', 504, 1008, .18, .15], ['triangle', 1250, 1250, .42, .095, .112]],
   'round-end': effects['round-win'],
 }
 
-const recipes = { ...sounds, ...effects }
+const recipes: Record<SoundId | SoundCue, Layer[]> = { ...sounds, ...effects }
 const MAX_LAYERS = 48
 
 export class SoundEngine implements ISoundEngine {
   private context?: AudioContext
   private master?: GainNode
+  private compressor?: DynamicsCompressorNode
   private noise?: AudioBuffer
   private readonly active = new Set<AudioScheduledSourceNode>()
   private readonly position = new Vector3()
   private readonly forward = new Vector3()
   private readonly up = new Vector3()
-  private volume = .7
+  private volume = 1
+  private bgmVolume = .35
+  private sfxVolume = 1
+  private readonly listeners: Unsubscribe[] = []
+  private readonly bgm = new BgmSynthesizer()
+  private unlocking = false
   private muted = false
   private disposed = false
 
-  constructor(_bus?: IEventBus) {
+  constructor(bus?: IEventBus) {
+    if (bus) this.listeners.push(
+      bus.on('audio:bgm-zone', zone => this.setBgmZone(zone)),
+      bus.on('audio:bgm-volume', value => this.setBgmVolume(value)),
+      bus.on('audio:sfx-volume', value => this.setSfxVolume(value)),
+      bus.on('ui:settings', patch => {
+        if (patch.bgmVolume !== undefined) this.setBgmVolume(patch.bgmVolume)
+        if (patch.sfxVolume !== undefined) this.setSfxVolume(patch.sfxVolume)
+      }),
+      bus.on('chat:bubble', message => { if (!message.system && message.channel !== 'sos') this.play('chat-bubble') }),
+    )
     // Core also calls unlock. It is safe to repeat, including after a mobile
     // interruption. Never construct an AudioContext from a pre-gesture play().
     if (typeof window === 'undefined') return
@@ -74,6 +125,8 @@ export class SoundEngine implements ISoundEngine {
 
   async unlock(): Promise<void> {
     if (this.disposed || typeof window === 'undefined') return
+    if (this.unlocking) return
+    this.unlocking = true
     try {
       if (!this.context || this.context.state === 'closed') {
         const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
@@ -81,11 +134,26 @@ export class SoundEngine implements ISoundEngine {
         const ctx = new Audio()
         try {
           const master = ctx.createGain()
-          master.gain.value = this.muted ? 0 : this.volume
-          master.connect(ctx.destination)
+          master.gain.value = this.muted ? 0 : this.volume * this.sfxVolume
+          // Keep simultaneous crate detonations from clipping on mobile.
+          const limiter = ctx.createDynamicsCompressor?.()
+          if (limiter) {
+            limiter.threshold.value = -8
+            limiter.knee.value = 7
+            limiter.ratio.value = 8
+            limiter.attack.value = .003
+            limiter.release.value = .17
+            master.connect(limiter)
+            limiter.connect(ctx.destination)
+          } else master.connect(ctx.destination)
+          this.compressor = limiter
           this.context = ctx
           this.master = master
           this.noise = undefined
+          // BGM shares this destination context once it is unlocked through
+          // the same user gesture. The synthesizer remains headless-safe.
+          this.bgm.attach(ctx)
+          this.syncGain()
         } catch {
           await ctx.close()
           return
@@ -95,7 +163,7 @@ export class SoundEngine implements ISoundEngine {
     } catch {
       // Autoplay policies and privacy modes can deny Web Audio. A subsequent
       // gesture retries without interrupting the rest of the game.
-    }
+    } finally { this.unlocking = false }
   }
 
   setMuted(muted: boolean): void {
@@ -108,8 +176,26 @@ export class SoundEngine implements ISoundEngine {
     this.syncGain()
   }
 
+  setSfxVolume(volume: number): void {
+    this.sfxVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0
+    this.syncGain()
+  }
+
+  setBgmVolume(volume: number): void {
+    this.bgmVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0
+    this.bgm.setBgmVolume(this.bgmVolume * this.volume)
+  }
+
+  setBgmZone(zone: BgmZone): void {
+    this.bgm.setBgmZone(zone)
+  }
+
+  update(dt = 0): void { this.bgm.update(dt) }
+
   private syncGain(): void {
-    if (this.master) this.master.gain.value = this.muted ? 0 : this.volume
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.volume * this.sfxVolume
+    this.bgm.setBgmVolume(this.bgmVolume * this.volume)
+    this.bgm.setMuted(this.muted)
   }
 
   playCue(cue: SoundCue, at?: Vec3): void {
@@ -119,19 +205,23 @@ export class SoundEngine implements ISoundEngine {
   play(id: SoundId | SoundCue, at?: Vec3): void {
     const ctx = this.context
     const master = this.master
-    if (!ctx || !master || ctx.state !== 'running' || this.muted || this.volume === 0) return
+    if (!ctx || !master || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume) return
     const layers = recipes[id]
-    if (!layers || this.active.size + layers.length > MAX_LAYERS) return
+    const step = id.startsWith('footstep')
+    // Keep enough headroom for short footsteps and UI feedback during a chain.
+    if (!layers || this.active.size + layers.length > MAX_LAYERS - (layers.length > 4 ? 5 : 0)) return
     try {
       const out = at && typeof ctx.createPanner === 'function' ? this.panner(ctx, master, at) : master
       const now = ctx.currentTime
+      const pitch = step ? .93 + Math.random() * .14 : 1
+      const gainVariation = step ? .91 + Math.random() * .18 : 1
       let remaining = layers.length
       for (const [wave, from, to, duration, level, delay = 0, attack = .005] of layers) {
         const start = now + delay
         const end = start + duration
         const gain = ctx.createGain()
         gain.gain.setValueAtTime(0, start)
-        gain.gain.linearRampToValueAtTime(level, start + attack)
+        gain.gain.linearRampToValueAtTime(level * gainVariation, start + attack)
         gain.gain.exponentialRampToValueAtTime(.0001, end)
         gain.connect(out)
 
@@ -158,8 +248,8 @@ export class SoundEngine implements ISoundEngine {
           source = oscillator
           frequency = oscillator.frequency
         }
-        frequency.setValueAtTime(from, start)
-        frequency.exponentialRampToValueAtTime(to, end)
+        frequency.setValueAtTime(from * pitch, start)
+        frequency.exponentialRampToValueAtTime(to * pitch, end)
         source.connect(filter ?? gain)
         source.onended = () => {
           this.active.delete(source)
@@ -168,7 +258,8 @@ export class SoundEngine implements ISoundEngine {
           gain.disconnect()
           if (--remaining === 0 && out !== master) out.disconnect()
         }
-        source.start(start)
+        if (step && wave === 'noise') (source as AudioBufferSourceNode).start(start, Math.random() * .6)
+        else source.start(start)
         source.stop(end + .005)
         this.active.add(source)
       }
@@ -217,6 +308,8 @@ export class SoundEngine implements ISoundEngine {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    for (const off of this.listeners) off()
+    this.listeners.length = 0
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.onGesture)
       window.removeEventListener('keydown', this.onGesture)
@@ -226,10 +319,13 @@ export class SoundEngine implements ISoundEngine {
       source.disconnect()
     }
     this.active.clear()
+    this.bgm.dispose()
     this.master?.disconnect()
+    this.compressor?.disconnect()
     try { void this.context?.close().catch(() => {}) } catch { /* already closed */ }
     this.context = undefined
     this.master = undefined
+    this.compressor = undefined
     this.noise = undefined
   }
 }

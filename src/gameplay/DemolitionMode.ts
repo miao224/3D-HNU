@@ -1,12 +1,17 @@
 import type { Mesh } from 'three'
-import type { IEventBus } from '../types/events'
+import type { AvatarPoseState } from '../types/avatar'
+import type { RoomStateSnapshot } from '../types/network'
+import type { IEventBus, Unsubscribe } from '../types/events'
 import type {
   BuildingDamageState, DemolitionEvent, GameplayAction, GameplayContext, WeaponId,
 } from '../types/gameplay'
 import type { DestructibleTargetSpec, Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
-import { MONUMENT_NOTICE } from '../core/Monuments'
-import { allowedTarget, blast, protectedBlast, protectedReason } from './BlastRules'
+import { blast, BlastRules, protectionNotice } from './BlastRules'
+import { DemolitionPvp } from './DemolitionPvp'
+import { DestructibleTrees } from './DestructibleTrees'
+import { TrajectoryPreview } from './TrajectoryPreview'
+import { cameraRay } from './Scanner'
 import { Architecture } from './Architecture'
 import { DebrisPool, ExplosionVfx } from './ExplosionVfx'
 import { Weapons } from './Weapons'
@@ -37,6 +42,12 @@ export class DemolitionMode {
   private readonly debris: DebrisPool
   private readonly vfx: ExplosionVfx
   private readonly weapons: Weapons
+  private readonly rules: BlastRules
+  private readonly offCollider: Unsubscribe
+  private readonly trees: DestructibleTrees
+  private readonly preview: TrajectoryPreview
+  readonly pvp: DemolitionPvp
+  private readonly chain: { origin: Vec3; actorId: string; at: number }[] = []
   private readonly seen = new Set<string>()
   private readonly pending = new Map<string, number>()
   private readonly recent: { event: DemolitionEvent; time: number }[] = []
@@ -48,11 +59,36 @@ export class DemolitionMode {
     private readonly bus: IEventBus,
     private readonly changed: () => void,
   ) {
-    const specs = ctx.world.getDestructibleSpecs().filter(allowedTarget)
-    this.debris = new DebrisPool(ctx, specs)
-    this.vfx = new ExplosionVfx(ctx)
+    const raw = ctx.world.getDestructibleSpecs()
+    this.rules = new BlastRules(ctx.world.getLandmarks(), raw)
+    for (const mesh of ctx.world.getColliderMeshes()) this.rules.protectMesh(mesh)
+    // Retain the protection even when streaming unloads its collider.
+    const specs = raw.filter(spec => this.rules.allowed(spec))
+    this.debris = new DebrisPool(ctx, specs, this.rules)
+    this.vfx = new ExplosionVfx(ctx, bus, this.rules)
+    this.trees = new DestructibleTrees(ctx, this.rules)
+    this.preview = new TrajectoryPreview(ctx, this.rules)
     this.weapons = new Weapons(ctx, bus, (where, weapon, actor) => {
       if (ctx.network.getSession().isHost) this.explode(where, weapon, actor)
+    }, this.rules)
+    this.pvp = new DemolitionPvp(ctx, bus, changed, this.rules, {
+      fire: (actor, aim) => this.weapons.fire({ type: 'fire', weapon: 'shock-grenade', ...aim }, actor),
+      targets: () => Array.from(this.targets.values()).filter(t => t.hp > 0).map(t => t.spec.position),
+      number: (at, damage) => this.vfx.number(at, damage),
+      stopWeapons: () => this.cancelPending(),
+    })
+    this.offCollider = bus.on('world:collider-added', ({ id, mesh }) => {
+      if (!this.rules.protectMesh(mesh, id)) return
+      // Refresh queued paths and previously safe geometry when a heritage
+      // collider appears while an earlier launch is still in flight.
+      this.clearTransients()
+      this.trees.pruneProtected()
+      for (const [key, target] of this.targets) {
+        if (this.rules.allowed(target.spec)) continue
+        if (target.hp > 0) this.ctx.physics.removeStaticBody(key)
+        target.model.dispose()
+        this.targets.delete(key)
+      }
     })
     try {
       for (const spec of specs) {
@@ -82,10 +118,25 @@ export class DemolitionMode {
 
   getDebrisMeshes(): Mesh[] { return this.debris.meshes }
 
+  get toppledTreeIds(): string[] { return this.trees.toppledIds }
+  hydrateTrees(ids: string[]): void { this.trees.hydrate(ids) }
+
   handleAction(action: GameplayAction, actorId: string): void {
+    const session = this.ctx.network.getSession()
+    if (action.type === 'brawl-start') {
+      if (!session.isHost || actorId !== session.localId || this.pvp.active) return
+      this.resetCampus(false)
+      this.pvp.start(action.durationSec, action.botsCount)
+      return
+    }
+    if (action.type === 'reset-damage') {
+      if (actorId === session.localId) this.restore()
+      return
+    }
+    this.pvp.handleAction(action, actorId)
+    if (!this.pvp.canFire(actorId)) return
     if (action.type === 'fire') this.weapons.fire(action, actorId)
     if (action.type === 'detonate') this.weapons.detonate(actorId)
-    if (action.type === 'reset-damage' && this.ctx.network.getSession().isHost) this.restore()
   }
 
   private setHealth(target: Target, hp: number): void {
@@ -101,26 +152,39 @@ export class DemolitionMode {
     target.hp = hp
   }
 
-  private explode(origin: Vec3, weapon: WeaponId, actorId: string): void {
-    if (protectedBlast(origin, weapon)) { return }
+  private explode(origin: Vec3, weapon: WeaponId, actorId: string, chainAt?: number): void {
+    if (this.pvp.phase === 'victory' || this.rules.impact(origin, weapon)) return
     const timestamp = Date.now()
-    const { power, radius } = blast[weapon]
-    const id = timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
+    const chain = chainAt !== undefined
+    const { radius } = blast[weapon]
+    const power = chain ? 185 : blast[weapon].power
+    const id = (chain ? 'chain-' : '') + timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
     const event: DemolitionEvent = { id, timestamp, origin, weapon, actorId, radius, power }
     this.remember(id)
-    let dirty = false
+    let destroyed = 0, totalDamage = 0, stagger = 0
     for (const target of this.targets.values()) {
       if (target.hp <= 0) continue
-      const distance = surfaceDistance(target.spec, origin)
+      const { spec } = target
+      const distance = surfaceDistance(spec, origin)
       if (distance >= radius) continue
-      const loss = Math.max(1, Math.round(power * (1 - (distance / radius) ** 2)))
-      this.setHealth(target, Math.max(0, target.hp - loss))
-      if (target.hp === 0) this.debris.spawn(target.spec.id, event)
-      dirty = true
+      const loss = spec.explosiveChain ? target.hp : Math.min(target.hp, Math.max(1, Math.round(power * (1 - (distance / radius) ** 2))))
+      this.setHealth(target, target.hp - loss)
+      totalDamage += loss
+      if (target.hp === 0) {
+        destroyed++
+        this.debris.spawn(spec.id, event)
+        if (spec.explosiveChain && !this.rules.impact(spec.position, 'shock-grenade')) {
+          this.chain.push({ actorId, origin: [...spec.position], at: (chainAt ?? this.elapsed) + .22 * ++stagger })
+        }
+      } else if (spec.kind === 'wall' || spec.kind === 'structure') this.vfx.rubble(event, spec)
     }
-    this.vfx.spawn(event)
+    const trees = this.trees.blast(event)
+    this.vfx.spawn(event, chain)
+    if (totalDamage > 0) this.ctx.sound.play('debris-shatter', origin)
     this.bus.emit('gameplay:demolition', event)
-    if (dirty) this.changed()
+    this.pvp.blast(event, destroyed, trees, chain)
+    if (totalDamage > 0) this.vfx.number(origin, totalDamage, this.pvp.combo)
+    if (totalDamage || trees || chain || this.pvp.phase !== 'sandbox') this.changed()
   }
 
   private remember(id: string): void {
@@ -129,13 +193,19 @@ export class DemolitionMode {
   }
 
   applyRemoteDemolitionEvent(event: DemolitionEvent): void {
-    if (this.seen.has(event.id) || !Number.isFinite(event.radius) || event.radius <= 0 || !event.origin.every(Number.isFinite)) return
+    if (this.ctx.network.getSession().isHost || this.pvp.phase === 'victory' || typeof event.id !== 'string' ||
+      this.seen.has(event.id) || !Number.isFinite(event.radius) || event.radius <= 0 ||
+      event.radius > blast['shock-grenade'].radius || !Number.isFinite(event.power)) return
     this.remember(event.id)
-    if (protectedBlast(event.origin, event.weapon, event.radius)) {
-      this.bus.emit('ui:toast', { text: protectedReason(event.origin, event.weapon, event.radius) === 'mountain' ? '岳麓山安息着革命先烈，属于受保护区域，禁止爆破' : protectedReason(event.origin, event.weapon, event.radius) ? '该建筑为湖南大学红色历史建筑/重点文保地标，禁止爆破' : MONUMENT_NOTICE, level: 'info' })
+    const blocked = this.rules.impact(event.origin, event.weapon, event.radius)
+    if (blocked) {
+      this.bus.emit('ui:toast', { text: protectionNotice(blocked), level: 'info' })
       return
     }
-    this.vfx.spawn(event)
+    if (event.radius < blast[event.weapon].radius) return
+    this.trees.blast(event)
+    this.vfx.spawn(event, event.id.startsWith('chain-'))
+    this.pvp.blast(event)
     this.lastEffect = this.elapsed
     this.recent.push({ event, time: this.elapsed })
     if (this.recent.length > 32) this.recent.shift()
@@ -147,7 +217,16 @@ export class DemolitionMode {
     }
   }
 
-  hydrateBuildingDamage(record: Record<string, BuildingDamageState>, initial = false): void {
+  applySnapshot(snapshot: RoomStateSnapshot, initial: boolean): void {
+    const match = snapshot.demolitionMatch
+    const restart = match?.phase === 'brawl-active' && !this.pvp.active
+    if (restart) this.resetCampus(false)
+    this.hydrateBuildingDamage(snapshot.demolitionDamage, initial || restart, !match)
+    if (snapshot.toppledTreeIds) this.trees.hydrate(snapshot.toppledTreeIds)
+    if (match) this.pvp.hydrate(match)
+  }
+
+  hydrateBuildingDamage(record: Record<string, BuildingDamageState>, initial = false, legacy = true): void {
     // Preserve authoritative records even if this client lacks a campus
     // chunk. Promoting it to host must not silently erase those buildings.
     this.unloaded.clear()
@@ -166,17 +245,22 @@ export class DemolitionMode {
       if (hp !== target.spec.maxHp) intact = false
       values.push([target, hp])
     }
-    const reset = intact && values.length === this.targets.size &&
+    const reset = legacy && intact && values.length === this.targets.size &&
       (repaired || this.weapons.busy || this.elapsed - this.lastEffect < 22 || this.debris.meshes.length > 0)
     if (reset) {
-      this.restore(false, !initial)
+      this.resetCampus(!initial)
       return
     }
     if (repaired) this.clearTransients()
     for (const [target, hp] of values) {
       if (target.hp === hp) continue
       this.setHealth(target, hp)
-      if (hp > 0 || initial) continue
+      if (initial) continue
+      if (hp > 0) {
+        const event = this.recent.slice().reverse().find(({ event }) => surfaceDistance(target.spec, event.origin) < event.radius)?.event
+        if (event && (target.spec.kind === 'wall' || target.spec.kind === 'structure')) this.vfx.rubble(event, target.spec)
+        continue
+      }
       const { spec } = target
       const event = this.recent.slice().reverse().find(({ event }) => surfaceDistance(spec, event.origin) < event.radius)?.event
       if (event) this.debris.spawn(spec.id, event)
@@ -185,7 +269,7 @@ export class DemolitionMode {
   }
 
   private clearTransients(): void {
-    this.weapons.clear()
+    this.cancelPending()
     this.debris.clear()
     this.vfx.clear()
     this.lastEffect = -Infinity
@@ -193,16 +277,26 @@ export class DemolitionMode {
     this.recent.length = 0
   }
 
-  restore(announce = true, presentation = true): void {
+  restore(): void {
+    const session = this.ctx.network.getSession()
+    if (!session.isHost || session.status !== 'offline' || session.roomCode || session.peerIds.length) return
+    this.resetCampus(true)
+    this.changed()
+  }
+
+  private resetCampus(presentation: boolean): void {
     this.clearTransients()
+    this.trees.restore(presentation)
+    this.pvp.resetCampusStats()
     for (const state of this.unloaded.values()) {
       state.hp = state.maxHp
       state.destroyed = false
     }
     for (const target of this.targets.values()) {
-      if (target.hp > 0) this.attach(target)
+      const damaged = target.hp !== target.spec.maxHp
       this.setHealth(target, target.spec.maxHp)
-      if (presentation) {
+      target.model.restore(presentation && damaged)
+      if (presentation && damaged) {
         const [x, y, z] = target.spec.position
         this.vfx.restore([x, y + target.spec.size[1] * .43, z])
       }
@@ -211,30 +305,55 @@ export class DemolitionMode {
       playCue(this.ctx.sound, 'restore')
       this.bus.emit('ui:toast', { text: '校园已复原', level: 'success' })
     }
-    if (announce) this.changed()
   }
 
-  removeActor(id: string): void { this.weapons.removeActor(id) }
+  removeActor(id: string): void {
+    this.weapons.removeActor(id)
+    this.pvp.removeActor(id)
+  }
 
-  cancelPending(): void { this.weapons.clear() }
+  cancelPending(): void {
+    this.weapons.clear()
+    this.chain.length = 0
+    this.preview.hide()
+  }
 
-  update(dt: number): void {
+  update(dt: number, localPose?: AvatarPoseState, weapon: WeaponId = 'c4'): void {
+    if (localPose) this.pvp.setPose(localPose)
     this.elapsed += dt
     this.vfx.update(dt)
     this.debris.update(dt)
+    this.trees.update(dt)
+    this.pvp.update(dt)
+    while (this.chain.length && this.ctx.network.getSession().isHost) {
+      this.chain.sort((a, b) => a.at - b.at)
+      if (this.chain[0].at > this.elapsed + 1e-7) break
+      const { origin, actorId, at } = this.chain.shift()!
+      this.explode(origin, 'shock-grenade', actorId, at)
+    }
     this.weapons.update(dt)
-    for (const { hp, model } of this.targets.values()) if (hp > 0) model.update(this.ctx.camera)
+    if (localPose) {
+      this.pvp.setPose(localPose)
+      if (this.pvp.canFire(this.ctx.network.getSession().localId)) this.preview.update(dt, cameraRay(this.ctx, localPose), weapon)
+      else this.preview.hide()
+    }
+    for (const { hp, model } of this.targets.values()) if (hp > 0) model.update(this.ctx.camera, dt)
     while (this.recent.length && this.recent[0].time + 1.5 < this.elapsed) this.recent.shift()
     for (const [id, time] of this.pending) if (time + 1.5 < this.elapsed) this.pending.delete(id)
   }
 
   dispose(): void {
+    this.offCollider()
     for (const [id, { model, hp }] of this.targets) {
       if (hp > 0) this.ctx.physics.removeStaticBody(id)
       model.dispose()
     }
     this.targets.clear()
     this.unloaded.clear()
+    this.chain.length = 0
+    this.preview.dispose()
+    this.trees.dispose()
+    this.pvp.dispose()
     this.debris.dispose()
     this.weapons.dispose()
     this.vfx.dispose()
