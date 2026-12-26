@@ -1,13 +1,9 @@
 import type { IEventBus } from '../types/events'
 import type { ISoundEngine } from '../types/gameplay'
+import { SoundEngine } from './SoundEngine'
 
-export function createSoundEngine(_bus: IEventBus): ISoundEngine {
-  return {
-    async unlock() {},
-    setMuted() {},
-    setVolume() {},
-    play() {},
-    updateListener() {},
-    dispose() {},
-  }
+export { SoundEngine }
+
+export function createSoundEngine(bus: IEventBus): ISoundEngine {
+  return new SoundEngine(bus)
 }
