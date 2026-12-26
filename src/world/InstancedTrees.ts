@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, Color, ConeGeometry, Euler, Group, InstancedMesh, Material,
+  BufferGeometry, Color, ConeGeometry, Euler, Float32BufferAttribute, Group, InstancedMesh, Material,
   Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3,
 } from 'three'
 import type { Scene } from 'three'
@@ -16,6 +16,74 @@ interface TreeSlot {
 }
 
 const ZERO_MATRIX = new Matrix4().makeScale(0, 0, 0)
+
+const SPECIES_PALETTE: Record<string, { bark: number; base: number; top: number }> = {
+  camphor:   { bark: 0x6e4b32, base: 0x246233, top: 0x52a644 },
+  courtyard: { bark: 0x765238, base: 0x2d6e36, top: 0x67b34a },
+  ginkgo:    { bark: 0x785c42, base: 0xb69c28, top: 0xedd14a },
+  willow:    { bark: 0x6b5139, base: 0x2f7a49, top: 0x66bd6a },
+}
+
+/**
+ * Safely dequantize Meshopt/KHR_mesh_quantization Int16/Uint16 interleaved vertex buffers
+ * into clean Float32 world-scale metre geometry, and paint rich bark-vs-canopy vertex colors.
+ * (Calling BufferGeometry.applyMatrix4 directly on normalized Int16 buffers clamps vertices to [-1, 1]!)
+ */
+function dequantizeTreeGeometry(node: Mesh, protoId: string, trunkHeight: number): BufferGeometry {
+  const src = node.geometry
+  const posAttr = src.getAttribute('position')
+  const count = posAttr.count
+  const positions = new Float32Array(count * 3)
+  const v = new Vector3()
+  let minY = Infinity
+  let maxY = -Infinity
+  for (let i = 0; i < count; i++) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(node.matrixWorld)
+    positions[i * 3] = v.x
+    positions[i * 3 + 1] = v.y
+    positions[i * 3 + 2] = v.z
+    if (v.y < minY) minY = v.y
+    if (v.y > maxY) maxY = v.y
+  }
+
+  const palette = SPECIES_PALETTE[protoId] ?? SPECIES_PALETTE.camphor
+  const barkCol = new Color(palette.bark)
+  const baseCol = new Color(palette.base)
+  const topCol = new Color(palette.top)
+  const tmp = new Color()
+  const colors = new Float32Array(count * 3)
+  const canopyStart = Math.max(minY + 1.2, trunkHeight * 0.88)
+  const canopySpan = Math.max(0.5, maxY - canopyStart)
+
+  for (let i = 0; i < count; i++) {
+    const x = positions[i * 3]
+    const y = positions[i * 3 + 1]
+    const z = positions[i * 3 + 2]
+    const radial = Math.hypot(x, z)
+    const isTrunk = y < canopyStart && radial < 0.85
+    if (isTrunk) {
+      const shade = 0.82 + 0.22 * Math.max(0, Math.min(1, (y - minY) / Math.max(0.5, canopyStart - minY)))
+      tmp.copy(barkCol).multiplyScalar(shade)
+    } else {
+      const h = Math.max(0, Math.min(1, (y - canopyStart) / canopySpan))
+      tmp.copy(baseCol).lerp(topCol, Math.pow(h, 0.85))
+    }
+    colors[i * 3] = tmp.r
+    colors[i * 3 + 1] = tmp.g
+    colors[i * 3 + 2] = tmp.b
+  }
+
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  if (src.index) {
+    geo.setIndex(src.index.clone())
+  }
+  geo.computeVertexNormals()
+  geo.computeBoundingBox()
+  geo.computeBoundingSphere()
+  return geo
+}
 
 function createFallbackTreeGeometry(): { geometry: BufferGeometry; material: MeshStandardMaterial } {
   const geometry = new ConeGeometry(3.2, 8.8, 7)
@@ -91,14 +159,13 @@ export class InstancedTrees {
           loaded.scene.updateMatrixWorld(true)
           loaded.scene.traverse(node => {
             if (geometry || !(node instanceof Mesh)) return
-            const geo = node.geometry.clone()
-            geo.applyMatrix4(node.matrixWorld)
-            const srcMat = Array.isArray(node.material) ? node.material[0] : node.material
-            const mat = srcMat.clone()
-            if (mat instanceof MeshStandardMaterial) {
-              mat.roughness = Math.max(mat.roughness, 0.78)
-              mat.vertexColors = Boolean(geo.getAttribute('color'))
-            }
+            const geo = dequantizeTreeGeometry(node, protoId, spec.trunkHeight)
+            const mat = new MeshStandardMaterial({
+              color: 0xffffff,
+              roughness: 0.84,
+              metalness: 0.0,
+              vertexColors: true,
+            })
             geometry = geo
             material = mat
           })
@@ -133,7 +200,13 @@ export class InstancedTrees {
         scaleVec.set(s, s, s)
         const baseMatrix = new Matrix4().compose(pos, quat, scaleVec)
         instanced.setMatrixAt(i, baseMatrix)
-        if (!hasVertexColors) {
+        if (hasVertexColors) {
+          // Subtle natural per-tree brightness/warmth variation without muddying brown trunks
+          const hash = ((i * 2654435761) >>> 0) % 100 / 100
+          const shade = 0.88 + hash * 0.22
+          tint.setRGB(shade, shade * (0.97 + (hash * 0.06)), shade * (0.94 + (1 - hash) * 0.08))
+          instanced.setColorAt(i, tint)
+        } else {
           instanced.setColorAt(i, tint.set(tree.colorHex))
         }
         this.slots.set(tree.id, { mesh: instanced, index: i, baseMatrix, visible: true })

@@ -19,7 +19,7 @@ const browser = await chromium.launch({
 })
 const viewport = { width: 1200, height: 690 }
 const errors = []
-const chunks = ['chunk_dongfanghong.glb', 'chunk_yuelu_gate.glb', 'chunk_south_landmarks.glb']
+const chunks = ['chunk_core_plaza.glb', 'chunk_yuelu_academy.glb', 'chunk_peach_lake_east.glb', 'chunk_south_engineering.glb']
 
 function monitor(page) {
   page.setDefaultTimeout(30000)

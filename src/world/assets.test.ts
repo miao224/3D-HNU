@@ -152,6 +152,13 @@ it('loads 4-chunk Meshopt campus, enforces <44K collider budget, verifies landin
     expect(trees.length).toBeLessThanOrEqual(900)
     const treeGroup = scene.getObjectByName('CampusTrees')
     expect(treeGroup?.children.length).toBe(4)
+    for (const batch of treeGroup!.children) {
+      expect(batch).toBeInstanceOf(InstancedMesh)
+      const geo = (batch as InstancedMesh).geometry
+      geo.computeBoundingBox()
+      const height = geo.boundingBox!.max.y - geo.boundingBox!.min.y
+      expect(height, batch.name + ' dequantized height').toBeGreaterThanOrEqual(6)
+    }
     const destructibleTrees = trees.filter(t => !t.protected)
     expect(destructibleTrees.length).toBeGreaterThanOrEqual(350)
     for (const { id, position, canopyRadius, height } of destructibleTrees) {

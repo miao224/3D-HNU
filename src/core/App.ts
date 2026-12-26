@@ -65,6 +65,9 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     listeners.abort()
     engine.stop()
     bus.clear()
+    if (typeof window !== 'undefined' && '__HNU_QA__' in window) {
+      delete (window as unknown as Record<string, unknown>).__HNU_QA__
+    }
     for (const system of [ui, controls, gameplay, network, sound, avatar, physics, world, engine]) {
       system.dispose()
     }
@@ -348,6 +351,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   })
   const spawn = landmarks.find(item => item.id === 'dongfanghong_square') ?? landmarks[0]
   if (spawn) teleport(spawn)
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').has('qa')) {
+    ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
+      engine, world, physics, gameplay, controls, avatar, bus,
+      renderOnce: () => renderer.render(scene, camera),
+    }
+  }
   bus.emit('app:ready')
 
   function frame(dt: number) {
