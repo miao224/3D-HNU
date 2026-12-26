@@ -1,23 +1,32 @@
 import {
-  BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Vector3,
+  BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicMaterial, Vector3,
 } from 'three'
 import type { Object3D } from 'three'
+import { Barriers, isBarrier } from './barriers'
+import { CampusGround } from './CampusGround'
 
 /**
- * Decode normalized Meshopt attributes to metre-space floats once. Keep paths
- * intact and skip fine architectural trim that would catch the character.
+ * Decode normalized Meshopt attributes to metre-space floats once. Thin rails
+ * often consist entirely of small triangles, so area is not a trim classifier.
  * These meshes stay outside the render scene and have identity world matrices.
  */
 export class CampusColliders {
   readonly meshes: Mesh[] = []
+  readonly barriers = new Barriers()
+  readonly ground = new CampusGround()
+  private readonly solidMeshes: Mesh[] = []
   private readonly material = new MeshBasicMaterial({ side: DoubleSide })
 
-  add(root: Object3D, id: string): void {
+  add(root: Object3D, id: string, replaced?: Set<Mesh>): void {
     root.updateWorldMatrix(true, true)
     root.traverse(source => {
-      if (!(source instanceof Mesh) || 'isInstancedMesh' in source || /^[FD]_/.test(source.name)) return
+      if (!(source instanceof Mesh) || replaced?.has(source) ||
+        replaced && [...replaced].some(mesh => mesh.name === source.name)) return
+      this.barriers.add(source)
+      if ('isInstancedMesh' in source || (/^[FD]_/.test(source.name) && !isBarrier(source))) return
       const geometry = this.bake(source)
       if (!geometry) return
+      this.ground.add(source, geometry)
       const mesh = new Mesh(geometry, this.material)
       mesh.name = 'campus/' + id + '/' + source.name + '/' + this.meshes.length
       mesh.updateMatrixWorld()
@@ -25,8 +34,31 @@ export class CampusColliders {
     })
   }
 
+  finalizeSolids(): void {
+    for (const solid of this.barriers.solids) {
+      const mesh = new Mesh(new BoxGeometry(2, 2, 2))
+      mesh.name = solid.id
+      mesh.position.fromArray(solid.position)
+      mesh.rotation.y = solid.rotationY ?? 0
+      mesh.scale.set(solid.halfExtents[0] * 2, solid.halfExtents[1] * 2, solid.halfExtents[2] * 2)
+      mesh.updateMatrixWorld()
+      mesh.geometry.applyMatrix4(mesh.matrixWorld)
+      mesh.position.set(0, 0, 0)
+      mesh.rotation.set(0, 0, 0)
+      mesh.scale.set(1, 1, 1)
+      mesh.updateMatrixWorld()
+      this.solidMeshes.push(mesh)
+    }
+  }
+
+  getSolidMeshes(): Mesh[] { return this.solidMeshes.slice() }
+
   dispose(): void {
+    this.barriers.clear()
+    this.ground.clear()
     for (const mesh of this.meshes) mesh.geometry.dispose()
+    for (const mesh of this.solidMeshes) mesh.geometry.dispose()
+    this.solidMeshes.length = 0
     this.material.dispose()
     this.meshes.length = 0
   }
@@ -42,9 +74,6 @@ export class CampusColliders {
       vertex.fromBufferAttribute(attribute, i).applyMatrix4(source.matrixWorld).toArray(points, i * 3)
     }
 
-    // The monument's sculpted surfaces are small triangles. Retain all of
-    // them as solid static geometry just like the steps and stone plinth.
-    const architecture = source.name.startsWith('B_') && !source.name.startsWith('B_Monument')
     const a = new Vector3()
     const b = new Vector3()
     const c = new Vector3()
@@ -65,12 +94,8 @@ export class CampusColliders {
       a.fromArray(points, 3 * i0)
       b.fromArray(points, 3 * i1).sub(a)
       c.fromArray(points, 3 * i2).sub(a)
-      // Cross-product length is twice the triangle area in square metres.
-      // Retain small horizontal steps, but omit narrow trim, mullions and
-      // roof decorations. Keep every nondegenerate triangle of the ground.
       const area2 = b.cross(c).lengthSq()
-      if (area2 <= 1e-14) continue
-      if (architecture && area2 < (b.y ** 2 > .82 * area2 ? .01 : .16)) continue
+      if (!Number.isFinite(area2) || area2 <= 1e-14) continue
       use(i0)
       use(i1)
       use(i2)

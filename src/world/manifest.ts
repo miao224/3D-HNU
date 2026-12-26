@@ -1,5 +1,5 @@
 import type {
-  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, LandmarkInfo, PropCatalogItem, Vec3,
+  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, InteriorZoneSpec, LandmarkInfo, PropCatalogItem, Vec3,
 } from '../types/world'
 
 type Data = Record<string, unknown>
@@ -26,6 +26,12 @@ function sizes(value: unknown): boolean {
 
 function path(value: unknown): boolean {
   return text(value) && !/^(?:javascript|data):/i.test(value.trim())
+}
+
+function interiorBounds(value: unknown): value is InteriorZoneSpec['bounds'] {
+  if (!object(value) || !vector(value.min) || !vector(value.max)) return false
+  const min = value.min, max = value.max
+  return min.every((v, i) => v < max[i])
 }
 
 function optionalPath(value: unknown): boolean {
@@ -60,11 +66,23 @@ export function validateManifest(data: unknown): CampusChunkManifest {
     landmarks.some(landmark => landmark.id === item.landmarkId) &&
     vector(item.position) && sizes(item.size) && positive(item.maxHp) &&
     positive(item.shardCount) && Number.isInteger(item.shardCount) && optionalPath(item.intactUrl) &&
-    text(item.colorHex) && /^#[a-fA-F0-9]{6}$/.test(item.colorHex))
+    text(item.colorHex) && /^#[a-fA-F0-9]{6}$/.test(item.colorHex) &&
+    (item.kind === undefined || ['structure', 'wall', 'barrel', 'prop'].includes(String(item.kind))) &&
+    (item.explosiveChain === undefined || typeof item.explosiveChain === 'boolean'))
   const propCatalog = list<PropCatalogItem>(data.propCatalog, 'propCatalog', item =>
     optionalPath(item.url) && positive(item.scale) && sizes(item.colliderSize) &&
-    text(item.fallbackShape) && ['bike', 'trashbin', 'bench', 'cone', 'stall', 'planter'].includes(item.fallbackShape))
-  return { version: data.version, origin: data.origin, chunks, landmarks, destructibles, propCatalog }
+    text(item.fallbackShape) && ['bike', 'trashbin', 'bench', 'cone', 'stall', 'planter',
+      'desk', 'bookshelf', 'dispenser', 'extinguisher', 'box-stack', 'locker', 'coffee-table', 'chair']
+      .includes(item.fallbackShape))
+  const interiors = data.interiors === undefined ? undefined : list<InteriorZoneSpec>(data.interiors, 'interiors', item =>
+    text(item.buildingId) && ['academic', 'library', 'lab', 'cafe-club', 'dorm', 'shop'].includes(String(item.archetype)) &&
+    Number.isInteger(item.seed) && interiorBounds(item.bounds) && Number.isInteger(item.floors) &&
+    Number(item.floors) >= 1 && Number(item.floors) <= 4 && positive(item.floorHeight) && vector(item.entrancePosition) &&
+    Number.isFinite(item.entranceYaw) && positive(item.doorWidth) && item.doorWidth >= 2.6 &&
+    Array.isArray(item.propAnchors) && item.propAnchors.length >= 6 && item.propAnchors.length <= 18 &&
+    item.propAnchors.every(vector))
+  return { version: data.version, origin: data.origin, chunks, landmarks, destructibles, propCatalog,
+    ...(interiors === undefined ? {} : { interiors: interiors as CampusChunkManifest['interiors'] }) }
 }
 
 export function manifestURL(base = import.meta.env.BASE_URL, page = globalThis.location?.href ?? 'http://localhost/'): URL {

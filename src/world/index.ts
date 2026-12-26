@@ -41,6 +41,13 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
     getLandmarks: () => loader.getLandmarks(),
     getDestructibleSpecs: () => loader.getDestructibles(),
     getPropCatalog: () => loader.getProps(),
+    getInteriorZones: () => loader.getInteriorZones(),
+    getInteriorAt: pos => loader.getInteriorAt(pos),
+    setPlayerPositionForStreaming: pos => loader.setPlayerPositionForStreaming(pos),
+    getDestructibleTrees: () => loader.getDestructibleTrees(),
+    getSurfaceAt: pos => loader.getSurfaceAt(pos),
+    isInsideDongfanghongBgmQuietZone: pos => loader.isInsideDongfanghongBgmQuietZone(pos),
+    getExtraSolidColliders: () => loader.getExtraSolidColliders(),
     getColliderMeshes: () => loader.getColliderMeshes(),
     update(dt) {
       if (disposed) return

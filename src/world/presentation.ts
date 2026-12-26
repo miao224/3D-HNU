@@ -59,7 +59,7 @@ export class CampusPresentation {
   private tier: QualityTier = 'medium'
   private evening = 0
 
-  add(root: Object3D): void {
+  add(root: Object3D, replaced?: Set<Mesh>): void {
     root.updateWorldMatrix(true, true)
     // glTF may reuse the same base material on a wall, leaves and a lamp.
     // Share a variant within each role so emission never leaks onto masonry.
@@ -85,7 +85,7 @@ export class CampusPresentation {
       return material
     }
     root.traverse(mesh => {
-      if (!(mesh instanceof Mesh)) return
+      if (!(mesh instanceof Mesh) || replaced?.has(mesh)) return
       const role = /^D_(Glow|Lantern)/.test(mesh.name) ? 'lamp'
         : /^B_.*_Glow/.test(mesh.name) ? 'window' : foliage.test(mesh.name) ? 'leaves' : 'base'
       mesh.material = Array.isArray(mesh.material)
