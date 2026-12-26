@@ -181,16 +181,16 @@
   box-shadow: 0 2px 7px rgba(23, 62, 85, .36);
 }
 .map-player {
-  z-index: 6;
-  width: 24px;
-  height: 24px;
+  z-index: 7;
+  width: 22px;
+  height: 22px;
 }
 .map-player-fov {
   position: absolute;
   left: 50%;
   bottom: 50%;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   transform: translateX(-50%);
   background: radial-gradient(circle at 50% 100%, rgba(184, 41, 61, .44) 0%, rgba(184, 41, 61, 0) 76%);
   clip-path: polygon(50% 100%, 8% 0%, 92% 0%);
@@ -212,14 +212,17 @@
 }
 .map-pin {
   z-index: 2;
-  width: clamp(22px, 2.3vw, 27px);
-  height: clamp(22px, 2.3vw, 27px);
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border-radius: 50%;
-  border: 2px solid #fff;
-  font: 800 10px/1 "Trebuchet MS", sans-serif;
+  border: 1.5px solid #fff;
+  font: 800 9.5px/1 "Trebuchet MS", sans-serif;
+  letter-spacing: -.03em;
   background: rgba(255, 253, 246, .95);
   color: #275d55;
-  box-shadow: 0 2px 7px rgba(23, 62, 85, .32);
+  box-shadow: 0 1px 5px rgba(23, 62, 85, .34);
+  transition: transform .14s ease, background .14s ease, color .14s ease, box-shadow .14s ease;
 }
 .map-pin::after {
   content: attr(data-name);
@@ -239,9 +242,11 @@
   transition: opacity .15s ease, transform .15s ease;
 }
 .map-pin:hover, .map-pin:focus-visible, .map-pin.is-hovered {
-  z-index: 7;
+  z-index: 8;
+  transform: translate(-50%, -50%) scale(1.24);
   color: #fff;
   background: var(--red);
+  box-shadow: 0 3px 10px rgba(184, 41, 61, .42);
 }
 .map-pin:hover::after, .map-pin:focus-visible::after, .map-pin.is-hovered::after {
   opacity: 1;
@@ -251,7 +256,7 @@
   border-color: var(--red);
   background: #ffe3e8;
   color: var(--red);
-  box-shadow: 0 0 0 4px rgba(184, 41, 61, .24), 0 2px 7px rgba(23, 62, 85, .28);
+  box-shadow: 0 0 0 3px rgba(184, 41, 61, .22), 0 1px 5px rgba(23, 62, 85, .28);
 }
 .destinations {
   align-self: stretch;

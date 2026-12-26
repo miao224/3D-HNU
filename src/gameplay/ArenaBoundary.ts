@@ -166,7 +166,7 @@ export class ArenaBoundary {
 
   update(dt: number, pose?: AvatarPoseState, lifeState: LifeState = 'alive'): void {
     const arena = this.arena
-    if (!arena || this.disposed) return
+    if (!arena || this.disposed || !this.mesh.visible) return
     this.elapsed += dt
     if (this.warnCooldown > 0) this.warnCooldown = Math.max(0, this.warnCooldown - dt)
 

@@ -45,18 +45,18 @@ type CuratedEntry = [
   offset: number, floors: number, chunkHint: string,
 ]
 export const CURATED_INTERIORS: readonly CuratedEntry[] = [
-  ['fulin_hall',        '复临舍',           'academic',  114,  156, 42, 50, NORTH, -14, 3, 'core_plaza'],
-  ['main_library',      '图书馆总馆',       'library',    46,  -82, 44, 48, SOUTH,   0, 3, 'core_plaza'],
-  ['faculty_office',    '第二办公楼',       'academic',  103,   83, 40, 36, WEST,    0, 3, 'core_plaza'],
-  ['north_teaching',    '教学北楼',         'academic',  198,   56, 56, 18, NORTH,   0, 3, 'core_plaza'],
-  ['central_teaching',  '教学中楼',         'academic',  198,  163, 54, 20, NORTH,   0, 3, 'core_plaza'],
-  ['electrical_hall',   '电气与信息工程学院', 'lab',       166, -209, 52, 22, SOUTH,   0, 3, 'core_plaza'],
-  ['business',          '工商管理学院',     'academic',  126,  258, 46, 34, WEST,    0, 3, 'south_engineering'],
-  ['yifu_hall',         '逸夫楼',           'lab',       -13,  222, 54, 42, NORTH,   8, 3, 'south_engineering'],
-  ['civil_eng',         '土木工程学院',     'lab',       276,  246, 50, 32, NORTH,   0, 3, 'south_engineering'],
-  ['law_school',        '法学院',           'academic',  338,   70, 48, 22, NORTH,   0, 3, 'peach_lake_east'],
-  ['fifth_canteen',     '五食堂生活楼',     'cafe-club', 460,   93, 34, 32, WEST,    0, 2, 'peach_lake_east'],
-  ['peach_lake_design', '桃子湖设计艺术楼', 'cafe-club', 651,  -95, 36, 18, WEST,    0, 2, 'peach_lake_east'],
+  ['fulin_hall',        '复临舍',             'academic',  114,  156, 34, 44,   NORTH, -10, 3, 'core_plaza'],
+  ['main_library',      '图书馆总馆',         'library',    46,  -86, 38, 34,   SOUTH,   0, 3, 'core_plaza'],
+  ['faculty_office',    '第二办公楼',         'academic',  103, 66.5, 36, 12,   SOUTH,   0, 3, 'core_plaza'],
+  ['north_teaching',    '教学北楼',           'academic',  211, 64.5, 24, 12,   NORTH,   0, 3, 'core_plaza'],
+  ['central_teaching',  '教学中楼',           'academic',  198,  165, 48, 14,   NORTH,   0, 3, 'core_plaza'],
+  ['electrical_hall',   '电气与信息工程学院', 'lab',       167, -205, 44, 11,   SOUTH,   0, 3, 'core_plaza'],
+  ['business',          '工商管理学院',       'academic',  126,  265, 30, 11,   NORTH,   0, 3, 'south_engineering'],
+  ['yifu_hall',         '逸夫楼',             'lab',       -11,246.5, 50, 12,   NORTH,   0, 3, 'south_engineering'],
+  ['civil_eng',         '土木工程学院',       'lab',       276,  252, 44, 17,   NORTH,   0, 3, 'south_engineering'],
+  ['law_school',        '法学院',             'academic',  338,   70, 44, 18,   NORTH,   0, 3, 'peach_lake_east'],
+  ['fifth_canteen',     '五食堂生活楼',       'cafe-club', 460,   93, 30, 28,   WEST,    0, 2, 'peach_lake_east'],
+  ['peach_lake_design', '桃子湖设计艺术楼',   'cafe-club',657.5,-108, 15,  7.5, WEST,    0, 2, 'peach_lake_east'],
 ]
 
 function seeded(id: string): number {

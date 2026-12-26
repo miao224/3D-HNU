@@ -207,7 +207,9 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     mode.refresh()
   })
   on('gameplay:state', gameplay => {
+    const modeChanged = gameplay.mode !== state.gameplay.mode
     state.gameplay = gameplay
+    if (modeChanged) feedback.clearTransient()
     refreshGame()
   })
   on('avatar:life-state', ({ peerId, state: next }) => {
