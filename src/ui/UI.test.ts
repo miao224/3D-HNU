@@ -115,6 +115,92 @@ afterEach(() => {
 })
 
 describe('campus UI lifecycle', () => {
+  it('renders V2 combat, ghost flight, victory settlement and split audio settings without timer leaks', () => {
+    const { root, bus, state, play, ui } = render()
+    play()
+    bus.emit('gameplay:state', {
+      ...state.gameplay,
+      mode: 'demolition',
+      localLifeState: 'alive',
+      localHp: 42,
+      localMaxHp: 100,
+      demolitionMatch: {
+        phase: 'brawl-active',
+        timeLeft: 120,
+        durationSec: 300,
+        botsCount: 4,
+        comboCount: 2,
+        treesToppled: 1,
+        buildingsDestroyed: 2,
+        players: {
+          local: {
+            peerId: 'local', nickname: '我', hp: 42, maxHp: 100, lifeState: 'alive', downedTimeLeft: 0,
+            eliminations: 2, damageDealt: 77, revives: 1, demolitions: 3,
+          },
+        },
+      },
+    })
+    expect(root.find('hp-label').text).toBe('42 / 100 HP')
+    expect(root.find('brawl-time').text).toBe('02:00')
+    expect(root.find('combo-badge').text).toContain('2')
+    root.find('brawl-start').click()
+    expect(root.find('brawl-duration').children).toHaveLength(3)
+    bus.emit('gameplay:state', {
+      ...state.gameplay, mode: 'demolition', localLifeState: 'downed', downedTimeLeft: 17,
+      localHp: 0, localMaxHp: 100, demolitionMatch: {
+        phase: 'brawl-active', timeLeft: 120, durationSec: 300, botsCount: 0, comboCount: 0,
+        treesToppled: 0, buildingsDestroyed: 0,
+        players: {
+          local: {
+            peerId: 'local', nickname: '我', hp: 0, maxHp: 100, lifeState: 'downed', downedTimeLeft: 17,
+            eliminations: 0, damageDealt: 0, revives: 0, demolitions: 0,
+          },
+        },
+      },
+    })
+    expect(root.find('downed-overlay').shown).toBe(true)
+    expect(root.find('sos-button').shown).toBe(true)
+    bus.emit('avatar:life-state', { peerId: 'local', state: 'ghost' })
+    expect(root.find('ghost-hud').shown).toBe(true)
+    bus.emit('gameplay:state', {
+      ...state.gameplay, mode: 'demolition', demolitionMatch: {
+        phase: 'victory', timeLeft: 0, durationSec: 300, botsCount: 0, comboCount: 0,
+        treesToppled: 1, buildingsDestroyed: 3,
+        winnerId: 'local', winnerName: '我', winnerReason: 'highest-hp',
+        players: {
+          local: {
+            peerId: 'local', nickname: '我', hp: 42, maxHp: 100, lifeState: 'alive', downedTimeLeft: 0,
+            eliminations: 2, damageDealt: 77, revives: 1, demolitions: 3,
+          },
+        },
+      },
+    })
+    expect(root.find('victory-modal').shown).toBe(true)
+    root.find('return-explore').click()
+    root.find('settings-button').click()
+    expect(root.find('bgm-volume').shown).toBe(true)
+    expect(root.find('sfx-volume').shown).toBe(true)
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the solemn notice blocking for fifteen seconds and reopens it from settings with a close button', () => {
+    const { root, bus, play, ui } = render()
+    bus.emit('app:ready')
+    expect(root.find('solemn-veil').shown).toBe(true)
+    expect(root.find('solemn-accept').hidden).toBe(true)
+    vi.advanceTimersByTime(15_100)
+    expect(root.find('solemn-veil').shown).toBe(false)
+    play()
+    root.find('settings-button').click()
+    root.find('查看先烈告示与免责声明').click()
+    expect(root.find('solemn-close').shown).toBe(true)
+    root.find('solemn-close').click()
+    expect(root.find('solemn-veil').shown).toBe(false)
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('loads before accepting input, saves the nickname, restores controls and unsubscribes on dispose', () => {
     const { root, bus, ui, enabled, mount } = render()
     expect(root.find('lobby').shown).toBe(false)

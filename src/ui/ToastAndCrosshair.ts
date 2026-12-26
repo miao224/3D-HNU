@@ -1,4 +1,4 @@
-import { el, isBlind, isSeeker, type Context } from './dom'
+import { el, isBlind, isSeeker, life, type Context } from './dom'
 import { icon } from './icons'
 
 export function createToastAndCrosshair({ state, on, signal }: Context) {
@@ -8,7 +8,9 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
   const stack = el('div', 'toast-stack')
   stack.setAttribute('role', 'status')
   stack.setAttribute('aria-live', 'polite')
-  element.append(crosshair, stack)
+  const cursor = el('div', 'cursor-lock-pill', '鼠标已显示 · 按 ESC 或点画面隐藏锁定视角')
+  element.append(crosshair, cursor, stack)
+  let locked = !!document.pointerLockElement
   const active = new Map<HTMLElement, number>()
   const remove = (toast: HTMLElement) => {
     window.clearTimeout(active.get(toast))
@@ -43,10 +45,17 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
       element.dataset.layer = layer
       clearTransient()
     }
-    crosshair.hidden = !state.ready || !!state.panel || state.chatOpen || blind
-      || !(document.pointerLockElement || state.gameplay.mode === 'demolition' || isSeeker(state))
+    const playing = state.ready && layer === 'game'
+    cursor.hidden = !playing || state.touch || locked
+    crosshair.hidden = !playing || life(state) !== 'alive'
+      || !(locked || state.gameplay.mode === 'demolition' || isSeeker(state))
   }
-  document.addEventListener('pointerlockchange', refresh, { signal })
+  function pointerLock(value: boolean) {
+    locked = value
+    refresh()
+  }
+  on('controls:pointer-lock', pointerLock)
+  document.addEventListener('pointerlockchange', () => pointerLock(!!document.pointerLockElement), { signal })
   refresh()
   return { element, refresh, clearTransient }
 }

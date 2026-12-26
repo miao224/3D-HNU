@@ -7,3 +7,4 @@
  .solemn-progress { height:4px; margin-top:6px; background:#e3c7bc; border-radius:3px; transform-origin:left; transition:transform .1s linear; }
 .solemn-progress::after { content:''; display:block; height:100%; background:#8c1d2c; border-radius:3px; }
 .solemn-accept { width:100%; min-height:46px; margin-top:13px; background:#8c1d2c; color:#fff; border-radius:6px; }
+.solemn-close { width:100%; min-height:40px; margin-top:8px; border:1px solid #b37b80; color:#681825; background:#fff; border-radius:6px; }

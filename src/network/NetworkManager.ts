@@ -1,14 +1,15 @@
-import type { AvatarPoseState, PlayerProfile } from '../types/avatar'
-import type { IEventBus } from '../types/events'
+import type { AvatarPoseState, LifeState, PlayerProfile } from '../types/avatar'
+import type { IEventBus, Unsubscribe } from '../types/events'
 import type { DemolitionEvent, GameplayState, HideSeekRole } from '../types/gameplay'
 import type {
-  INetworkManager, ITransport, NetworkMessage, NetworkSession, RemotePlayerState,
+  ChatMessage, INetworkManager, ITransport, NetworkMessage, NetworkSession, RemotePlayerState,
   RoomAction, RoomStateSnapshot, TransportHandlers,
 } from '../types/network'
 import type { TimeOfDay } from '../types/world'
 import { electHost, migrateHost, MIGRATION_NOTICE } from './HostElection'
 import { localFacing } from './LocalFacing'
 import { OfflineTransport } from './OfflineTransport'
+import { localLife, roundLife } from './PlayerState'
 import { displayText, isNetworkMessage, validAction, validId } from './Protocol'
 import { generateRoomCode, parseRoomCode, updateRoomUrl } from './RoomCode'
 
@@ -16,6 +17,8 @@ const POSE_INTERVAL = 1000 / 20
 const HEARTBEAT_MS = 2500
 const STALE_MS = 15_000
 const DISCOVERY_MS = 5000
+
+type PublishedState = GameplayState & Pick<RoomStateSnapshot, 'toppledTreeIds'>
 
 interface Peer {
   lastSeen: number
@@ -64,10 +67,45 @@ export class NetworkManager extends EventTarget implements INetworkManager {
   private poseDue = 0
   private lastPose?: RemotePlayerState
   private serial = 0
+  private readonly subscriptions: Unsubscribe[]
+  private lifeState?: LifeState
+  private vitals: Pick<AvatarPoseState, 'hp' | 'maxHp' | 'downedTimeLeft'> = {}
 
   constructor(private readonly bus: IEventBus, private readonly adapter?: ITransport) {
     super()
     this.facing = localFacing(bus)
+    this.subscriptions = [
+      bus.on('gameplay:state', state => this.updateVitals(state)),
+      bus.on('avatar:life-state', ({ peerId, state }) => {
+        if (peerId === 'local' || peerId === this.session.localId) this.setLife(state)
+      }),
+    ]
+  }
+
+  private updateVitals(state: GameplayState): void {
+    const { localId } = this.session
+    const player = state.mode === 'demolition' ? state.demolitionMatch?.players[localId] : undefined
+    this.vitals = {
+      hp: state.localHp ?? player?.hp,
+      maxHp: state.localMaxHp ?? player?.maxHp,
+      downedTimeLeft: state.downedTimeLeft ?? player?.downedTimeLeft,
+    }
+    this.setLife(localLife(state, localId))
+  }
+
+  private setLife(next: LifeState): void {
+    const wasGhost = this.lifeState === 'ghost'
+    this.lifeState = next
+    if (!wasGhost || next === 'ghost') return
+    // A replica may still be displaying a bubble from a previous round.
+    let changed = false
+    for (const peer of this.peers.values()) {
+      const player = peer.player
+      if (player?.pose.speechBubble?.channel !== 'ghost') continue
+      peer.player = { ...player, pose: { ...player.pose, speechBubble: null } }
+      changed = true
+    }
+    if (changed) this.emitPlayers()
   }
 
   async init(profile: PlayerProfile): Promise<void> {
@@ -183,6 +221,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     this.seen.clear()
     this.snapshot = undefined
     this.lastPose = undefined
+    this.lifeState = undefined
+    this.vitals = {}
     this.poseDue = 0
     this.lastError = -Infinity
     this.session = solo(this.soloId)
@@ -210,6 +250,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    for (const off of this.subscriptions) off()
     this.generation++
     void this.reset()
   }
@@ -368,17 +409,30 @@ export class NetworkManager extends EventTarget implements INetworkManager {
   }
 
   sendPose(pose: AvatarPoseState, role?: HideSeekRole): void {
+    if (this.disposed) return
     this.facing.yaw = pose.yaw
+    if (pose.lifeState) this.setLife(pose.lifeState)
     if (!this.connected) return
+    const hp = pose.hp ?? this.vitals.hp
+    const maxHp = pose.maxHp ?? this.vitals.maxHp
+    const bubble = pose.speechBubble
     const last = this.lastPose
     const immediate = !last || last.pose.emote !== pose.emote
       || last.pose.morphedPropId !== pose.morphedPropId || last.role !== role
+      || last.pose.lifeState !== this.lifeState || last.pose.hp !== hp || last.pose.maxHp !== maxHp
+      || last.pose.speechBubble?.id !== bubble?.id
     const now = this.now()
     if (!immediate && now + 0.01 < this.poseDue) return
     this.poseDue = (immediate || now - this.poseDue >= POSE_INTERVAL ? now : this.poseDue) + POSE_INTERVAL
     const yaw = pose.morphedPropId ? (this.facing.lockedYaw ?? pose.yaw) : pose.yaw
+    const speechBubble = !bubble ? bubble : this.lifeState === 'ghost'
+      ? { ...bubble, channel: 'ghost' as const } : bubble.channel === 'ghost' ? null : { ...bubble }
     const player: RemotePlayerState = {
-      ...this.profile, pose: { ...pose, position: [...pose.position], yaw }, role,
+      ...this.profile, role,
+      pose: {
+        ...pose, position: [...pose.position], yaw, lifeState: this.lifeState, hp, maxHp,
+        downedTimeLeft: pose.downedTimeLeft ?? this.vitals.downedTimeLeft, speechBubble,
+      },
       updatedAt: Math.max(Date.now(), (last?.updatedAt ?? 0) + 1),
     }
     this.lastPose = player
@@ -389,16 +443,45 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const clean = displayText(text, 240)
     if (this.disposed || !clean) return
     const timestamp = Date.now()
-    const message = {
+    this.sendMessage({
       id: timestamp.toString(36) + '-' + (++this.serial).toString(36),
       senderId: this.session.localId, senderName: this.profile.nickname, text: clean, timestamp,
+    }, false)
+  }
+
+  private sendMessage(input: ChatMessage, action: boolean): void {
+    const ghost = this.lifeState === 'ghost'
+    if (!ghost && input.channel === 'ghost') return
+    const message: ChatMessage = {
+      id: input.id, senderId: this.session.localId, senderName: this.profile.nickname,
+      timestamp: Date.now(), text: input.text, bubble: true, channel: ghost ? 'ghost' : input.channel ?? 'all',
     }
+    if (!this.fresh('chat:' + message.senderId + ':' + message.id)) return
+    this.deliverChat(message)
+    // Chat is peer-to-peer. A living host must never have to forward ghost speech.
+    this.send(action ? { type: 'action', action: { type: 'chat-bubble', message } } : { type: 'chat', message })
+  }
+
+  private receiveChat(id: string, peer: Peer, input: ChatMessage): void {
+    if (!this.fresh('chat:' + id + ':' + input.id)) return
+    const ghost = roundLife(this.snapshot, id) === 'ghost' || peer.player?.pose.lifeState === 'ghost'
+    this.deliverChat({
+      id: id + ':' + input.id, senderId: id, senderName: peer.profile?.nickname ?? '湖大学子',
+      text: input.text, timestamp: Date.now(), bubble: true, channel: ghost ? 'ghost' : input.channel ?? 'all',
+    })
+  }
+
+  private deliverChat(message: ChatMessage): void {
+    if (message.channel === 'ghost' && this.lifeState !== 'ghost') return
     this.bus.emit('chat:message', message)
-    this.send({ type: 'chat', message })
+    this.bus.emit('chat:bubble', message)
   }
 
   sendAction(action: RoomAction): void {
     if (this.disposed || !validAction(action)) return
+    if (action.type === 'chat-bubble') return this.sendMessage(action.message, true)
+    // Online restoration is part of the host's brawl-start transaction only.
+    if (action.type === 'reset-damage' && this.session.status !== 'offline') return
     if (this.session.isHost) {
       this.bus.emit('network:action', { actorId: this.session.localId, action })
     } else if (this.session.hostId) {
@@ -406,12 +489,18 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     }
   }
 
-  publishState(state: GameplayState, timeOfDay: TimeOfDay): void {
+  publishState(state: PublishedState, timeOfDay: TimeOfDay): void {
     const { isHost, roomCode, localId } = this.session
-    if (!this.connected || !isHost || !roomCode || this.migrating) return
-    const { mode, demolitionDamage, hideSeek } = state
+    if (this.disposed || this.migrating || !isHost) return
+    this.updateVitals(state)
+    if (!this.connected || !roomCode) return
+    const { mode, demolitionDamage, hideSeek, demolitionMatch } = state
+    const toppledTreeIds = state.toppledTreeIds
+      ?? (demolitionMatch?.treesToppled === 0 ? [] : this.snapshot?.toppledTreeIds)
     this.snapshot = structuredClone({
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
+      ...(demolitionMatch && { demolitionMatch }),
+      ...(toppledTreeIds && { toppledTreeIds }),
       revision: (this.snapshot?.revision ?? 0) + 1,
     })
     this.send({ type: 'snapshot', snapshot: this.snapshot })
@@ -448,23 +537,23 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       case 'pose': {
         if (data.player.updatedAt <= peer.lastPose) return
         peer.lastPose = data.player.updatedAt
+        const pose = { ...data.player.pose }
+        const bubble = pose.speechBubble
+        if (roundLife(this.snapshot, id) === 'ghost') pose.lifeState = 'ghost'
+        if (bubble && (bubble.channel === 'ghost' || pose.lifeState === 'ghost')) {
+          pose.speechBubble = this.lifeState === 'ghost' ? { ...bubble, channel: 'ghost' } : null
+        }
         peer.player = {
           ...(peer.profile ?? publicProfile(data.player, id)), role: data.player.role,
-          pose: data.player.pose, updatedAt: Date.now(),
+          pose, updatedAt: Date.now(),
         }
         this.emitPlayers()
         break
       }
-      case 'chat': {
-        const message = data.message
-        if (!this.fresh('chat:' + id + ':' + message.id)) return
-        this.bus.emit('chat:message', {
-          id: id + ':' + message.id, senderId: id, senderName: peer.profile?.nickname ?? '湖大学子',
-          text: message.text, timestamp: Date.now(),
-        })
-        break
-      }
+      case 'chat': return this.receiveChat(id, peer, data.message)
       case 'action':
+        if (data.action.type === 'chat-bubble') return this.receiveChat(id, peer, data.action.message)
+        if (data.action.type === 'reset-damage') return
         if (isHost) this.bus.emit('network:action', { actorId: id, action: data.action })
         break
       case 'demolition':
@@ -493,6 +582,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
         if (isHost || (hostId && id !== hostId) || snapshot.hostId !== id
           || snapshot.roomCode !== roomCode || snapshot.revision <= (this.snapshot?.revision ?? -1)) return
         this.snapshot = structuredClone(snapshot)
+        this.updateVitals(this.snapshot)
         if (hostId !== id) {
           this.session.hostId = id
           this.emitSession()

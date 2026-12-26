@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import type { AvatarPoseState } from '../types/avatar'
-import type { DemolitionEvent, GameplayState } from '../types/gameplay'
-import type { ITransport, NetworkMessage, RoomAction, RoomStateSnapshot, TransportHandlers } from '../types/network'
+import type { DemolitionEvent, DemolitionMatchState, GameplayState, PlayerCombatState } from '../types/gameplay'
+import type { ChatMessage, ITransport, NetworkMessage, RoomAction, RoomStateSnapshot, TransportHandlers } from '../types/network'
 import { MIGRATION_NOTICE } from './HostElection'
 import { createNetworkManager } from './index'
 import { localFacing } from './LocalFacing'
@@ -86,6 +86,25 @@ function round(): GameplayState {
       scores: { a: 2, b: 17 }, soloBotsCount: 0, layoutSeed: 0x4efa4257,
     },
   }
+}
+
+function fighter(peerId: string): PlayerCombatState {
+  return {
+    peerId, nickname: '玩家' + peerId, hp: 100, maxHp: 100, lifeState: 'alive',
+    downedTimeLeft: 0, eliminations: 0, damageDealt: 0, revives: 0, demolitions: 0,
+  }
+}
+
+function brawl(): DemolitionMatchState {
+  return {
+    phase: 'brawl-active', durationSec: 300, timeLeft: 222.5, botsCount: 0, comboCount: 3,
+    players: { z: fighter('z'), b: fighter('b'), c: fighter('c') },
+    treesToppled: 0, buildingsDestroyed: 2,
+  }
+}
+
+function chatMessage(id: string, channel: ChatMessage['channel']): ChatMessage {
+  return { id, channel, senderId: 'forged', senderName: '伪造', text: '消息' + id, timestamp: Date.now(), bubble: true }
 }
 
 const blast: DemolitionEvent = {
@@ -223,7 +242,7 @@ describe('NetworkManager', () => {
     const requests: RoomAction[] = [
       { type: 'set-mode', mode: 'demolition' }, { type: 'set-time', timeOfDay: 'morning' },
       { type: 'fire', weapon: 'c4', origin: [0, 0, 1], direction: [0, 0, -1] },
-      { type: 'detonate' }, { type: 'reset-damage' }, { type: 'start-round' },
+      { type: 'detonate' }, { type: 'set-duration', preset: 'long' }, { type: 'start-round' },
       { type: 'morph', propId: 'bench' }, { type: 'tag', targetId: 'c' }, { type: 'end-round' },
     ]
     for (const action of requests) guest.manager.sendAction(action)
@@ -235,6 +254,182 @@ describe('NetworkManager', () => {
     host.manager.broadcastDemolition(blast)
     host.transport.send({ type: 'demolition', event: blast })
     expect(effects).toHaveBeenCalledExactlyOnceWith(blast)
+  })
+
+  it('allows manual restoration only offline, including host and forged guest requests', async () => {
+    const { host, guest } = await room()
+    const actions = vi.fn()
+    host.bus.on('network:action', actions)
+    const reset = { type: 'reset-damage' } as const
+    host.manager.sendAction(reset)
+    guest.manager.sendAction(reset)
+    expect(guest.transport.sent.some(({ message }) => message.type === 'action')).toBe(false)
+    guest.transport.send({ type: 'action', action: reset })
+    host.transport.handlers!.onStatus('reconnecting')
+    host.manager.sendAction(reset)
+    expect(actions).not.toHaveBeenCalled()
+    await host.manager.leaveRoom()
+    host.manager.sendAction(reset)
+    expect(actions).toHaveBeenCalledExactlyOnceWith({ actorId: 'local', action: reset })
+  })
+
+  it('delivers all and ghost chat to ghosts without crossing a living host or its action listeners', async () => {
+    const { host, guest, peer, code } = await room()
+    const ghost = await peer('c')
+    await ghost.manager.joinRoom(code)
+    const monitor = (bus: EventBus) => {
+      const feed: ChatMessage[] = []
+      const bubbles: ChatMessage[] = []
+      bus.on('chat:message', message => feed.push(message))
+      bus.on('chat:bubble', message => bubbles.push(message))
+      return { feed, bubbles }
+    }
+    const living = monitor(host.bus)
+    const fallen = monitor(guest.bus)
+    const spectator = monitor(ghost.bus)
+    const action = vi.fn()
+    host.bus.on('network:action', action)
+    guest.manager.sendPose({ ...pose(), lifeState: 'ghost' })
+    ghost.bus.emit('gameplay:state', { ...round(), localLifeState: 'ghost' })
+    host.manager.sendChat('大家好')
+    guest.manager.sendChat('幽灵集合')
+    ghost.manager.sendAction({ type: 'chat-bubble', message: chatMessage('秘密', 'all') })
+    expect(living.feed).toEqual([expect.objectContaining({ text: '大家好', channel: 'all', bubble: true })])
+    expect(living.bubbles).toEqual(living.feed)
+    for (const { feed, bubbles } of [fallen, spectator]) {
+      expect(feed.map(m => [m.senderId, m.text, m.channel, m.bubble])).toEqual([
+        ['z', '大家好', 'all', true], ['b', '幽灵集合', 'ghost', true], ['c', '消息秘密', 'ghost', true],
+      ])
+      expect(bubbles).toEqual(feed)
+    }
+    expect(action).not.toHaveBeenCalled()
+    expect(guest.transport.sent.at(-1)?.message).toMatchObject({ type: 'chat', message: { channel: 'ghost', bubble: true } })
+    expect(ghost.transport.sent.at(-1)?.message).toMatchObject({
+      type: 'action', action: { type: 'chat-bubble', message: { senderId: 'c', senderName: '同学c', channel: 'ghost' } },
+    })
+    guest.bus.emit('avatar:life-state', { peerId: 'b', state: 'downed' })
+    ghost.manager.sendChat('只有幽灵能读')
+    expect(fallen.feed).toHaveLength(3)
+    expect(fallen.bubbles).toHaveLength(3)
+    expect(living.bubbles).toHaveLength(1)
+  })
+
+  it('enforces channel isolation even without pose metadata and deduplicates chat and chat-bubble by sender', async () => {
+    const { host, guest } = await room()
+    const feed = vi.fn()
+    const bubbles = vi.fn()
+    guest.bus.on('chat:message', feed)
+    guest.bus.on('chat:bubble', bubbles)
+    const blocked = chatMessage('hidden', 'ghost')
+    host.transport.send({ type: 'chat', message: blocked })
+    host.transport.send({ type: 'action', action: { type: 'chat-bubble', message: chatMessage('blocked', 'ghost') } })
+    guest.manager.sendPose({ ...pose(), lifeState: 'ghost' })
+    host.transport.send({ type: 'chat', message: blocked })
+    expect(feed).not.toHaveBeenCalled()
+    expect(bubbles).not.toHaveBeenCalled()
+    for (const channel of ['ghost', 'all'] as const) {
+      const message = chatMessage(channel, channel)
+      host.transport.send({ type: 'chat', message })
+      host.transport.send({ type: 'action', action: { type: 'chat-bubble', message } })
+      expect(feed).toHaveBeenLastCalledWith(expect.objectContaining({ channel, senderId: 'z', senderName: '同学z' }))
+    }
+    expect(feed).toHaveBeenCalledTimes(2)
+    expect(feed.mock.calls).toEqual(bubbles.mock.calls)
+  })
+
+  it('keeps V2 poses current and redacts ghost speech from network:players and previously cached poses on respawn', async () => {
+    const { host, guest } = await room()
+    const bubble = { id: 'secret', text: '楼顶见', channel: 'all' as const, expiresAt: Date.now() + 5000 }
+    const players = vi.fn()
+    host.bus.on('network:players', players)
+    guest.manager.sendPose({ ...pose(), lifeState: 'alive', hp: 100, maxHp: 100, speechBubble: bubble })
+    expect(host.manager.getRemotePlayers()[0].pose.speechBubble).toEqual(bubble)
+    guest.manager.sendPose({ ...pose(), lifeState: 'downed', hp: 0, maxHp: 100, downedTimeLeft: 19.8, speechBubble: null })
+    expect(host.manager.getRemotePlayers()[0].pose).toMatchObject({
+      lifeState: 'downed', hp: 0, maxHp: 100, downedTimeLeft: 19.8, speechBubble: null,
+    })
+    guest.manager.sendPose({ ...pose(), lifeState: 'ghost', speechBubble: bubble })
+    expect(host.manager.getRemotePlayers()[0].pose).toMatchObject({ lifeState: 'ghost', speechBubble: null })
+    expect(players.mock.calls.at(-1)![0][0].pose.speechBubble).toBeNull()
+    expect(bubble.channel).toBe('all')
+    host.bus.emit('gameplay:state', { ...round(), localLifeState: 'ghost' })
+    guest.manager.update(.1)
+    guest.manager.sendPose({ ...pose(), lifeState: 'ghost', speechBubble: bubble })
+    expect(host.manager.getRemotePlayers()[0].pose.speechBubble).toEqual({ ...bubble, channel: 'ghost' })
+    host.manager.sendPose({ ...pose(), lifeState: 'alive' })
+    expect(host.manager.getRemotePlayers()[0].pose.speechBubble).toBeNull()
+    expect(players.mock.calls.at(-1)![0][0].pose.speechBubble).toBeNull()
+    const raw = { ...profile, updatedAt: Date.now() + 100, pose: { ...pose(), speechBubble: { ...bubble, channel: 'ghost' as const } } }
+    guest.transport.send({ type: 'pose', player: raw })
+    expect(host.manager.getRemotePlayers()[0].pose.speechBubble).toBeNull()
+  })
+
+  it('replicates combat and tree requests, authoritative downed/SOS/revive and victory across successive migrations', async () => {
+    const { host, guest, code, peer } = await room()
+    const observer = await peer('c')
+    await observer.manager.joinRoom(code)
+    const match = brawl()
+    const state = { ...round(), mode: 'demolition' as const, demolitionMatch: match, toppledTreeIds: [] as string[] }
+    const requests: RoomAction[] = [
+      { type: 'brawl-start', durationSec: 300, botsCount: 0 },
+      { type: 'pvp-damage', targetPeerId: 'c', damage: 100, direction: [1, 0, 0], sourceId: 'b' },
+      { type: 'pvp-sos', activeUntil: Date.now() + 5000 },
+      { type: 'tree-topple', treeId: '树-1', origin: [1, 0, 0], impulse: [2, 3, 4] },
+      { type: 'pvp-revive', targetPeerId: 'c', progress: 1 },
+    ]
+    const accepted = vi.fn()
+    const stray = vi.fn()
+    host.bus.on('network:action', accepted)
+    observer.bus.on('network:action', stray)
+    for (const request of requests) {
+      const sender = request.type === 'pvp-sos' ? observer : guest
+      sender.manager.sendAction(request)
+      expect(accepted).toHaveBeenLastCalledWith({ actorId: sender.transport.id, action: request })
+      expect(sender.transport.sent.at(-1)?.target).toBe('z')
+      // Model host approval. Untrusted actions cannot write into the snapshot by themselves.
+      const player = match.players.c
+      if (request.type === 'pvp-damage') {
+        player.hp = 0
+        player.lifeState = 'downed'
+        player.downedTimeLeft = 20
+        match.players.b.damageDealt = request.damage
+      } else if (request.type === 'pvp-sos') player.sosActiveUntil = request.activeUntil
+      else if (request.type === 'tree-topple') {
+        state.toppledTreeIds.push(request.treeId)
+        match.treesToppled++
+      } else if (request.type === 'pvp-revive') {
+        Object.assign(player, { hp: 40, lifeState: 'alive', downedTimeLeft: 0, revivedBy: 'b' })
+        match.players.b.revives++
+      }
+      host.manager.publishState(state, 'sunset')
+      expect(observer.snapshots.at(-1)).toMatchObject(state)
+      expect(guest.snapshots.at(-1)).toEqual(observer.snapshots.at(-1))
+      if (request.type === 'pvp-sos') {
+        observer.manager.sendPose(pose())
+        expect(guest.manager.getRemotePlayers()[0].pose).toMatchObject({
+          lifeState: 'downed', hp: 0, maxHp: 100, downedTimeLeft: 20,
+        })
+      }
+    }
+    expect(accepted).toHaveBeenCalledTimes(requests.length)
+    expect(stray).not.toHaveBeenCalled()
+    const previous = observer.snapshots.at(-1)!
+    guest.snapshots.at(-1)!.demolitionMatch!.players.c.hp = 999
+    guest.snapshots.at(-1)!.toppledTreeIds!.pop()
+    await host.manager.leaveRoom()
+    expect(observer.snapshots.at(-1)).toEqual({ ...previous, hostId: 'b', revision: previous.revision + 1 })
+    Object.assign(match, { phase: 'victory', winnerId: 'b', winnerName: '玩家b', winnerReason: 'highest-hp' })
+    match.players.c.lifeState = 'ghost'
+    guest.manager.publishState({ ...round(), mode: 'demolition', demolitionMatch: match }, 'night')
+    expect(observer.snapshots.at(-1)).toMatchObject({ demolitionMatch: match, toppledTreeIds: ['树-1'] })
+    observer.manager.sendChat('胜利')
+    expect(observer.transport.sent.at(-1)?.message).toMatchObject({ message: { channel: 'ghost', bubble: true } })
+    await guest.manager.leaveRoom()
+    const late = await peer('d')
+    await late.manager.joinRoom(code)
+    expect(late.snapshots.at(-1)).toMatchObject({ hostId: 'c', demolitionMatch: match, toppledTreeIds: ['树-1'] })
+    observer.manager.publishState({ ...state, demolitionMatch: brawl(), toppledTreeIds: [], demolitionDamage: {} }, 'noon')
+    expect(late.snapshots.at(-1)).toMatchObject({ demolitionMatch: brawl(), toppledTreeIds: [], demolitionDamage: {} })
   })
 
   it('syncs damage, restoration, time and a running hide-and-seek round to a late guest', async () => {
@@ -308,6 +503,7 @@ describe('NetworkManager', () => {
     const accepted = vi.fn()
     host.bus.on('network:action', accepted)
     host.bus.on('chat:message', accepted)
+    host.bus.on('chat:bubble', accepted)
     host.bus.on('network:players', accepted)
     const receive = host.transport.handlers!.onMessage
     receive('unknown', { type: 'action', action: { type: 'detonate' } })
@@ -321,11 +517,32 @@ describe('NetworkManager', () => {
       { type: 'action', action: { type: 'set-time', timeOfDay: 'oops' } },
       { type: 'action', action: { type: 'morph', propId: '__proto__' } },
       { type: 'action', action: { type: 'tag', targetId: 12 } },
+      { type: 'action', action: { type: 'set-duration', preset: 'instant' } },
+      { type: 'action', action: { type: 'brawl-start', durationSec: -10 } },
+      { type: 'action', action: { type: 'brawl-start', botsCount: Infinity } },
+      { type: 'action', action: { type: 'tree-topple', treeId: 'bad', impulse: [0, 1, Infinity] } },
+      { type: 'action', action: { type: 'pvp-damage', targetPeerId: 'z', damage: -10 } },
+      { type: 'action', action: { type: 'pvp-damage', targetPeerId: 'z', damage: 20, direction: [] } },
+      { type: 'action', action: { type: 'pvp-revive', targetPeerId: 'z', progress: 2 } },
+      { type: 'action', action: { type: 'pvp-sos', activeUntil: NaN } },
+      { type: 'action', action: { type: 'chat-bubble', message: { ...chatMessage('x', 'all'), channel: 'other' } } },
+      { type: 'chat', message: { ...chatMessage('x', 'all'), bubble: 'true' } },
+      ...[{ hp: NaN }, { hp: 150, maxHp: 100 }, { lifeState: 'zombie' }, { downedTimeLeft: -1 },
+        { speechBubble: { id: 'x', text: 'ok', channel: 'x', expiresAt: 1 } }].map(fields => ({
+        type: 'pose', player: { ...profile, updatedAt: 5, pose: { ...pose(), ...fields } },
+      })),
       { type: 'pose', player: { ...profile, updatedAt: 10, pose: { ...pose(), speed: Infinity } } },
     ]) receive('b', packet)
     expect(accepted).not.toHaveBeenCalled()
     expect(host.manager.getSession().peerIds).toEqual(['b'])
     const last = guest.snapshots.at(-1)!
+    for (const extra of [
+      { toppledTreeIds: ['constructor'] }, { toppledTreeIds: [1] }, { toppledTreeIds: 'x' },
+      { demolitionMatch: { ...brawl(), phase: 'unknown' } },
+      { demolitionMatch: { ...brawl(), players: { x: fighter('other') } } },
+      { demolitionMatch: { ...brawl(), players: { x: { ...fighter('x'), damageDealt: Infinity } } } },
+      { demolitionMatch: { ...brawl(), players: { x: { ...fighter('x'), lifeState: 'invulnerable' } } } },
+    ]) guest.transport.handlers!.onMessage('z', { type: 'snapshot', snapshot: { ...last, revision: 99, ...extra } })
     guest.transport.handlers!.onMessage('z', {
       type: 'snapshot', snapshot: { ...last, revision: 99, hideSeek: { ...last.hideSeek, timeLeft: NaN } },
     })

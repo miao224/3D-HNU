@@ -1,8 +1,9 @@
 import type { IEventBus } from '../types/events'
 import type { UIState } from '../types/ui'
+import { localLife } from '../network/PlayerState'
 import { icon, type Icon } from './icons'
 
-export type Panel = 'lobby' | 'room' | 'settings' | 'map'
+export type Panel = 'lobby' | 'room' | 'settings' | 'map' | 'victory'
 export type TouchPreference = 'auto' | 'on' | 'off'
 
 export interface ViewState extends UIState {
@@ -97,9 +98,51 @@ export function savePreference(key: string, value: string): void {
 
 export function isSeeker({ session, gameplay }: ViewState): boolean {
   const { phase, seekerIds } = gameplay.hideSeek
-  return gameplay.mode === 'hide-and-seek' && (phase === 'hiding' || phase === 'seeking') && seekerIds.includes(session.localId)
+  return gameplay.mode === 'hide-and-seek' && (phase === 'hiding' || phase === 'seeking')
+    && seekerIds.includes(session.localId) && localLife(gameplay, session.localId) !== 'ghost'
 }
 
 export function isBlind(state: ViewState): boolean {
   return isSeeker(state) && state.gameplay.hideSeek.phase === 'hiding'
+}
+
+export function life({ session, gameplay }: ViewState) {
+  return localLife(gameplay, session.localId)
+}
+
+export function isSolo({ session }: ViewState): boolean {
+  return session.status === 'offline' && !session.roomCode
+}
+
+export function clock(seconds: number): string {
+  const left = Math.max(0, Math.ceil(seconds))
+  return String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0')
+}
+
+/** A held touch must also end if the player opens a panel, switches tabs or loses capture. */
+export function holdButton(node: HTMLButtonElement, signal: AbortSignal, change: (held: boolean) => void) {
+  let pointer: number | undefined
+  function release(event?: PointerEvent) {
+    if (pointer === undefined || (event && pointer !== event.pointerId)) return
+    const id = pointer
+    pointer = undefined
+    if (node.hasPointerCapture?.(id)) node.releasePointerCapture(id)
+    pressed(node, false)
+    change(false)
+  }
+  node.onpointerdown = event => {
+    if (event.button !== 0 || pointer !== undefined || node.disabled || signal.aborted) return
+    event.preventDefault()
+    event.stopPropagation()
+    pointer = event.pointerId
+    node.setPointerCapture?.(pointer)
+    pressed(node, true)
+    change(true)
+  }
+  node.onpointerup = node.onlostpointercapture = node.onpointercancel = release
+  node.oncontextmenu = event => event.preventDefault()
+  window.addEventListener('blur', () => release(), { signal })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) release() }, { signal })
+  signal.addEventListener('abort', () => release(), { once: true })
+  return release
 }

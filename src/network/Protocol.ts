@@ -1,15 +1,18 @@
-import type { AvatarPoseState, PlayerProfile } from '../types/avatar'
-import type { DemolitionEvent, HideSeekState } from '../types/gameplay'
-import type { NetworkMessage, RoomAction, RoomStateSnapshot } from '../types/network'
+import type { AvatarPoseState, PlayerProfile, SpeechBubbleData } from '../types/avatar'
+import type { DemolitionEvent, DemolitionMatchState, HideSeekState } from '../types/gameplay'
+import type { ChatMessage, NetworkMessage, RoomAction, RoomStateSnapshot } from '../types/network'
 import type { Vec3 } from '../types/world'
 
 export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
 export const ROLES = ['spectator', 'hider', 'seeker'] as const
+export const LIFE_STATES = ['alive', 'downed', 'ghost'] as const
+export const CHANNELS = ['all', 'ghost', 'sos'] as const
 const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo']
 const MODES = ['free-roam', 'demolition', 'hide-and-seek']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
 const TIMES = ['morning', 'noon', 'sunset', 'night']
 const PHASES = ['lobby', 'hiding', 'seeking', 'round-end']
+const DURATIONS = ['quick', 'standard', 'long']
 
 function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -43,11 +46,24 @@ export function displayText(value: string, limit: number): string {
 }
 
 function vector(value: unknown): value is Vec3 {
-  return Array.isArray(value) && value.length === 3 && value.every(n => finite(n, -1e6, 1e6))
+  return Array.isArray(value) && value.length === 3 && [0, 1, 2].every(i => finite(value[i], -1e6, 1e6))
 }
 
 function profile(value: unknown): value is PlayerProfile {
   return record(value) && validId(value.peerId) && text(value.nickname, 32) && choice(value.presetId, PRESETS)
+}
+
+function chat(value: unknown): value is ChatMessage {
+  return record(value) && validId(value.id) && validId(value.senderId) && text(value.senderName, 32)
+    && text(value.text, 240) && integer(value.timestamp)
+    && (value.channel === undefined || choice(value.channel, CHANNELS))
+    && (value.bubble === undefined || typeof value.bubble === 'boolean')
+    && (value.system === undefined || typeof value.system === 'boolean')
+}
+
+function bubble(value: unknown): value is SpeechBubbleData {
+  return record(value) && validId(value.id) && text(value.text, 240)
+    && choice(value.channel, CHANNELS) && finite(value.expiresAt, 0, Number.MAX_SAFE_INTEGER)
 }
 
 function pose(value: unknown): value is AvatarPoseState {
@@ -55,14 +71,27 @@ function pose(value: unknown): value is AvatarPoseState {
     && finite(value.pitch, -Math.PI, Math.PI) && finite(value.speed, 0, 10000)
     && typeof value.grounded === 'boolean' && choice(value.emote, EMOTES)
     && (value.morphedPropId === null || validId(value.morphedPropId))
+    && (value.lifeState === undefined || choice(value.lifeState, LIFE_STATES))
+    && (value.maxHp === undefined || finite(value.maxHp, 1, 1e9))
+    && (value.hp === undefined || finite(value.hp, 0, value.maxHp ?? 1e9))
+    && (value.downedTimeLeft === undefined || finite(value.downedTimeLeft, 0, 86400))
+    && (value.speechBubble == null || bubble(value.speechBubble))
 }
 
-function idList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= 512 && value.every(validId)
+function idList(value: unknown, max = 512): value is string[] {
+  if (!Array.isArray(value) || value.length > max) return false
+  for (const id of value) if (!validId(id)) return false
+  return true
+}
+
+function roundTiming(value: Record<string, unknown>) {
+  return (value.hidingDurationSec === undefined || finite(value.hidingDurationSec, 0, 86400))
+    && (value.seekingDurationSec === undefined || finite(value.seekingDurationSec, 0, 86400))
 }
 
 function hideSeek(value: unknown): value is HideSeekState {
   return record(value) && choice(value.phase, PHASES) && finite(value.timeLeft, 0, 86400)
+    && roundTiming(value) && (value.durationPreset === undefined || choice(value.durationPreset, DURATIONS))
     && (value.layoutSeed === undefined || integer(value.layoutSeed, 0xffffffff))
     && idList(value.seekerIds) && idList(value.caughtIds) && integer(value.soloBotsCount, 128)
     && (value.winner === undefined || value.winner === 'hiders' || value.winner === 'seekers')
@@ -70,9 +99,31 @@ function hideSeek(value: unknown): value is HideSeekState {
     && Object.entries(value.scores).every(([id, score]) => validId(id) && finite(score, -1e9, 1e9))
 }
 
+function match(value: unknown): value is DemolitionMatchState {
+  if (!record(value) || !choice(value.phase, ['sandbox', 'brawl-active', 'victory'])
+    || !finite(value.timeLeft, 0, 86400) || !finite(value.durationSec, 0, 86400)
+    || !integer(value.botsCount, 128) || !integer(value.comboCount)
+    || !integer(value.treesToppled) || !integer(value.buildingsDestroyed)
+    || (value.winnerId !== undefined && !validId(value.winnerId))
+    || (value.winnerName !== undefined && !text(value.winnerName, 32))
+    || (value.winnerReason !== undefined && !choice(value.winnerReason, ['last-standing', 'highest-hp']))
+    || !record(value.players)) return false
+  const players = Object.entries(value.players)
+  return players.length <= 512 && players.every(([id, p]) =>
+    validId(id) && record(p) && p.peerId === id && text(p.nickname, 32)
+    && finite(p.maxHp, 1, 1e9) && finite(p.hp, 0, p.maxHp)
+    && choice(p.lifeState, LIFE_STATES) && finite(p.downedTimeLeft, 0, 86400)
+    && integer(p.eliminations) && finite(p.damageDealt, 0, 1e12) && integer(p.revives)
+    && finite(p.demolitions, 0, 1e12)
+    && (p.revivedBy === undefined || validId(p.revivedBy))
+    && (p.sosActiveUntil === undefined || finite(p.sosActiveUntil, 0, Number.MAX_SAFE_INTEGER)))
+}
+
 function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !text(value.roomCode, 4) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
+    || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
+    || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, 16384))
     || !hideSeek(value.hideSeek) || !record(value.demolitionDamage)) return false
   const targets = Object.entries(value.demolitionDamage)
   return targets.length <= 4096 && targets.every(([id, damage]) =>
@@ -86,7 +137,7 @@ function demolition(value: unknown): value is DemolitionEvent {
     && integer(value.timestamp)
 }
 
-/** An action is an intent, never a client-authored hit, score, identity or snapshot. */
+/** These are requests. Gameplay still resolves hits, timing, range and scores on the host. */
 export function validAction(value: unknown): value is RoomAction {
   if (!record(value) || 'actorId' in value || 'senderId' in value) return false
   switch (value.type) {
@@ -98,9 +149,24 @@ export function validAction(value: unknown): value is RoomAction {
     case 'detonate':
     case 'reset-damage':
     case 'end-round': return true
-    case 'start-round': return value.soloBotsCount === undefined || integer(value.soloBotsCount, 128)
+    case 'start-round': return roundTiming(value) && (value.soloBotsCount === undefined || integer(value.soloBotsCount, 128))
+    case 'set-duration': return choice(value.preset, DURATIONS)
     case 'morph': return value.propId === null || validId(value.propId)
     case 'tag': return validId(value.targetId)
+    case 'pvp-damage':
+      return validId(value.targetPeerId) && finite(value.damage, 0, 1e6) && value.damage > 0
+        && (value.direction === undefined || vector(value.direction))
+        && (value.sourceId === undefined || validId(value.sourceId))
+    case 'pvp-sos': return value.activeUntil === undefined || finite(value.activeUntil, 0, Number.MAX_SAFE_INTEGER)
+    case 'pvp-revive':
+      return validId(value.targetPeerId) && (value.progress === undefined || finite(value.progress, 0, 1))
+    case 'brawl-start':
+      return (value.durationSec === undefined || (integer(value.durationSec, 86400) && value.durationSec > 0))
+        && (value.botsCount === undefined || integer(value.botsCount, 128))
+    case 'tree-topple':
+      return validId(value.treeId) && (value.origin === undefined || vector(value.origin))
+        && (value.impulse === undefined || vector(value.impulse))
+    case 'chat-bubble': return chat(value.message)
     default: return false
   }
 }
@@ -113,9 +179,7 @@ export function isNetworkMessage(data: unknown): data is NetworkMessage {
       return profile(data.player) && 'pose' in data.player && pose(data.player.pose)
         && 'updatedAt' in data.player && integer(data.player.updatedAt)
         && (!('role' in data.player) || data.player.role === undefined || choice(data.player.role, ROLES))
-    case 'chat':
-      return record(data.message) && validId(data.message.id) && text(data.message.text, 240)
-        && integer(data.message.timestamp) && text(data.message.senderName, 32) && validId(data.message.senderId)
+    case 'chat': return chat(data.message)
     case 'heartbeat': return integer(data.timestamp)
     case 'host': return validId(data.hostId) && integer(data.revision)
     case 'action': return validAction(data.action)

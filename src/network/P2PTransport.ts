@@ -2,7 +2,7 @@ import { joinRoom } from '@trystero-p2p/mqtt'
 import type { MessageAction, Room } from '@trystero-p2p/mqtt'
 import type { PlayerProfile } from '../types/avatar'
 import type { ChatMessage, ITransport, NetworkMessage, TransportHandlers } from '../types/network'
-import { decodePose, encodePose } from './PoseCodec'
+import { decodePose, encodePose, MAX_POSE_BYTES } from './PoseCodec'
 import { parseRoomCode } from './RoomCode'
 
 export const P2P_APP_ID = '3d-hnu-campus-v1'
@@ -45,7 +45,7 @@ function channels(room: Room, handlers: TransportHandlers, signal: AbortSignal) 
       if (packet) handlers.onMessage(peerId, packet)
     }, { signal })
   }
-  receive(pose, 545, (bytes, id) => {
+  receive(pose, MAX_POSE_BYTES, (bytes, id) => {
     const player = decodePose(bytes, id)
     return player && { type: 'pose', player }
   })
