@@ -3,10 +3,10 @@ import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, HideSeekRole, HideSeekState } from '../types/gameplay'
 import type { NetworkSession } from '../types/network'
 import type { Vec3 } from '../types/world'
-import { sanctuaryId } from '../core/Monuments'
 import { playCue } from '../audio/cues'
 import { Blindfold } from './Blindfold'
 import { Effects } from './Effects'
+import { PlayerLife } from './PlayerLife'
 import { defaultProps } from './PropModels'
 import { nextLayoutSeed, PropLayout } from './PropLayout'
 import { RoundProps } from './RoundProps'
@@ -30,6 +30,8 @@ export class HideAndSeekMode {
   private state: HideSeekState
   private readonly blindfold: Blindfold
   private readonly vfx: Effects
+  private readonly life: PlayerLife
+  private readonly ghosts = new Set<string>()
   private readonly catalog
   private bots?: SoloPropBots
   private roster = new Set<string>()
@@ -55,8 +57,12 @@ export class HideAndSeekMode {
     this.state = lobby(scores)
     this.blindfold = new Blindfold(ctx, bus)
     this.vfx = new Effects(ctx.scene, 'prop-hunt-effects')
+    this.life = new PlayerLife(ctx, bus)
     const items = ctx.world.getPropCatalog()
-    this.catalog = items.length ? items : defaultProps
+    this.catalog = items.length ? [...items, ...defaultProps.filter(item => !items.some(
+      other => item.id === other.id || item.fallbackShape === other.fallbackShape,
+    ))] : defaultProps
+    ctx.avatar.setPropCatalog?.(this.catalog)
     this.props = new RoundProps(ctx.scene)
     if (ctx.network.getSession().isHost) this.setLayout(nextLayoutSeed())
   }
@@ -64,11 +70,13 @@ export class HideAndSeekMode {
   private setLayout(seed: number): void {
     this.state.layoutSeed = seed
     if (this.layout?.seed === seed) return
-    this.layout = new PropLayout(this.ctx.physics, this.ctx.world.getLandmarks(), this.catalog, seed)
+    this.layout = new PropLayout(this.ctx.physics, this.ctx.world.getLandmarks(), this.catalog, seed, this.ctx.world.getInteriorZones?.() ?? [])
     this.props.show(this.layout)
   }
 
   private get localId(): string { return this.ctx.network.getSession().localId }
+  get lifeState() { return this.life.state }
+  get endgame(): boolean { return this.state.phase === 'seeking' && this.state.timeLeft <= 60 }
 
   private get playing(): boolean {
     return this.state.phase === 'hiding' || this.state.phase === 'seeking'
@@ -194,6 +202,7 @@ export class HideAndSeekMode {
       for (let i = 0; i < count; i++) this.roster.add(botId(i))
       this.bots.sync(this.state.caughtIds)
     }
+    for (const peer of this.state.caughtIds) this.ghost(peer)
     this.ctx.sound.play('round-start')
     if (this.getRole(this.localId) === 'hider') this.hint((this.state.hidingDurationSec ?? 60) + ' 秒躲藏 · 点击切换伪装，交互键锁定朝向')
     this.updateBlindfold()
@@ -300,13 +309,23 @@ export class HideAndSeekMode {
     else this.finish()
   }
 
+  private ghost(id: string): void {
+    if (this.ghosts.has(id)) return
+    this.ghosts.add(id)
+    if (id === this.localId) {
+      this.morph(null)
+      this.life.set('ghost', this.localPose?.position)
+      if (this.localPose) this.life.pose(this.localPose)
+    } else this.bus.emit('avatar:life-state', { peerId: id, state: 'ghost' })
+  }
+
   private catchEffect(id: string): void {
+    this.ghost(id)
     const at = this.position(id)
     if (at) this.vfx.burst(at, 'confetti', 1.74)
     playCue(this.ctx.sound, 'tag-hit', at)
     this.bots?.sync(this.state.caughtIds)
     if (id === this.localId) {
-      this.morph(null)
       this.hint('被发现了！现在可以观战')
     } else if (this.state.seekerIds.includes(this.localId)) {
       this.hint('发现伪装 · +100', 'success')
@@ -367,6 +386,9 @@ export class HideAndSeekMode {
     }
     if (next.phase === 'seeking' && old.phase === 'hiding') this.beginSeeking()
     if (next.phase === 'round-end' && old.phase !== 'round-end') this.announceWinner()
+    // Even a late snapshot that skips straight to settlement carries ghosts.
+    // Spectators keep flying until the next round, lobby or mode switch.
+    for (const id of next.caughtIds) this.ghost(id)
     this.updateBlindfold()
   }
 
@@ -420,6 +442,7 @@ export class HideAndSeekMode {
     const elapsed = this.backgroundTimer === undefined ? dt : this.elapsed()
     this.time += elapsed
     this.localPose = pose
+    this.life.pose(pose)
     this.vfx.update(dt)
     if (!this.playing) return
     const isHider = this.getRole(this.localId) === 'hider'
@@ -495,6 +518,12 @@ export class HideAndSeekMode {
   }
 
   private clearRound(): void {
+    this.life.set('alive', this.localPose?.position)
+    if (this.localPose) this.life.pose(this.localPose)
+    for (const id of this.ghosts) {
+      if (id !== this.localId) this.bus.emit('avatar:life-state', { peerId: id, state: 'alive' })
+    }
+    this.ghosts.clear()
     this.stopClock()
     this.blindfold.hide()
     this.unlockFacing()

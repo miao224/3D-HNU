@@ -1,13 +1,14 @@
 import { inSanctuary } from '../core/Monuments'
 import type { AvatarPoseState } from '../types/avatar'
 import type { IPhysicsWorld } from '../types/physics'
-import type { LandmarkInfo, PropCatalogItem, Vec3 } from '../types/world'
+import type { InteriorArchetype, InteriorZoneSpec, LandmarkInfo, PropCatalogItem, Vec3 } from '../types/world'
+import { defaultProps } from './PropModels'
 
 type Shape = PropCatalogItem['fallbackShape']
-type Kind = 'edge' | 'parking' | 'curb' | 'vendor'
+type Kind = 'edge' | 'parking' | 'curb' | 'vendor' | 'interior'
 type Lane = [kind: Kind, x1: number, z1: number, x2: number, z2: number, slots: number]
 interface Zone { id: string; quota: number; lanes: Lane[] }
-interface Slot { zone: string; kind: Kind; at: Vec3; yaw: number }
+interface Slot { zone: string; kind: Kind; at: Vec3; yaw: number; room?: InteriorZoneSpec }
 type Physics = Pick<IPhysicsWorld, 'raycast'>
 
 export interface Placement {
@@ -76,6 +77,16 @@ const zones: Zone[] = [
 
 const shapes: Record<Kind, Shape[]> = {
   edge: ['bench', 'planter', 'trashbin'], parking: ['bike'], curb: ['cone'], vendor: ['stall', 'trashbin'],
+  interior: ['desk', 'chair', 'extinguisher', 'box-stack', 'dispenser', 'bookshelf', 'locker', 'coffee-table'],
+}
+
+const furnishings: Record<InteriorArchetype, Shape[]> = {
+  academic: ['desk', 'chair', 'desk', 'dispenser', 'extinguisher', 'bookshelf'],
+  library: ['bookshelf', 'desk', 'bookshelf', 'chair', 'dispenser', 'extinguisher'],
+  lab: ['desk', 'locker', 'extinguisher', 'chair', 'box-stack'],
+  'cafe-club': ['coffee-table', 'chair', 'coffee-table', 'dispenser', 'bookshelf'],
+  dorm: ['locker', 'desk', 'chair', 'box-stack', 'dispenser'],
+  shop: ['box-stack', 'dispenser', 'locker', 'box-stack', 'extinguisher'],
 }
 
 // Extra approach clearances for actual entrances where the landmark looks
@@ -111,12 +122,12 @@ function shuffled<T>(items: T[], random: () => number): T[] {
 }
 
 export function separated(point: Vec3, radius: number, others: Placement[], landmarks: LandmarkInfo[]): boolean {
-  const [x, , z] = point
+  const [x, y, z] = point
   const clear = (a: number, b: number, margin: number) => Math.hypot(x - a, z - b) >= radius + margin
   if (inSanctuary(point, radius) || (x < 21.5 && x > 0 && Math.abs(z) < 3 + radius)) return false
   return landmarks.every(l => clear(l.position[0], l.position[2], 3) && clear(l.lookAt[0], l.lookAt[2], 3))
     && doorways.every(([a, b]) => clear(a, b, 3))
-    && others.every(p => clear(p.position[0], p.position[2], p.radius + .36))
+    && others.every(p => Math.abs(y - p.position[1]) >= 2.25 || clear(p.position[0], p.position[2], p.radius + .36))
 }
 
 /** Check the full, rotated footprint. A centre hit alone can leave wheels or
@@ -159,6 +170,7 @@ function slots(zone: string, y: number, [kind, x, z, endX, endZ, n]: Lane): Slot
 export class PropLayout {
   readonly decorations: Placement[] = []
   private readonly candidates: Slot[] = []
+  private readonly indoorSlots: Slot[] = []
   private readonly byShape = new Map<Shape, PropCatalogItem>()
 
   constructor(
@@ -166,8 +178,14 @@ export class PropLayout {
     readonly landmarks: LandmarkInfo[],
     catalog: PropCatalogItem[],
     readonly seed: number,
+    interiors: InteriorZoneSpec[] = [],
   ) {
     for (const item of catalog) this.byShape.set(item.fallbackShape, item)
+    for (const item of defaultProps) {
+      if (shapes.interior.includes(item.fallbackShape) && !this.byShape.has(item.fallbackShape)) {
+        this.byShape.set(item.fallbackShape, item)
+      }
+    }
     const random = layoutRandom(seed)
     for (const zone of zones) {
       const landmark = landmarks.find(l => l.id === zone.id)
@@ -196,6 +214,41 @@ export class PropLayout {
         if (this.decorations.length >= 24) break
       }
     }
+    for (const room of interiors) this.furnish(room)
+  }
+
+  /** Use the surveyed world-space floor anchors, not whatever room colliders
+   * have streamed to a particular peer. Leave spare slots for solo hiders. */
+  private furnish(room: InteriorZoneSpec): void {
+    const random = layoutRandom(this.seed ^ room.seed)
+    const levels = new Map<number, Vec3[]>()
+    for (const at of room.propAnchors) {
+      if (!at.every(Number.isFinite)) continue
+      const level = Math.round((at[1] - room.bounds.min[1]) / (room.floorHeight || 3.5))
+      const floor = levels.get(level) ?? []
+      floor.push(at)
+      levels.set(level, floor)
+    }
+    for (const anchors of levels.values()) {
+      const quota = Math.max(1, Math.min(12, Math.floor(anchors.length * .72)))
+      const kinds = shuffled(furnishings[room.archetype], random)
+      let placed = 0
+      for (const at of shuffled(anchors, random)) {
+        const yaw = room.entranceYaw + Math.floor(random() * 4) * Math.PI / 2
+        const slot: Slot = { zone: room.id, room, at, yaw, kind: 'interior' }
+        if (placed >= quota) {
+          this.indoorSlots.push(slot)
+          continue
+        }
+        for (let i = 0; i < kinds.length; i++) {
+          const point = this.place(slot, kinds[(placed + i) % kinds.length], this.decorations, random)
+          if (!point) continue
+          this.decorations.push(point)
+          placed++
+          break
+        }
+      }
+    }
   }
 
   private place(slot: Slot, shape: Shape, taken: Placement[], random: () => number): Placement | undefined {
@@ -203,6 +256,18 @@ export class PropLayout {
     if (!item) return
     const [width, , depth] = item.colliderSize
     const radius = Math.hypot(width, depth) * .5
+    if (slot.room) {
+      const { entrancePosition: entry, bounds: { min, max } } = slot.room
+      const [x, y, z] = slot.at
+      const dx = (Math.abs(Math.cos(slot.yaw)) * width + Math.abs(Math.sin(slot.yaw)) * depth) * .5
+      const dz = (Math.abs(Math.sin(slot.yaw)) * width + Math.abs(Math.cos(slot.yaw)) * depth) * .5
+      if (x - dx < min[0] || x + dx > max[0] || z - dz < min[2] || z + dz > max[2] ||
+        y < min[1] - .1 || y + item.colliderSize[1] > max[1] + .1 || inSanctuary(slot.at, radius)) return
+      if (Math.abs(entry[1] - y) < 2 && Math.hypot(entry[0] - x, entry[2] - z) < radius + 1.3) return
+      if (taken.some(p => Math.abs(p.position[1] - y) < 2.25 &&
+        Math.hypot(p.position[0] - x, p.position[2] - z) < radius + p.radius + .12)) return
+      return { position: [...slot.at], yaw: slot.yaw, radius, item, zone: slot.zone }
+    }
     if (!separated(slot.at, radius, taken, this.landmarks)) return
     const yaw = slot.yaw + (shape === 'bike' ? (random() - .5) * .13 : 0)
     const position = supportedPosition(this.physics, slot.at, yaw, item.colliderSize)
@@ -220,9 +285,14 @@ export class PropLayout {
     const taken = this.decorations.slice()
     const trySlot = (slot: Slot) => {
       const dx = slot.at[0] - x, dz = slot.at[2] - z, distance = Math.hypot(dx, dz)
-      if (distance < 3.5 || distance > 12.8 || Math.abs(slot.at[1] - y) > 2.25) return
-      if (this.physics.raycast([x, y + .85, z], [dx / distance, 0, dz / distance], distance)) return
-      for (const shape of shuffled(shapes[slot.kind], random)) {
+      if (slot.room) {
+        if (distance > 90 || Math.hypot(distance, y - slot.at[1]) < 3.5) return
+      } else {
+        if (distance < 3.5 || distance > 12.8 || Math.abs(slot.at[1] - y) > 2.25) return
+        if (this.physics.raycast([x, y + .85, z], [dx / distance, 0, dz / distance], distance)) return
+      }
+      const options = slot.room ? furnishings[slot.room.archetype] : shapes[slot.kind]
+      for (const shape of shuffled(options, random)) {
         const point = this.place(slot, shape, taken, random)
         if (point) {
           result.push(point)
@@ -230,6 +300,12 @@ export class PropLayout {
           break
         }
       }
+    }
+    // Indoor hiders may be behind walls or upstairs. Do not require a direct
+    // line of sight from the seeker, which would force every bot outdoors.
+    for (const slot of shuffled(this.indoorSlots, random)) {
+      if (result.length >= Math.ceil(count / 3)) break
+      trySlot(slot)
     }
     for (const slot of shuffled(this.candidates, random)) {
       if (result.length >= count) break
