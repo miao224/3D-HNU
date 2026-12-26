@@ -6,6 +6,37 @@ export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'night'
 export type QualityTier = 'low' | 'medium' | 'high'
 export type SurfaceMaterial = 'stone' | 'grass' | 'wood' | 'tile' | 'road'
 export type InteriorArchetype = 'academic' | 'library' | 'lab' | 'cafe-club' | 'dorm' | 'shop'
+export type HideSeekArenaId = 'core-academic' | 'yuelu-hall' | 'full-campus'
+
+export interface MapBounds {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+export interface MinimapConfig {
+  url: string
+  bounds: MapBounds
+  northUp: true
+}
+
+export interface TreePrototypeSpec {
+  id: string
+  url: string
+  trunkHeight: number
+  canopyRadius: number
+}
+
+export interface HideSeekArenaSpec {
+  id: HideSeekArenaId
+  name: string
+  subtitle: string
+  center: Vec3
+  radius: number
+  spawnPosition: Vec3
+  landmarkIds: string[]
+}
 
 /** Keep completion for the five starting destinations while accepting future manifest IDs. */
 export type LandmarkId =
@@ -32,6 +63,7 @@ export interface CampusChunkEntry {
   /** URLs in the manifest are relative to the manifest file. */
   url: string
   colliderUrl?: string
+  bounds?: MapBounds
   center: Vec3
   radius: number
   /** Larger values load first. */
@@ -77,6 +109,10 @@ export interface DestructibleTreeSpec {
   canopyRadius: number
   colorHex: string
   trunkColorHex: string
+  prototypeId?: string
+  scale?: number
+  rotationY?: number
+  protected?: boolean
 }
 
 /** World-space box. Rotation is around +Y in radians. */
@@ -109,6 +145,10 @@ export interface CampusChunkManifest {
   destructibles: DestructibleTargetSpec[]
   propCatalog: PropCatalogItem[]
   interiors?: InteriorZoneSpec[]
+  minimap?: MinimapConfig
+  treePrototypes?: TreePrototypeSpec[]
+  trees?: DestructibleTreeSpec[]
+  hideSeekArenas?: HideSeekArenaSpec[]
 }
 
 /** Progress ranges from 0 through 1. */
@@ -131,6 +171,11 @@ export interface IWorldSystem {
   getSurfaceAt?(pos: Vec3): SurfaceMaterial
   isInsideDongfanghongBgmQuietZone?(pos: Vec3): boolean
   getExtraSolidColliders?(): SolidBox[]
+  getMinimapConfig?(): MinimapConfig | null
+  getHideSeekArenas?(): HideSeekArenaSpec[]
+  setTreeVisible?(treeId: string, visible: boolean): void
+  restoreAllTreesVisual?(): void
+  getMemoryStats?(): { meshes: number; triangles: number; interiorsLoaded: number }
   /** Static, non-destructible surfaces with unique names and current world matrices. */
   getColliderMeshes(): Mesh[]
   update(dt: number): void

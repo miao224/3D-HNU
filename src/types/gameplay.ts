@@ -3,7 +3,7 @@ import type { AvatarPoseState, IAvatarSystem, LifeState } from './avatar'
 import type { ControlFrame } from './controls'
 import type { INetworkManager, RoomStateSnapshot } from './network'
 import type { IPhysicsWorld } from './physics'
-import type { IWorldSystem, Vec3 } from './world'
+import type { HideSeekArenaId, IWorldSystem, Vec3 } from './world'
 
 export type GameModeId = 'free-roam' | 'demolition' | 'hide-and-seek'
 export type WeaponId = 'c4' | 'firework-rpg' | 'shock-grenade'
@@ -42,6 +42,7 @@ export interface HideSeekState {
   hidingDurationSec?: number
   seekingDurationSec?: number
   durationPreset?: 'quick' | 'standard' | 'long'
+  arenaId?: HideSeekArenaId
 }
 
 export interface PlayerCombatState {
@@ -87,8 +88,9 @@ export type GameplayAction =
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
   | { type: 'detonate' }
   | { type: 'reset-damage' }
-  | { type: 'start-round'; soloBotsCount?: number; hidingDurationSec?: number; seekingDurationSec?: number }
+  | { type: 'start-round'; soloBotsCount?: number; hidingDurationSec?: number; seekingDurationSec?: number; arenaId?: HideSeekArenaId }
   | { type: 'set-duration'; preset: 'quick' | 'standard' | 'long' }
+  | { type: 'set-arena'; arenaId: HideSeekArenaId }
   | { type: 'morph'; propId: string | null }
   | { type: 'tag'; targetId: string }
   | { type: 'end-round' }

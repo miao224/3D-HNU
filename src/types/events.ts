@@ -4,7 +4,7 @@ import type { DemolitionEvent, GameplayState, SoundId, WeaponId } from './gamepl
 import type { ChatMessage, NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from './network'
 import type { PlayerPhysicsState } from './physics'
 import type { ToastMessage, UISettings } from './ui'
-import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
+import type { HideSeekArenaSpec, LandmarkId, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
 
 /**
  * Local, synchronous event protocol. Only NetworkMessage crosses a transport.
@@ -19,7 +19,7 @@ export interface AppEventMap {
   'engine:quality': QualityTier
   'engine:resize': { width: number; height: number; pixelRatio: number }
 
-  'world:ready': { landmarks: LandmarkInfo[]; propCatalog: PropCatalogItem[] }
+  'world:ready': { landmarks: LandmarkInfo[]; propCatalog: PropCatalogItem[]; minimap?: MinimapConfig | null; hideSeekArenas?: HideSeekArenaSpec[] }
   'world:time': TimeOfDay
   'world:teleport': LandmarkId
   /** Incremental collider changes after the initial getColliderMeshes() pass. */

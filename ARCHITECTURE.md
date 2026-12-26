@@ -4,26 +4,30 @@ The browser runs one Three.js scene, one WebGL 2 renderer and one animation loop
 The lobby becomes interactive after the three campus chunks, physics and player
 systems are ready. The simulation starts when the player enters the campus.
 
-## Working from main
+## Working from main (V3 / Wave 5.1)
 
 Use Node 24 and run `npm ci` in each new worktree. Use `npm run dev` locally.
 Run `npm run typecheck`, `npm test` and `npm run build` before returning a branch.
 Preview the generated `dist/` with `npm run preview`.
 
-| Worktree | Owned paths | Required named factories in the corresponding index.ts |
+| Worktree | Owned paths | Required named factories & responsibilities |
 | --- | --- | --- |
-| `wt-v2-interiors-world` | `src/world/**`, `public/assets/campus/manifest.json` | `createWorldSystem(bus): IWorldSystem`. Every non-protected modern campus building across all extracted chunks gets an enterable, AI-designed multi-floor interior with stairs, doors and Hide-and-Seek props. Exclude Mao's statue, Yuelu Mountain, Red Hall, Grand Auditorium, Yuelu Academy, Old Library/Special Collections, Zibei Pavilion and every protected early HNU heritage building. |
-| `wt-v2-physics-controls-avatar` | `src/physics/**`, `src/controls/**`, `src/avatar/**` | `createPhysicsWorld(bus): IPhysicsWorld`, `createAvatarSystem(bus): IAvatarSystem`, `createControls(bus): IControls` |
-| `wt-v2-demolition-pvp-audio` | `src/gameplay/**`, `src/audio/**` | `createGameplaySystem(bus): IGameplaySystem`, `createSoundEngine(bus): ISoundEngine` |
-| `wt-v2-network-ui` | `src/network/**`, `src/ui/**`, `src/styles/**` | `createNetworkManager(bus, transport?: ITransport): INetworkManager`, `createUI(bus): IUI` |
+| `wt-v3-true-campus-blender` | `scripts/blender/**`, `public/assets/**`, `src/world/**` | `createWorldSystem(bus): IWorldSystem`. Full 4-chunk contiguous HNU South Campus extraction from DigitalHNU (including `A/B/C/D` districts, Stadium/Gym, full Yuelu Academy, Peach Lake, Engineering quadrangle), dedicated low-poly colliders (`< 45K` total Rapier tris), `public/assets/campus/minimap.webp` with exact 1:1 `mapBounds`, instanced real DigitalHNU trees (`setTreeVisible`, `restoreAllTreesVisual`), smooth fog-aligned culling with zero pop-in, and non-destructive interiors (never hide real DigitalHNU facades!). |
+| `wt-v3-stability-physics-controls` | `src/physics/**`, `src/controls/**`, `src/avatar/**`, `src/core/**` | `createPhysicsWorld(bus): IPhysicsWorld`, `createAvatarSystem(bus): IAvatarSystem`, `createControls(bus): IControls`, `Engine`, `App`. `webglcontextlost`/`restored` recovery, DPR/VRAM safety caps, collider/trimesh allocation cleanup, `world:ready` forwarding of `minimap`/`hideSeekArenas`, smooth camera/teleport heading sync, and zero memory leaks. |
+| `wt-v3-gameplay-hideseek-demolition` | `src/gameplay/**`, `src/audio/**` | `createGameplaySystem(bus): IGameplaySystem`, `createSoundEngine(bus): ISoundEngine`. Instanced real-tree demolition using `world.setTreeVisible`/`restoreAllTreesVisual` + pooled falling animation, VFX geometry/material pooling, Hide-and-Seek compact arena zones (`core-academic`, `yuelu-hall`, `full-campus`) with generous default timing (`90s` hiding / `10min` seeking; `6m / 10m / 15m` presets), and full protection enforcement. |
+| `wt-v3-ui-map-polish` | `src/ui/**`, `src/styles/**`, `src/network/**` | `createNetworkManager(bus, transport?: ITransport): INetworkManager`, `createUI(bus): IUI`. 1:1 orthographic `minimap.webp` teleport map with accurate player arrow and real pin coordinates (no displaced pins), Hide-and-Seek arena & duration selector, protocol validation for `arenaId`/`set-arena`, lobby-only nickname lock, and 15s unskippable first-visit solemn notice preserved. |
 
-The coordinator owns `src/types/**`, `src/core/**`, `src/main.ts`, `index.html`,
-the root package and build files, `tests/**` and root documentation. The four
-Wave 3.1 workers must stay strictly inside the owned paths in the table above.
-Keep feature tests beside their implementation (`*.test.ts`) and coordinate
-shared contract changes before splitting work across worktrees. A worker must
-not edit another worker's directory or shared contracts while Wave 3.1 is in
-progress.
+The coordinator owns `src/types/**`, `src/main.ts`, `index.html`, root package/build
+files, `tests/**` and root documentation. The four Wave 5.1 workers must stay
+strictly inside the owned paths in the table above. Keep feature tests beside
+their implementation (`*.test.ts`) and do not edit another worker's directory
+or shared contracts while Wave 5.1 is in progress.
+
+### Mandatory Protection & Integrity Rules (Invariants)
+- **Protected landmarks & heritage sanctuaries** (zero demolition, zero interior replacement, zero prop/debris intrusion): Chairman Mao's statue & 16m sanctuary at Dongfanghong Square, Yuelu Mountain & Aiwanting, Red Hall (校一办公楼), Grand Auditorium (大礼堂), Yuelu Academy (岳麓书院), Zibei Pavilion (自卑亭), Old Library Ruins & Special Collections (老图书馆遗址与特藏分馆), Riverside Arch / Name Stone, and early HNU heritage buildings (七舍, 一舍, 二院, 肖劲光故居, 胜利斋).
+- **First-visit solemn notice**: 15-second unskippable notice on first visit remains strictly enforced.
+- **Identity & multiplayer rules**: Lobby-only nicknames (locked once entering campus/room); multiplayer mode forbids manual campus restore (automatic restore on new round/brawl only).
+- **Performance & stability budgets**: `< 45K` total Rapier static collider triangles, `< 450K` visible scene triangles, `< 180` draw calls, `<= 20 MB` total compressed campus GLBs, zero WebGL OOM crashes on 16 GB PC and mobile browsers.
 
 Every factory takes an `IEventBus` and returns a synchronous object. Keep the
 export names and interfaces intact. Use type-only imports from `src/types` for
@@ -34,7 +38,7 @@ responsible for importing concrete feature factories and passing dependencies.
 
 | File | Shared exports |
 | --- | --- |
-| [world.ts](src/types/world.ts) | `Vec3`, `TimeOfDay`, `QualityTier`, `SurfaceMaterial`, `InteriorArchetype`, `LandmarkId`, `LandmarkInfo`, `CampusChunkManifest`, `CampusChunkEntry`, `DestructibleTargetSpec`, `DestructibleTreeSpec`, `InteriorZoneSpec`, `PropCatalogItem`, `LoadProgress`, `IWorldSystem` |
+| [world.ts](src/types/world.ts) | `Vec3`, `TimeOfDay`, `QualityTier`, `SurfaceMaterial`, `InteriorArchetype`, `HideSeekArenaId`, `MapBounds`, `MinimapConfig`, `TreePrototypeSpec`, `HideSeekArenaSpec`, `LandmarkId`, `LandmarkInfo`, `CampusChunkManifest`, `CampusChunkEntry`, `DestructibleTargetSpec`, `DestructibleTreeSpec`, `InteriorZoneSpec`, `PropCatalogItem`, `LoadProgress`, `IWorldSystem` |
 | [physics.ts](src/types/physics.ts) | `MoveInput`, `PlayerPhysicsState`, `RaycastHit`, `DebrisSpawnConfig`, `IPhysicsWorld` |
 | [avatar.ts](src/types/avatar.ts) | `AvatarPresetId`, `CameraMode`, `EmoteId`, `LifeState`, `SpeechBubbleData`, `AvatarPoseState`, `PlayerProfile`, `IAvatarSystem` |
 | [controls.ts](src/types/controls.ts) | `ControlFrame`, `IControls` |
