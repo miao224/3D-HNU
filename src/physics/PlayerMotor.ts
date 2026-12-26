@@ -44,6 +44,10 @@ export class PlayerMotor {
   private stepDistance = 0
   private landedImpact = 0
   private surface?: SurfaceMaterial
+  private checkGroundOnNextTick = false
+  private awaitingGround = false
+  private awaitingGroundTimer = 0
+  private disposed = false
 
   constructor(
     private readonly world: RAPIER.World,
@@ -79,9 +83,16 @@ export class PlayerMotor {
     this.stepDistance = this.landedImpact = 0
     this.supported = this.grounded = false
     this.surface = undefined
+    this.checkGroundOnNextTick = false
+    this.awaitingGround = false
+    this.awaitingGroundTimer = 0
     this.previous = [...this.position]
     this.renderY = this.position[1]
     this.syncBody()
+  }
+
+  private hasGroundBelow(pos: Vec3): boolean {
+    return this.supportRay([pos[0], pos[1] + 1.0, pos[2]], 45) !== null
   }
 
   teleport(pos: Vec3) {
@@ -91,7 +102,11 @@ export class PlayerMotor {
     else this.lastSafe = [...pos]
     this.resetMotion()
     // Accept a jump on the first tick of a landmark transition.
-    if (!this.ghost) this.coyote = .12
+    if (!this.ghost) {
+      this.coyote = .12
+      // Defer wait-for-ground probe until the first physics tick after teleport.
+      this.checkGroundOnNextTick = true
+    }
     this.bus.emit('physics:teleported', [...this.position])
   }
 
@@ -213,6 +228,29 @@ export class PlayerMotor {
   }
 
   private walk(target: Vec3) {
+    if (this.checkGroundOnNextTick) {
+      this.checkGroundOnNextTick = false
+      if (!this.hasGroundBelow(this.position)) {
+        this.awaitingGround = true
+        this.awaitingGroundTimer = 1.5
+      }
+    }
+    if (this.awaitingGround) {
+      const movingIntent = Math.hypot(target[0], target[2]) >= IDLE_SPEED
+      if (this.hasGroundBelow(this.position) || movingIntent || this.jumpBuffer > 0 || this.awaitingGroundTimer <= 0) {
+        this.awaitingGround = false
+        this.awaitingGroundTimer = 0
+      } else {
+        this.awaitingGroundTimer = Math.max(0, this.awaitingGroundTimer - FIXED_DT)
+        this.drive.fill(0)
+        this.velocity.fill(0)
+        this.supported = true
+        this.grounded = true
+        this.renderY = this.position[1]
+        this.syncBody()
+        return
+      }
+    }
     this.tryJump()
     this.jumpBuffer = Math.max(0, this.jumpBuffer - FIXED_DT)
     this.coyote = Math.max(0, this.coyote - FIXED_DT)
@@ -308,5 +346,13 @@ export class PlayerMotor {
     if (!this.grounded) this.surface = undefined
   }
 
-  dispose() { this.world.removeCharacterController(this.controller) }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    try {
+      this.world.removeCharacterController(this.controller)
+    } catch {
+      // Ignore already-freed character controller handle.
+    }
+  }
 }

@@ -297,4 +297,17 @@ describe('V2 input frame', () => {
     expect(sample().aimingThrow).toBe(false)
     input.dispose()
   })
+
+  it('syncs teleported look yaw immediately and keeps camera heading exact with zero drag while unlocked', () => {
+    const { input, bus, doc, sample } = setupControls()
+    input.setLook(1.57, -0.1)
+    bus.emit('physics:teleported', [20.5, 0.024, -0.5])
+    // Mouse move while unlocked must NOT perturb the synced teleport yaw
+    doc.dispatch('mousemove', { buttons: 0, movementX: 240, movementY: 80 })
+    const frame = sample()
+    expect(frame.pointerLocked).toBe(false)
+    expect(frame.yaw).toBeCloseTo(1.57, 6)
+    expect(frame.pitch).toBeCloseTo(-0.1, 6)
+    input.dispose()
+  })
 })

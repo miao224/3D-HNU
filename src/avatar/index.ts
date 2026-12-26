@@ -1,4 +1,4 @@
-import { Group, Mesh, PerspectiveCamera, Scene, Vector3, type MeshBasicMaterial, type Object3D } from 'three'
+import { Group, Mesh, PerspectiveCamera, Scene, Texture, Vector3, type Material, type MeshBasicMaterial, type Object3D } from 'three'
 import type { IAvatarSystem, AvatarPoseState, AvatarPresetId, CameraMode, LifeState, SpeechBubbleData } from '../types/avatar'
 import type { RemotePlayerState } from '../types/network'
 import type { GameplayState } from '../types/gameplay'
@@ -171,13 +171,17 @@ export class AvatarSystem implements IAvatarSystem {
   private clearVisuals(root: Group) {
     this.props.set(root, null)
     bubbleOn(root)?.dispose()
+    delete root.userData.speechBubble
     ghostOn(root)?.dispose()
+    delete root.userData.ghost
     const ring = root.userData.downedRing as Mesh | undefined
     if (ring) {
       ring.removeFromParent()
       ring.geometry.dispose()
       ;(ring.material as MeshBasicMaterial).dispose()
+      delete root.userData.downedRing
     }
+    this.hiddenByGhost.delete(root)
   }
 
   private setRemoteLifeState(peerId: string, state: LifeState) {
@@ -281,6 +285,7 @@ export class AvatarSystem implements IAvatarSystem {
     if (!current) return
     this.clearVisuals(current.root)
     current.plate.dispose()
+    delete current.root.userData.nameplate
     current.root.removeFromParent()
     this.disposeObject(current.root)
     this.remote.delete(peerId)
@@ -309,12 +314,26 @@ export class AvatarSystem implements IAvatarSystem {
   }
 
   private disposeObject(root: Group) {
+    const geometries = new Set<{ dispose(): void }>()
+    const materials = new Set<Material>()
+    const textures = new Set<Texture>()
     root.traverse(object => {
-      const item = object as { geometry?: { dispose(): void }; material?: unknown }
-      item.geometry?.dispose()
-      const materials = Array.isArray(item.material) ? item.material : [item.material]
-      for (const value of materials) (value as { dispose?: () => void } | undefined)?.dispose?.()
+      const item = object as { geometry?: { dispose(): void }; material?: Material | Material[] }
+      if (item.geometry) geometries.add(item.geometry)
+      const list = Array.isArray(item.material) ? item.material : item.material ? [item.material] : []
+      for (const material of list) {
+        materials.add(material)
+        for (const value of Object.values(material)) {
+          if (value instanceof Texture && !value.userData?.shared) {
+            textures.add(value)
+          }
+        }
+      }
     })
+    for (const geometry of geometries) geometry.dispose()
+    for (const texture of textures) texture.dispose()
+    for (const material of materials) material.dispose()
+    root.clear()
   }
 }
 

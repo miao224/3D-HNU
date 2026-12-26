@@ -53,7 +53,7 @@ export class PropMorphVisuals {
   }
 
   dispose() {
-    for (const root of this.active) this.set(root, null)
+    for (const root of [...this.active]) this.set(root, null)
     this.catalog.clear()
   }
 }

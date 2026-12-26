@@ -7,6 +7,12 @@ import { detectQuality, QUALITY_CONFIG } from './QualityConfig'
 
 export type FrameUpdate = (dt: number) => void
 
+const FRAME_PRESSURE_MS = 80
+const FRAME_PRESSURE_MAX_SAMPLE_MS = 2000
+const FRAME_PRESSURE_HOLD_MS = 5000
+const ADAPTIVE_DPR_STEP = 0.25
+const ADAPTIVE_DPR_FLOOR = 1.0
+
 /** Owns the renderer, camera, resize observer and single render loop. Modules own their assets. */
 export class Engine {
   readonly scene = new Scene()
@@ -18,6 +24,12 @@ export class Engine {
   private tier: QualityTier
   private lastTime?: number
   private update?: FrameUpdate
+  private running = false
+  private contextLost = false
+  private disposed = false
+  private adaptiveMaxPixelRatio?: number
+  private pressureMs = 0
+  private lastFrameError?: string
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -32,11 +44,11 @@ export class Engine {
       antialias: quality !== 'low',
       powerPreference: quality === 'low' ? 'low-power' : 'high-performance',
     })
-    this.renderer.toneMapping = ACESFilmicToneMapping
-    this.renderer.outputColorSpace = SRGBColorSpace
-    this.renderer.shadowMap.type = PCFShadowMap
+    this.applyRendererConfig()
     this.setQuality(quality)
     this.observer.observe(canvas)
+    canvas.addEventListener('webglcontextlost', this.onContextLost, false)
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
     window.addEventListener('resize', this.resize)
     document.addEventListener('visibilitychange', this.resetClock)
   }
@@ -45,18 +57,39 @@ export class Engine {
     return this.tier
   }
 
+  get isContextLost(): boolean {
+    return this.contextLost
+  }
+
+  private applyRendererConfig(): void {
+    this.renderer.toneMapping = ACESFilmicToneMapping
+    this.renderer.outputColorSpace = SRGBColorSpace
+    this.renderer.shadowMap.type = PCFShadowMap
+  }
+
   setQuality(tier: QualityTier): void {
     this.tier = tier
+    this.adaptiveMaxPixelRatio = undefined
+    this.pressureMs = 0
     const config = QUALITY_CONFIG[tier]
     this.renderer.shadowMap.enabled = config.shadows
+    this.renderer.shadowMap.needsUpdate = config.shadows
     this.resize()
     this.bus.emit('engine:quality', tier)
   }
 
+  private effectivePixelRatio(): number {
+    const cap = this.adaptiveMaxPixelRatio !== undefined
+      ? Math.min(QUALITY_CONFIG[this.tier].maxPixelRatio, this.adaptiveMaxPixelRatio)
+      : QUALITY_CONFIG[this.tier].maxPixelRatio
+    return Math.min(window.devicePixelRatio || 1, cap)
+  }
+
   private readonly resize = (): void => {
+    if (this.disposed) return
     const width = Math.max(1, this.canvas.clientWidth)
     const height = Math.max(1, this.canvas.clientHeight)
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, QUALITY_CONFIG[this.tier].maxPixelRatio)
+    const pixelRatio = this.effectivePixelRatio()
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setDrawingBufferSize(width, height, pixelRatio)
@@ -65,32 +98,99 @@ export class Engine {
 
   private readonly resetClock = (): void => {
     this.lastTime = undefined
+    this.pressureMs = 0
+  }
+
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault()
+    if (this.disposed || this.contextLost) return
+    this.contextLost = true
+    this.renderer.setAnimationLoop(null)
+    this.resetClock()
+    this.bus.emit('app:error', {
+      source: 'webgl',
+      message: '图形上下文暂时中断，正在自动恢复画面…',
+    })
+  }
+
+  private readonly onContextRestored = (): void => {
+    if (this.disposed) return
+    this.contextLost = false
+    this.applyRendererConfig()
+    this.setQuality(this.tier)
+    this.resetClock()
+    if (this.running && this.update) {
+      this.renderer.setAnimationLoop(this.frame)
+    }
+    this.bus.emit('ui:toast', {
+      level: 'success',
+      text: '画面已恢复',
+      durationMs: 2600,
+    })
+  }
+
+  private checkFramePressure(rawMs: number): void {
+    if (this.tier !== 'high' || rawMs <= FRAME_PRESSURE_MS || rawMs >= FRAME_PRESSURE_MAX_SAMPLE_MS) {
+      this.pressureMs = 0
+      return
+    }
+    this.pressureMs += rawMs
+    if (this.pressureMs < FRAME_PRESSURE_HOLD_MS) return
+    this.pressureMs = 0
+    const current = this.effectivePixelRatio()
+    if (current <= ADAPTIVE_DPR_FLOOR) return
+    this.adaptiveMaxPixelRatio = Math.max(
+      ADAPTIVE_DPR_FLOOR,
+      Math.round((current - ADAPTIVE_DPR_STEP) * 100) / 100,
+    )
+    this.resize()
   }
 
   private readonly frame = (time: number): void => {
-    if (document.hidden || !this.update) return
+    if (this.disposed || this.contextLost || document.hidden || !this.update) return
+    const rawMs = this.lastTime === undefined ? 0 : Math.max(0, time - this.lastTime)
     // Discard long pauses and cap the simulation step at 50 ms.
-    const dt = Math.max(0, Math.min((time - (this.lastTime ?? time)) / 1000, 0.05))
+    const dt = Math.min(rawMs / 1000, 0.05)
     this.lastTime = time
-    this.update(dt)
-    this.renderer.render(this.scene, this.camera)
+    this.checkFramePressure(rawMs)
+    try {
+      this.update(dt)
+      this.renderer.render(this.scene, this.camera)
+      this.lastFrameError = undefined
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (this.lastFrameError !== message) {
+        this.lastFrameError = message
+        console.error('[Engine] Isolated frame error:', error)
+        this.bus.emit('app:error', { source: 'engine', message })
+      }
+    }
   }
 
   start(update: FrameUpdate): void {
+    if (this.disposed) return
     this.update = update
+    this.running = true
     this.resetClock()
-    this.renderer.setAnimationLoop(this.frame)
+    if (!this.contextLost) {
+      this.renderer.setAnimationLoop(this.frame)
+    }
   }
 
   stop(): void {
+    this.running = false
     this.renderer.setAnimationLoop(null)
     this.update = undefined
     this.resetClock()
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.stop()
     this.observer.disconnect()
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     window.removeEventListener('resize', this.resize)
     document.removeEventListener('visibilitychange', this.resetClock)
     this.renderer.dispose()
