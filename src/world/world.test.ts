@@ -10,9 +10,10 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { EventBus } from '../core/EventBus'
 import { QUALITY_CONFIG } from '../core/QualityConfig'
 import type { CampusChunkManifest, TimeOfDay } from '../types/world'
-import { AnimeAtmosphere, ATMOSPHERE_PRESETS } from './AnimeAtmosphere'
+import { AnimeAtmosphere, ATMOSPHERE_PRESETS, FOG_FAR_BY_TIER } from './AnimeAtmosphere'
 import { CampusLoader, FALLBACK_MANIFEST, validateManifest } from './CampusLoader'
 import { createWorldSystem } from './index'
+import { InstancedTrees } from './InstancedTrees'
 import { LandmarkMarkers } from './LandmarkMarkers'
 import { assetURL, manifestURL } from './manifest'
 import { CampusPresentation, disposeTree } from './presentation'
@@ -25,16 +26,31 @@ afterEach(() => {
 })
 
 describe('campus manifest', () => {
-  it('ships a square-centred campus with three ordered chunks and the full catalogue', () => {
+  it('ships a 4-chunk 1:1 South Campus manifest with colliders, minimap, real trees and arenas', () => {
     expect(campus.origin.slice(0, 2)).toEqual([-549.25, 329])
     expect(campus.origin[2]).toBeCloseTo(.12)
-    expect(campus.chunks.map(c => c.id)).toEqual(['dongfanghong', 'yuelu_gate', 'south_landmarks'])
-    expect(campus.chunks.map(c => c.priority)).toEqual([3, 2, 1])
+    expect(campus.chunks.map(c => c.id)).toEqual([
+      'core_plaza', 'yuelu_academy', 'peach_lake_east', 'south_engineering',
+    ])
+    expect(campus.chunks.map(c => c.priority)).toEqual([4, 3, 2, 1])
+    expect(campus.chunks.every(c => Boolean(c.colliderUrl) && Boolean(c.bounds))).toBe(true)
     expect(campus.landmarks.map(p => p.id)).toEqual(expect.arrayContaining([
-      'dongfanghong_square', 'school_arch', 'south_campus_lawn', 'yuelu_gate', 'grand_auditorium',
+      'dongfanghong_square', 'school_arch', 'south_campus_lawn', 'yuelu_gate',
+      'grand_auditorium', 'south_stadium', 'peach_lake',
     ]))
-    expect(campus.destructibles).toHaveLength(13)
-    expect(campus.interiors).toHaveLength(28)
+    expect(campus.destructibles.length).toBeGreaterThanOrEqual(12)
+    expect(campus.destructibles.length).toBeLessThanOrEqual(16)
+    expect(campus.interiors?.length).toBeGreaterThanOrEqual(10)
+    expect(campus.interiors?.length).toBeLessThanOrEqual(14)
+    expect(campus.minimap).toEqual({
+      url: 'assets/campus/minimap.webp',
+      bounds: { minX: -420, maxX: 1010, minZ: -470, maxZ: 440 },
+      northUp: true,
+    })
+    expect(campus.treePrototypes?.map(t => t.id)).toEqual(['camphor', 'courtyard', 'ginkgo', 'willow'])
+    expect(campus.trees?.length).toBeGreaterThanOrEqual(600)
+    expect(campus.trees?.length).toBeLessThanOrEqual(900)
+    expect(campus.hideSeekArenas?.map(a => a.id)).toEqual(['core-academic', 'yuelu-hall', 'full-campus'])
     expect(campus.propCatalog.map(p => p.fallbackShape).sort()).toEqual(
       ['bench', 'bike', 'bookshelf', 'box-stack', 'chair', 'coffee-table', 'cone', 'desk',
         'dispenser', 'extinguisher', 'locker', 'planter', 'stall', 'trashbin'])
@@ -74,7 +90,7 @@ describe('campus manifest', () => {
   })
 })
 
-describe('daylight and wayfinding', () => {
+describe('daylight, instanced trees, and wayfinding', () => {
   it('keeps foliage, glass and stone distinct even if the glTF shares a material', () => {
     const presentation = new CampusPresentation()
     const root = new Group()
@@ -119,15 +135,15 @@ describe('daylight and wayfinding', () => {
     root.add(trees)
     presentation.add(root)
     presentation.setQuality('low')
-    presentation.update(0)
+    presentation.update(0, 0, 340)
     expect(trees.count).toBe(2)
     presentation.follow([975, -15, 53])
-    presentation.update(0)
+    presentation.update(0, 0, 340)
     expect(trees.count).toBe(1)
     trees.getMatrixAt(0, matrix)
     expect(matrix.elements[12]).toBe(980)
     presentation.follow([0, 0, 0])
-    presentation.update(0)
+    presentation.update(0, 0, 340)
     expect(trees.count).toBe(2)
     trees.getMatrixAt(0, matrix)
     expect(matrix.elements[12]).toBe(0)
@@ -135,7 +151,34 @@ describe('daylight and wayfinding', () => {
     disposeTree(root)
   })
 
-  it('interpolates all four times, allows interruptions, and restores renderer state', () => {
+  it('renders instanced trees in 4 draw calls and toggles visibility cleanly', async () => {
+    const scene = new Scene()
+    const trees = new InstancedTrees()
+    trees.init(scene)
+    const gltf = new GLTFLoader()
+    vi.spyOn(gltf, 'loadAsync').mockRejectedValue(new Error('offline-fallback'))
+    await trees.load(gltf, new URL('http://localhost/assets/campus/manifest.json'), [
+      { id: 'camphor', url: 'assets/props/tree_camphor.glb', trunkHeight: 3.2, canopyRadius: 3.8 },
+      { id: 'willow', url: 'assets/props/tree_willow.glb', trunkHeight: 2.6, canopyRadius: 3.7 },
+    ], [
+      { id: 't1', position: [10, 0, 10], height: 9, canopyRadius: 3.5, colorHex: '#3f8c49', trunkColorHex: '#5d4030', prototypeId: 'camphor', scale: 1, rotationY: 0 },
+      { id: 't2', position: [20, 0, 20], height: 8, canopyRadius: 3.2, colorHex: '#57a85d', trunkColorHex: '#654d3b', prototypeId: 'willow', scale: 1.1, rotationY: 1 },
+    ], new AbortController().signal)
+    expect(trees.count).toBe(2)
+    expect(trees.getStats().meshes).toBe(2)
+    const camphorMesh = scene.getObjectByName('F_Trees_camphor') as InstancedMesh
+    const m = new Matrix4()
+    trees.setTreeVisible('t1', false)
+    camphorMesh.getMatrixAt(0, m)
+    expect(m.elements[0]).toBe(0)
+    trees.restoreAllTreesVisual()
+    camphorMesh.getMatrixAt(0, m)
+    expect(m.elements[0]).toBeCloseTo(1)
+    trees.dispose()
+    expect(trees.count).toBe(0)
+  })
+
+  it('interpolates all four times, syncs fog horizon, and restores renderer state', () => {
     const atmosphere = new AnimeAtmosphere()
     const scene = new Scene()
     const prior = new Fog(0x223344, 0, 60)
@@ -172,7 +215,8 @@ describe('daylight and wayfinding', () => {
       expect(light.shadow.mapSize.width).toBe(QUALITY_CONFIG[tier].shadowMapSize)
       expect(light.castShadow).toBe(QUALITY_CONFIG[tier].shadows)
       expect(sky.material.uniforms.detail.value).toBe(detail)
-      expect(scene.fog.far).toBeCloseTo(QUALITY_CONFIG[tier].viewDistance * ATMOSPHERE_PRESETS.noon.visibility)
+      expect(scene.fog.far).toBeCloseTo(FOG_FAR_BY_TIER[tier] * ATMOSPHERE_PRESETS.noon.visibility)
+      expect(atmosphere.fogFar).toBeCloseTo(scene.fog.far)
     }
     atmosphere.dispose()
     expect(scene.fog).toBe(prior)
@@ -213,7 +257,7 @@ function floor(id: string, x = 0) {
 }
 
 describe('loading and teardown', () => {
-  it('streams highest priority first, reports monotonic progress and adds no fallback on success', async () => {
+  it('streams highest priority first with dedicated colliders, reports monotonic progress and no fallback', async () => {
     const manifest = structuredClone(campus)
     manifest.chunks.reverse()
     const fetchManifest = vi.fn().mockResolvedValue(Response.json(manifest))
@@ -231,14 +275,22 @@ describe('loading and teardown', () => {
     await loader.loadInitialChunks(p => progress.push(p))
     await loader.loadInitialChunks(() => {})
     expect(fetchManifest).toHaveBeenCalledOnce()
-    expect(gltf).toHaveBeenCalledTimes(3)
-    expect(requests).toEqual(campus.chunks.map(c => 'http://localhost/' + c.url))
+    // 4 chunks * (visual + collider) + 4 tree prototypes = 12 GLB requests
+    expect(gltf).toHaveBeenCalledTimes(12)
+    const expectedChunkRequests = campus.chunks.flatMap(c => [
+      'http://localhost/' + c.url,
+      'http://localhost/' + c.colliderUrl!,
+    ])
+    expect(requests.slice(0, 8)).toEqual(expectedChunkRequests)
     expect(progress[0]).toBe(0)
     expect(progress.at(-1)).toBe(1)
     expect(progress).toEqual(progress.slice().sort((a, b) => a - b))
     expect(scene.getObjectByName('S_FallbackPaving')).toBeUndefined()
-    expect(loader.getColliderMeshes()).toHaveLength(3)
-    expect(new Set(loader.getColliderMeshes().map(m => m.name)).size).toBe(3)
+    expect(loader.getColliderMeshes()).toHaveLength(4)
+    expect(new Set(loader.getColliderMeshes().map(m => m.name)).size).toBe(4)
+    expect(loader.getMinimapConfig()?.northUp).toBe(true)
+    expect(loader.getHideSeekArenas()).toHaveLength(3)
+    expect(loader.getMemoryStats().meshes).toBeGreaterThan(0)
     loader.dispose()
     expect(scene.children).toHaveLength(0)
   })

@@ -3,8 +3,8 @@ import {
   Texture, Vector3,
 } from 'three'
 import type { Object3D } from 'three'
-import { QUALITY_CONFIG } from '../core/QualityConfig'
 import type { QualityTier, Vec3 } from '../types/world'
+import { FOG_FAR_BY_TIER } from './AnimeAtmosphere'
 import { lampGlow } from './lampGlow'
 
 interface Grove {
@@ -14,6 +14,11 @@ interface Grove {
   far: boolean
 }
 
+interface FadeBatch {
+  materials: MeshStandardMaterial[]
+  progress: number
+}
+
 const foliage = /^(?:F_)|leaf|foliage|tree|hedge|shrub|树|枝叶/i
 
 function prepare(material: Material, leaves: boolean): void {
@@ -21,8 +26,6 @@ function prepare(material: Material, leaves: boolean): void {
   const color = material.color
   const hsl = color.getHSL({ h: 0, s: 0, l: 0 })
   if (hsl.l < .88) color.offsetHSL(0, .022, hsl.l < .19 ? .022 : .008)
-  // The baked pigments use vertex colours, with mostly white base factors.
-  // A little bounced light keeps the near-black underside of eaves readable.
   material.roughness = Math.max(material.roughness, .59)
   if (material.map) material.map.anisotropy = 4
   if (leaves || foliage.test(material.name)) {
@@ -45,8 +48,8 @@ function grove(mesh: InstancedMesh): Grove {
 }
 
 /**
- * Source groves can span a kilometre. Keep only nearby instances in the draw
- * range and rebuild it after walking several metres, including after teleports.
+ * Fog-synced visibility and smooth chunk fade-in: architecture culls ONLY beyond
+ * fog.far * 1.15 so distant buildings dissolve softly into anime mist with ZERO pop-in.
  */
 export class CampusPresentation {
   private readonly groves: Grove[] = []
@@ -54,16 +57,19 @@ export class CampusPresentation {
   private readonly materials = new Set<Material>()
   private readonly glow = new Map<MeshStandardMaterial, number>()
   private readonly halos: Array<NonNullable<ReturnType<typeof lampGlow>>> = []
+  private readonly fading: FadeBatch[] = []
   private readonly last = new Vector3(Infinity, Infinity, Infinity)
   private readonly position = new Vector3()
   private tier: QualityTier = 'medium'
   private evening = 0
+  private lastFogFar = FOG_FAR_BY_TIER.medium
+  private meshCount = 0
+  private triangleCount = 0
 
-  add(root: Object3D, replaced?: Set<Mesh>): void {
+  add(root: Object3D, replaced?: Set<Mesh>, smoothFade = false): void {
     root.updateWorldMatrix(true, true)
-    // glTF may reuse the same base material on a wall, leaves and a lamp.
-    // Share a variant within each role so emission never leaks onto masonry.
     const variants = new Map<Material, Map<string, Material>>()
+    const fadeMaterials: MeshStandardMaterial[] = []
     const variant = (original: Material, role: string): Material => {
       let cache = variants.get(original)
       if (!cache) {
@@ -76,14 +82,22 @@ export class CampusPresentation {
       cache.set(role, material)
       prepare(material, role === 'leaves')
       this.materials.add(material)
-      if (material instanceof MeshStandardMaterial && (role === 'lamp' || role === 'window')) {
-        const gain = role === 'lamp' ? 1.7 : .68
-        material.emissive = new Color(role === 'lamp' ? 0xffac4d : 0xffbf79)
-        material.emissiveIntensity = this.evening * gain
-        this.glow.set(material, gain)
+      if (material instanceof MeshStandardMaterial) {
+        if (role === 'lamp' || role === 'window') {
+          const gain = role === 'lamp' ? 1.7 : .68
+          material.emissive = new Color(role === 'lamp' ? 0xffac4d : 0xffbf79)
+          material.emissiveIntensity = this.evening * gain
+          this.glow.set(material, gain)
+        }
+        if (smoothFade && !material.transparent && role !== 'leaves') {
+          material.transparent = true
+          material.opacity = 0.05
+          fadeMaterials.push(material)
+        }
       }
       return material
     }
+
     root.traverse(mesh => {
       if (!(mesh instanceof Mesh) || replaced?.has(mesh)) return
       const role = /^D_(Glow|Lantern)/.test(mesh.name) ? 'lamp'
@@ -92,6 +106,9 @@ export class CampusPresentation {
         ? mesh.material.map(m => variant(m, role)) : variant(mesh.material, role)
       mesh.receiveShadow = true
       mesh.castShadow = !/^S_|^D_Signs|^D_Glow|^D_Calligraphy/.test(mesh.name)
+      this.meshCount++
+      const idxCount = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0
+      this.triangleCount += Math.round(idxCount / 3)
       if (mesh instanceof InstancedMesh) this.groves.push(grove(mesh))
       else this.tiles.push({
         mesh, bounds: new Box3().setFromObject(mesh),
@@ -99,6 +116,11 @@ export class CampusPresentation {
       })
     })
     for (const [original, cache] of variants) if (!cache.has('base')) original.dispose()
+
+    if (fadeMaterials.length) {
+      this.fading.push({ materials: fadeMaterials, progress: 0 })
+    }
+
     const halo = lampGlow(root)
     if (halo) {
       this.halos.push(halo)
@@ -126,7 +148,26 @@ export class CampusPresentation {
     this.position.fromArray(position)
   }
 
-  update(evening: number): void {
+  update(evening: number, dt = 0, fogFar?: number): void {
+    // Advance smooth chunk fade-in transitions and restore opaque state cleanly
+    if (this.fading.length && dt > 0) {
+      for (let i = this.fading.length - 1; i >= 0; i--) {
+        const batch = this.fading[i]
+        batch.progress = Math.min(1, batch.progress + dt / 0.45)
+        const alpha = batch.progress * batch.progress * (3 - 2 * batch.progress)
+        for (const m of batch.materials) {
+          if (batch.progress >= 1) {
+            m.opacity = 1
+            m.transparent = false
+            m.needsUpdate = true
+          } else {
+            m.opacity = 0.05 + 0.95 * alpha
+          }
+        }
+        if (batch.progress >= 1) this.fading.splice(i, 1)
+      }
+    }
+
     if (this.evening !== evening) {
       for (const [m, gain] of this.glow) m.emissiveIntensity = evening * gain
       for (const halo of this.halos) {
@@ -135,19 +176,25 @@ export class CampusPresentation {
       }
       this.evening = evening
     }
-    if (this.position.distanceToSquared(this.last) < 36) return
+
+    const effectiveFog = fogFar ?? FOG_FAR_BY_TIER[this.tier]
+    const fogChanged = Math.abs(effectiveFog - this.lastFogFar) > 8
+    if (!fogChanged && this.position.distanceToSquared(this.last) < 16) return
     this.last.copy(this.position)
+    this.lastFogFar = effectiveFog
+
     const { x, y, z } = this.position
-    const distance = QUALITY_CONFIG[this.tier].viewDistance
-    const architecture = { low: 150, medium: 320, high: 610 }[this.tier]
-    const trim = { low: 68, medium: 108, high: 178 }[this.tier]
+    // Architecture dissolves 100% into mist BEFORE culling (1.15x fogFar) -> ZERO pop-in!
+    const architecture = effectiveFog * 1.15
+    const surfaceRange = effectiveFog * 1.25
+    const trim = effectiveFog * 0.92
     for (const { mesh, bounds, detail } of this.tiles) {
-      const range = detail ? trim : mesh.name.startsWith('S_') ? distance + 10 : architecture
+      const range = detail ? trim : mesh.name.startsWith('S_') ? surfaceRange : architecture
       mesh.visible = bounds.distanceToPoint(this.position) <= range
     }
     for (const { mesh, matrices, centers, far } of this.groves) {
-      const limit = distance * (far ? .84 : .68)
-      mesh.castShadow = !far || this.tier === 'high'
+      const limit = far ? effectiveFog * 1.15 : effectiveFog * 1.05
+      mesh.castShadow = !far && this.tier !== 'low'
       let n = 0
       for (let i = 0; i < centers.length / 3; i++) {
         const dx = centers[i * 3] - x
@@ -164,12 +211,25 @@ export class CampusPresentation {
     }
   }
 
+  getStats(): { meshes: number; triangles: number } {
+    return { meshes: this.meshCount, triangles: this.triangleCount }
+  }
+
   dispose(): void {
+    // Properly dispose lampGlow geometries and ShaderMaterials on teardown!
+    for (const halo of this.halos) {
+      halo.geometry.dispose()
+      halo.material.dispose()
+      halo.removeFromParent()
+    }
+    this.halos.length = 0
+    this.fading.length = 0
     this.materials.clear()
     this.glow.clear()
-    this.halos.length = 0
     this.tiles.length = 0
     this.groves.length = 0
+    this.meshCount = 0
+    this.triangleCount = 0
   }
 }
 

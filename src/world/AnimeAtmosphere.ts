@@ -24,6 +24,13 @@ interface Preset {
   visibility: number
 }
 
+/** Synced fog horizon per tier so distant buildings dissolve softly into mist before culling. */
+export const FOG_FAR_BY_TIER: Record<QualityTier, number> = {
+  low: 340,
+  medium: 560,
+  high: 880,
+}
+
 export const ATMOSPHERE_PRESETS: Record<TimeOfDay, Preset> = {
   morning: {
     zenith: 0x419ef3, horizon: 0xffe4cc, cloudLight: 0xfff6e3, cloudShade: 0xedc0b0,
@@ -68,7 +75,7 @@ export class AnimeAtmosphere {
   private readonly current = state(ATMOSPHERE_PRESETS.noon)
   private readonly sun = new DirectionalLight()
   private readonly fill = new HemisphereLight()
-  private readonly fog = new Fog(0xffffff, 40, 400)
+  private readonly fog = new Fog(0xffffff, 150, 560)
   private readonly sky = new Mesh(new SphereGeometry(1, 36, 18), new ShaderMaterial({
     side: BackSide,
     depthWrite: false,
@@ -100,7 +107,7 @@ export class AnimeAtmosphere {
     scene.fog = this.fog
     this.sky.name = 'Campus sky'
     this.sky.frustumCulled = false
-    this.sky.renderOrder = 1000 // shade the unoccluded sky after opaque surfaces
+    this.sky.renderOrder = 1000
     this.sun.name = 'Campus sun'
     this.sun.shadow.bias = -.00016
     this.sun.shadow.normalBias = .038
@@ -162,6 +169,10 @@ export class AnimeAtmosphere {
     return Math.min(1, this.current.stars * 2.4)
   }
 
+  get fogFar(): number {
+    return this.fog.far
+  }
+
   dispose(): void {
     this.sky.removeFromParent()
     this.sun.removeFromParent()
@@ -187,8 +198,8 @@ export class AnimeAtmosphere {
     this.fill.groundColor.copy(preset.ground)
     this.fill.intensity = preset.hemiIntensity
     this.fog.color.copy(preset.horizon)
-    this.fog.far = QUALITY_CONFIG[this.quality].viewDistance * preset.visibility
-    this.fog.near = this.fog.far * .13
+    this.fog.far = FOG_FAR_BY_TIER[this.quality] * preset.visibility
+    this.fog.near = this.fog.far * .28
     if (this.renderer) this.renderer.toneMappingExposure = preset.exposure
   }
 }

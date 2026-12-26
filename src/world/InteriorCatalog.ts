@@ -36,42 +36,33 @@ export interface Building extends InteriorZoneSpec {
   doorWidth: number
 }
 
-// Wall lines measured on the decoded batches. Meshopt batches also include
-// paths, landscaping, roof overhangs and, in two cases, neighbouring wings.
-// Width is along the entrance facade. Offset is along local +X.
-type Survey = [string, string, InteriorArchetype, number, number, number, number, number, number?]
-const surveyed: Record<string, Survey> = {
-  B_Fulin: ['fulin_hall', '复临舍', 'academic', 114, 156, 50, 63, NORTH, -17],
-  B_Library: ['main_library', '图书馆总馆', 'library', 46, -82, 52, 61, SOUTH],
-  B_Office: ['faculty_office', '第二办公楼', 'academic', 103, 83, 52, 49, WEST],
-  B_District_1543940476: ['nano_lab', '纳米楼', 'lab', -97, -135, 71, 30, SOUTH, -19],
-  B_District_1544638613: ['arts_centre', '艺术教育中心', 'cafe-club', -80, 13, 26, 10.8, WEST + .195],
-  B_District_1544638614: ['post_shop', '校园邮局', 'shop', -65.5, 2, 15.6, 9.4, NORTH],
-  B_District_272516788: ['east_teaching', '教学东楼', 'academic', -1, -201, 85, 28, SOUTH],
-  B_District_312886955: ['zeng_hall', '曾宪梓楼', 'library', -42, 81, 30, 22, EAST],
-  B_District_312886965: ['chemistry', '化工楼', 'lab', 19, -146, 119, 21, SOUTH, -28],
-  B_District_272516776: ['central_teaching', '教学中楼', 'academic', 190, 165, 99, 24, NORTH],
-  B_District_272516779: ['business', '工商管理学院', 'academic', 132, 261, 74, 45, WEST],
-  B_District_310763589: ['yifu_hall', '逸夫楼', 'lab', -13, 220, 87, 72, NORTH, 12],
-  B_District_337142411: ['environment', '环境馆', 'lab', -28, 137.5, 54, 62, EAST],
-  B_District_337142451: ['north_teaching', '教学北楼', 'academic', 198, 64, 134, 20, NORTH, 8],
-  B_District_337183033: ['quadrangle', '四合院社团中心', 'cafe-club', 238, 114, 49, 45, NORTH],
-  B_District_1544900234: ['architecture', '建筑学院', 'academic', 253, 156.5, 23, 31, NORTH],
-}
+// 12 curated enterable modern HNU buildings tucked cleanly inside real DigitalHNU
+// footprints (strictly excluding ALL protected monuments and heritage buildings!).
+// Real DigitalHNU building exteriors are NEVER hidden.
+type CuratedEntry = [
+  id: string, name: string, archetype: InteriorArchetype,
+  x: number, z: number, width: number, depth: number, yaw: number,
+  offset: number, floors: number, chunkHint: string,
+]
+export const CURATED_INTERIORS: readonly CuratedEntry[] = [
+  ['fulin_hall',        '复临舍',           'academic',  114,  156, 42, 50, NORTH, -14, 3, 'core_plaza'],
+  ['main_library',      '图书馆总馆',       'library',    46,  -82, 44, 48, SOUTH,   0, 3, 'core_plaza'],
+  ['faculty_office',    '第二办公楼',       'academic',  103,   83, 40, 36, WEST,    0, 3, 'core_plaza'],
+  ['north_teaching',    '教学北楼',         'academic',  198,   56, 56, 18, NORTH,   0, 3, 'core_plaza'],
+  ['central_teaching',  '教学中楼',         'academic',  198,  163, 54, 20, NORTH,   0, 3, 'core_plaza'],
+  ['electrical_hall',   '电气与信息工程学院', 'lab',       166, -209, 52, 22, SOUTH,   0, 3, 'core_plaza'],
+  ['business',          '工商管理学院',     'academic',  126,  258, 46, 34, WEST,    0, 3, 'south_engineering'],
+  ['yifu_hall',         '逸夫楼',           'lab',       -13,  222, 54, 42, NORTH,   8, 3, 'south_engineering'],
+  ['civil_eng',         '土木工程学院',     'lab',       276,  246, 50, 32, NORTH,   0, 3, 'south_engineering'],
+  ['law_school',        '法学院',           'academic',  338,   70, 48, 22, NORTH,   0, 3, 'peach_lake_east'],
+  ['fifth_canteen',     '五食堂生活楼',     'cafe-club', 460,   93, 34, 32, WEST,    0, 2, 'peach_lake_east'],
+  ['peach_lake_design', '桃子湖设计艺术楼', 'cafe-club', 651,  -95, 36, 18, WEST,    0, 2, 'peach_lake_east'],
+]
 
 function seeded(id: string): number {
   let seed = 2166136261
   for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619)
   return seed >>> 0
-}
-
-function archetypeFor(name: string): InteriorArchetype {
-  if (/library|study|图书|自习/i.test(name)) return 'library'
-  if (/lab|research|science|实验|科研|理工/i.test(name)) return 'lab'
-  if (/cafe|coffee|club|咖啡|社团|创客/i.test(name)) return 'cafe-club'
-  if (/dorm|residence|apartment|宿舍|公寓/i.test(name)) return 'dorm'
-  if (/shop|store|market|kiosk|商店|商铺|超市/i.test(name)) return 'shop'
-  return 'academic'
 }
 
 function planPoint(site: Site, x: number, z: number): [number, number] {
@@ -96,21 +87,21 @@ function building(site: Site, ground: CampusGround): Building {
   const [x, z] = planPoint(site, offset, depth / 2)
   const heightAt = (u: number, v: number) => ground.sample(...planPoint(site, u, v))?.height
   let high = -Infinity, low = Infinity
-  const nx = Math.ceil(width / 3), nz = Math.ceil(depth / 3)
+  const nx = Math.max(2, Math.ceil(width / 6)), nz = Math.max(2, Math.ceil(depth / 6))
   for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
     const h = heightAt(width * (i / nx - .5), depth * (j / nz - .5))
     if (h !== undefined) { high = Math.max(h, high); low = Math.min(h, low) }
   }
-  const threshold = heightAt(offset, depth / 2) ?? site.bottom
-  // Allow for the library's retained stone forecourt at the foot of its steps.
-  const floor = Math.max(high, threshold, id === 'main_library' ? 1.7 : -Infinity) + .08
-  const foundation = Math.max(.24, floor - Math.min(low, threshold) + .24)
-  const floors = Math.min(4, Math.max(2, Math.round((site.top - floor) / STOREY)))
+  const threshold = heightAt(offset, depth / 2 + 1.5) ?? heightAt(offset, depth / 2) ?? site.bottom
+  const floorBase = Number.isFinite(high) ? Math.max(threshold, Math.min(high, threshold + 1.8)) : threshold
+  const floor = Math.max(floorBase, id === 'main_library' ? 1.5 : -Infinity) + .08
+  const foundation = Math.max(.24, floor - Math.min(Number.isFinite(low) ? low : threshold, threshold) + .24)
+  const floors = Math.min(3, Math.max(2, Math.round((site.top - floor) / STOREY)))
   const silhouette = Math.max(floors * STOREY, site.top - floor)
   const bounds = envelope(site)
   bounds.min[1] = floor
   bounds.max[1] = floor + floors * STOREY
-  let run = Math.max(1.1, (floor - threshold) * 2.9)
+  let run = Math.max(1.2, (floor - threshold) * 2.9)
   let rise = 0
   for (let i = 0; i < 3; i++) {
     const toe = heightAt(offset, depth / 2 + run) ?? threshold
@@ -131,10 +122,8 @@ function building(site: Site, ground: CampusGround): Building {
 export function indoorAnchors(b: Building): Vec3[] {
   const { width, depth, offset, floors } = b
   const stair = stairPlan(b)
-  // Reserve the whole flight, both landings and a straight aisle in front
-  // of the actual (sometimes offset) entrance for walking and rescue.
   const anchors: [number, number][] = []
-  for (const ratio of [-.25, .22, -.38, .35]) {
+  for (const ratio of [-.25, .22, -.36, .34]) {
     for (const fraction of [-.34, .34, -.13, .13, 0]) {
       const x = fraction * width, z = ratio * depth
       if (Math.abs(x - stair.x) < 1.95 && z >= stair.end - 1.65 && z <= stair.start + 1.65) continue
@@ -151,8 +140,7 @@ export function indoorAnchors(b: Building): Vec3[] {
   return result
 }
 
-/** The flight ascends towards local -Z. Its two landings are level with
- * adjacent slabs and there is always a clear path back along the side. */
+/** The flight ascends towards local -Z with clear landings on every floor. */
 export function stairPlan(b: Building) {
   const side = b.offset > 0 ? -1 : 1
   const x = b.offset + side * Math.min(3.75, b.width / 2 - 1.34)
@@ -181,141 +169,42 @@ export function interiorAt(buildings: Building[], point: Vec3): Building | null 
   return null
 }
 
-function fromSurvey([id, name, archetype, x, z, width, depth, yaw, offset = 0]: Survey,
-  bottom: number, top: number): Site {
-  return { id, name, archetype, x, z, width, depth, yaw, offset, bottom, top }
-}
-
-function positionReader(mesh: Mesh) {
-  const position = mesh.geometry.getAttribute('position')
-  return (i: number) => new Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld)
-}
-
-// Keep the original vertices, UVs, normals and material on the retained half.
-// Draw and collision use the very same filtered indices.
-function retainFaces(mesh: Mesh, retain: (a: Vector3, b: Vector3, c: Vector3) => boolean): void {
-  const geometry = mesh.geometry
-  const index = geometry.index?.array
-  const count = index?.length ?? geometry.getAttribute('position').count
-  const read = positionReader(mesh)
-  const indices: number[] = []
-  for (let i = 0; i < count; i += 3) {
-    const a = index?.[i] ?? i, b = index?.[i + 1] ?? i + 1, c = index?.[i + 2] ?? i + 2
-    if (retain(read(a), read(b), read(c))) indices.push(a, b, c)
-  }
-  mesh.geometry = geometry.clone().setIndex(indices)
-}
-
-// The export bakes shops on both sides into the same primitive as the road.
-// Find each upper brick frontage by its full storey-height vertical triangle.
-// Keep the carriageway, poles, inaccessible west slope and walls abutting the
-// protected western building where there is no independent shop footprint.
-function streetShops(mesh: Mesh): Site[] {
-  const index = mesh.geometry.index?.array
-  if (!index) return []
-  const read = positionReader(mesh)
-  const result: Site[] = []
-  for (let i = 0; i < index.length; i += 3) {
-    const a = read(index[i]), b = read(index[i + 1]), c = read(index[i + 2])
-    if (a.y < 7 || a.x < b.x || Math.abs(a.y - b.y) > .02 || a.y - c.y < 3.6) continue
-    const width = Math.hypot(b.x - a.x, b.z - a.z)
-    if (width < 7 || width > 25) continue
-    const frontX = (a.x + b.x) / 2, frontZ = (a.z + b.z) / 2
-    const north = frontX * .606 + frontZ * .796 < 4
-    if (north && frontX < -97 && frontX > -130) continue
-    const yaw = Math.atan2(b.z - a.z, a.x - b.x) + (north ? 0 : -PI)
-    const depth = 9
-    const x = frontX - Math.sin(yaw) * depth / 2, z = frontZ - Math.cos(yaw) * depth / 2
-    const id = 'denggao_' + Math.abs(Math.round(frontX))
-    const cafe = (result.length % 2 === 0) === north
-    const site = fromSurvey([id, (cafe ? '麓山咖啡' : '登高文创') + ' ' + (result.length + 1),
-      cafe ? 'cafe-club' : 'shop', x, z, width - .48, depth, yaw], c.y - 3.6, a.y)
-    if (eligible(site)) result.push(site)
-  }
-  retainFaces(mesh, (a, b, c) => {
-    if (Math.min(a.y, b.y, c.y) < 5) return true
-    const x = (a.x + b.x + c.x) / 3, z = (a.z + b.z + c.z) / 3
-    return !result.some(site => {
-      const dx = x - site.x, dz = z - site.z, co = Math.cos(site.yaw), si = Math.sin(site.yaw)
-      return Math.abs(dx * co - dz * si) < site.width / 2 + .48 &&
-        Math.abs(dx * si + dz * co - site.depth / 2) < 1.75
-    })
-  })
-  return result
-}
-
-const buildingName = /^(?:B_|H_|Building|CampusBuilding|modern)|教学楼|办公楼|图书馆|学院|商铺|咖啡|宿舍|实验楼|公寓/i
-const fixture = /(?:fence|wall|rail|bridge|stairs?|balustrade|parapet|pillar|planter|trunk|lintel|eaves|ridge|foot|栏|墙|围挡)/i
-
-/** One registration per building, regardless of the number of material primitives. */
+/**
+ * Curated non-destructive interior catalog.
+ * NEVER hides or replaces real DigitalHNU building meshes (returns empty hidden set).
+ */
 export class InteriorCatalog {
-  private readonly sites: Site[] = []
-  private readonly source = new Map<string, Mesh[]>()
+  private readonly registered = new Map<string, Site>()
 
   inspect(root: Object3D): Set<Mesh> {
     root.updateWorldMatrix(true, true)
-    const hidden = new Set<Mesh>()
-    const batches = new Map<string, Mesh[]>()
-    root.traverse(mesh => {
-      if (!(mesh instanceof Mesh) || 'isInstancedMesh' in mesh || !mesh.geometry.hasAttribute('position')) return
-      let name = mesh.name
-      for (let node: Object3D | null = mesh; node && node !== root; node = node.parent) {
-        if (isHeritageName(node.name)) return
-        if (buildingName.test(node.name) && !/^Buildings$/i.test(node.name)) name = node.name
+    const rootBox = new Box3()
+    root.traverse(node => {
+      if (node instanceof Mesh && !('isInstancedMesh' in node) && node.geometry.hasAttribute('position')) {
+        rootBox.expandByObject(node, true)
       }
-      if (mesh.name.startsWith('D_Signs_Fulin')) name = 'B_Fulin'
-      if (!buildingName.test(name) || fixture.test(name)) return
-      const key = name.replace(/_Glow(?:_\d+)?$/, '')
-      if (!batches.has(key)) batches.set(key, [])
-      batches.get(key)!.push(mesh)
     })
+    if (rootBox.isEmpty()) return new Set()
 
-    for (const [key, meshes] of batches) {
-      if (key === 'B_Denggao') {
-        for (const mesh of meshes) this.sites.push(...streetShops(mesh))
-        continue
+    const pt = new Vector3()
+    for (const [id, name, archetype, x, z, width, depth, yaw, offset, floors] of CURATED_INTERIORS) {
+      if (this.registered.has(id)) continue
+      pt.set(x, (rootBox.min.y + rootBox.max.y) / 2, z)
+      if (!rootBox.containsPoint(pt)) continue
+      const bottom = Math.max(-20, rootBox.min.y)
+      const site: Site = {
+        id, name, archetype, x, z, width, depth, yaw, offset,
+        bottom, top: bottom + floors * STOREY,
       }
-      const box = new Box3()
-      for (const mesh of meshes) box.expandByObject(mesh, true)
-      const { min, max } = box
-      const candidates: Site[] = []
-      if (key === 'B_PailouRoad' && max.x - min.x > 200) {
-        // One glTF primitive contains two buildings 300 m apart.
-        candidates.push(fromSurvey(['pailou_kiosk', '牌楼路服务站', 'shop', 306.75, -8, 8.8, 7.5, SOUTH],
-          -5.04, -.68))
-        candidates.push(fromSurvey(['dorm_14', '十四舍', 'dorm', 593.5, 81, 54, 49, NORTH, -7],
-          min.y, max.y))
-      } else if (surveyed[key] && box.containsPoint(new Vector3(surveyed[key][3], (min.y + max.y) / 2, surveyed[key][4]))) {
-        candidates.push(fromSurvey(surveyed[key], min.y, max.y))
-      } else {
-        const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2
-        const width = max.x - min.x, depth = max.z - min.z
-        const side = depth > width
-        const yaw = side ? (x > 0 ? WEST : EAST) : (z > 0 ? NORTH : SOUTH)
-        const id = key.replace(/^[BH]_/, '').toLowerCase()
-        candidates.push(fromSurvey([id, key.replace(/^[BH]_/, ''), archetypeFor(key), x, z,
-          side ? depth : width, side ? width : depth, yaw], min.y, max.y))
-      }
-
-      if (candidates.some(site => !eligible(site))) continue
-      if (key !== 'B_Library' && protectedBounds({ min: min.toArray(), max: max.toArray() })) continue
-      this.sites.push(...candidates)
-      for (const candidate of candidates) this.source.set(candidate.id, meshes)
-      for (const mesh of meshes) {
-        // Keep the original exterior until the streamer installs its replacement.
-        hidden.add(mesh)
-      }
+      if (eligible(site)) this.registered.set(id, site)
     }
-    return hidden
+    // NEVER hide any real DigitalHNU facade mesh!
+    return new Set()
   }
 
   build(ground: CampusGround): Building[] {
-    return this.sites.map(site => building(site, ground)).sort((a, b) => a.id.localeCompare(b.id))
-  }
-
-  sourceMeshes(buildingId: string): Mesh[] { return this.source.get(buildingId)?.slice() ?? [] }
-
-  setSourceVisible(buildingId: string, visible: boolean): void {
-    for (const mesh of this.sourceMeshes(buildingId)) mesh.visible = visible
+    return [...this.registered.values()]
+      .map(site => building(site, ground))
+      .sort((a, b) => a.id.localeCompare(b.id))
   }
 }

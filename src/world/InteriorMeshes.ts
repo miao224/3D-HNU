@@ -10,6 +10,8 @@ import type { Building } from './InteriorCatalog'
 type Primitive = 'box' | 'round' | 'leaf' | 'glass' | 'glow'
 type Stroke = { matrix: Matrix4; color: number }
 
+export const MAX_INTERIOR_INSTANCES = 180
+
 function drawTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
@@ -25,24 +27,18 @@ function drawTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D)
 }
 
 function floorFinish(wood: boolean) {
-  const map = drawTexture(512, 512, ctx => {
+  const map = drawTexture(256, 256, ctx => {
     ctx.fillStyle = wood ? '#ad7751' : '#adb8b6'
-    ctx.fillRect(0, 0, 512, 512)
+    ctx.fillRect(0, 0, 256, 256)
     const colors = wood ? ['#dba777', '#e6b88b', '#e4b381', '#dbab7d'] : ['#e2e5dc', '#dce4de', '#e0e4df', '#e4e8e3']
-    const w = wood ? 256 : 128, h = wood ? 64 : 128
-    for (let j = 0; j < 512 / h; j++) {
-      for (let i = -1; i < 512 / w; i++) {
-        const x = i * w + (wood ? (j * 73) % w : 0), y = j * h
-        ctx.fillStyle = colors[(j * 3 + (i < 0 ? 512 / w - 1 : i)) % colors.length]
-        ctx.fillRect(x, y, w - 2, h - 2)
+    const w = wood ? 128 : 64, h = wood ? 32 : 64
+    for (let j = 0; j < 256 / h; j++) {
+      for (let i = -1; i < 256 / w; i++) {
+        const x = i * w + (wood ? (j * 37) % w : 0), y = j * h
+        ctx.fillStyle = colors[(j * 3 + (i < 0 ? 256 / w - 1 : i)) % colors.length]
+        ctx.fillRect(x, y, w - 1, h - 1)
         ctx.fillStyle = '#ffffff38'
-        ctx.fillRect(x, y, w - 2, 2)
-        if (wood) {
-          for (let n = 1; n < 10; n++) {
-            ctx.fillStyle = n % 2 ? '#ffefd71a' : '#824c2a0e'
-            ctx.fillRect(x + (n * 37) % 82, y + n * 6, 78 + (n * 57) % 92, 1 + n % 3)
-          }
-        }
+        ctx.fillRect(x, y, w - 1, 1)
       }
     }
   })
@@ -74,10 +70,15 @@ export class FloorBatch {
   }
 }
 
-/** Shared by every shell, furnishing batch and moving pane for the lifetime of the campus. */
+interface LabelEntry {
+  material: MeshBasicMaterial
+  refs: number
+}
+
+/** Shared geometry & materials for active interiors; ref-counted label CanvasTextures dispose on unload. */
 export class InteriorResources {
   readonly cube = new BoxGeometry()
-  readonly disc = new CylinderGeometry(.5, .5, 1, 12)
+  readonly disc = new CylinderGeometry(.5, .5, 1, 10)
   readonly leaf = new IcosahedronGeometry(.5)
   readonly face = new PlaneGeometry()
   readonly paint = new MeshLambertMaterial({ emissive: 0x282220 })
@@ -89,63 +90,80 @@ export class InteriorResources {
   readonly tile = floorFinish(false)
   readonly collision = new MeshBasicMaterial({ side: DoubleSide })
   readonly pane = new MeshBasicMaterial({
-    map: drawTexture(256, 512, ctx => {
+    map: drawTexture(128, 256, ctx => {
       ctx.fillStyle = '#75c6d862'
-      ctx.fillRect(0, 0, 256, 512)
+      ctx.fillRect(0, 0, 128, 256)
       ctx.strokeStyle = '#23445b'
-      ctx.lineWidth = 15
-      ctx.strokeRect(0, 0, 256, 512)
+      ctx.lineWidth = 8
+      ctx.strokeRect(0, 0, 128, 256)
       ctx.fillStyle = '#fff5ce'
-      ctx.fillRect(6, 246, 244, 10)
-      ctx.fillRect(6, 259, 244, 3)
+      ctx.fillRect(3, 123, 122, 6)
       ctx.fillStyle = '#337780'
-      ctx.fillRect(211, 215, 7, 102)
-      ctx.fillStyle = '#f6ddaf'
-      ctx.fillRect(210, 220, 4, 90)
-      ctx.strokeStyle = '#ffffff55'
-      ctx.lineWidth = 14
-      ctx.beginPath()
-      ctx.moveTo(6, 151)
-      ctx.lineTo(111, 9)
-      ctx.stroke()
+      ctx.fillRect(105, 108, 4, 52)
     }),
     side: DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true,
   })
-  private readonly labels = new Map<string, MeshBasicMaterial>()
+  private readonly labels = new Map<string, LabelEntry>()
 
   label(group: Group, text: string, x: number, y: number, z: number, width: number, height: number,
-    ink = '#fff2b9', panel = '#174d5c', yaw = 0): void {
-    const key = text + ink + panel
-    let material = this.labels.get(key)
-    if (!material) {
-      const map = drawTexture(768, 96, ctx => {
+    ink = '#fff2b9', panel = '#174d5c', yaw = 0): string {
+    const key = text + '|' + ink + '|' + panel
+    let entry = this.labels.get(key)
+    if (!entry) {
+      const map = drawTexture(512, 64, ctx => {
         ctx.fillStyle = panel
-        ctx.fillRect(0, 0, 768, 96)
+        ctx.fillRect(0, 0, 512, 64)
         ctx.strokeStyle = ink
         ctx.lineWidth = 2
-        ctx.strokeRect(8, 7, 752, 82)
+        ctx.strokeRect(6, 5, 500, 54)
         ctx.fillStyle = ink
-        ctx.font = 'bold 62px "Microsoft YaHei", "Noto Sans SC", sans-serif'
+        ctx.font = 'bold 40px "Microsoft YaHei", "Noto Sans SC", sans-serif'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText(text, 384, 51, 707)
+        ctx.fillText(text, 256, 34, 472)
       })
-      material = new MeshBasicMaterial({ map, color: map ? 0xffffff : panel, toneMapped: false })
-      this.labels.set(key, material)
+      entry = {
+        material: new MeshBasicMaterial({ map, color: map ? 0xffffff : panel, toneMapped: false }),
+        refs: 0,
+      }
+      this.labels.set(key, entry)
     }
-    const label = new Mesh(this.face, material)
-    label.name = text
-    label.position.set(x, y, z)
-    label.scale.set(width, height, 1)
-    label.rotation.y = yaw
-    group.add(label)
+    entry.refs++
+    const mesh = new Mesh(this.face, entry.material)
+    mesh.name = text
+    mesh.position.set(x, y, z)
+    mesh.scale.set(width, height, 1)
+    mesh.rotation.y = yaw
+    group.add(mesh)
+    return key
+  }
+
+  releaseLabels(keys: string[]): void {
+    for (const key of keys) {
+      const entry = this.labels.get(key)
+      if (!entry) continue
+      entry.refs--
+      if (entry.refs <= 0) {
+        entry.material.map?.dispose()
+        entry.material.dispose()
+        this.labels.delete(key)
+      }
+    }
+  }
+
+  get activeLabelCount(): number {
+    return this.labels.size
   }
 
   dispose(): void {
     for (const geometry of [this.cube, this.disc, this.leaf, this.face]) geometry.dispose()
-    for (const m of [this.paint, this.wood, this.tile, this.glass, this.glow, this.collision, this.pane, ...this.labels.values()]) {
+    for (const m of [this.paint, this.wood, this.tile, this.glass, this.glow, this.collision, this.pane]) {
       m.map?.dispose()
       m.dispose()
+    }
+    for (const entry of this.labels.values()) {
+      entry.material.map?.dispose()
+      entry.material.dispose()
     }
     this.labels.clear()
   }
@@ -164,10 +182,16 @@ export function buildingGroup(b: Building, role: string): Group {
   return group
 }
 
-/** Instance colour varies within each batch, including the individual book spines. */
+/** Bounded instanced batch builder: enforces <= MAX_INTERIOR_INSTANCES per building! */
 export class Paint {
   private readonly strokes = new Map<Primitive, Stroke[]>()
   private readonly frame = new Matrix4()
+  private count = 0
+
+  constructor(private readonly maxInstances = MAX_INTERIOR_INSTANCES) {}
+
+  get totalCount(): number { return this.count }
+  get remaining(): number { return Math.max(0, this.maxInstances - this.count) }
 
   at(x: number, y: number, z: number, yaw: number): void {
     this.frame.makeRotationY(yaw).setPosition(x, y, z)
@@ -175,14 +199,16 @@ export class Paint {
 
   box(x: number, y: number, z: number, w: number, h: number, d: number, color: number,
     type: Primitive = 'box', yaw = 0, pitch = 0): void {
-    if (w <= 0 || h <= 0 || d <= 0) return
+    if (w <= 0 || h <= 0 || d <= 0 || this.count >= this.maxInstances) return
     if (!this.strokes.has(type)) this.strokes.set(type, [])
     const matrix = transform(x, y, z, w, h, d, yaw, pitch).premultiply(this.frame)
     this.strokes.get(type)!.push({ matrix, color })
+    this.count++
   }
 
-  flush(group: Group, pool: InteriorResources): void {
+  flush(group: Group, pool: InteriorResources): number {
     const tint = new Color()
+    let flushed = 0
     for (const [type, items] of this.strokes) {
       const primitive = type === 'round' ? pool.disc : type === 'leaf' ? pool.leaf : pool.cube
       const material: Material = type === 'glass' ? pool.glass : type === 'glow' ? pool.glow : pool.paint
@@ -193,10 +219,12 @@ export class Paint {
         mesh.setColorAt(i, tint.setHex(item.color))
       }
       mesh.receiveShadow = type !== 'glow'
-      mesh.castShadow = type === 'box' && group.name.startsWith('shell/')
+      mesh.castShadow = false
       group.add(mesh)
+      flushed += items.length
     }
     this.strokes.clear()
+    return flushed
   }
 }
 

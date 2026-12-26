@@ -6,6 +6,13 @@ import { InteriorCatalog, interiorAt, localPoint, type Building } from './Interi
 import { generateInterior, type GeneratedInterior } from './InteriorGenerator'
 import { InteriorResources } from './InteriorMeshes'
 
+export const INTERIOR_STREAM_RADIUS = 35
+export const INTERIOR_MAX_ACTIVE = 2
+
+/**
+ * Streams lightweight tucked interiors ONLY within 35m (cap = 2 active max).
+ * NEVER hides or replaces real DigitalHNU building facades!
+ */
 export class InteriorStreamer {
   readonly group = new Group()
   private readonly pool = new InteriorResources()
@@ -17,7 +24,7 @@ export class InteriorStreamer {
   private dirty = true
   private disposed = false
 
-  constructor(private readonly bus: IEventBus, private readonly catalog: InteriorCatalog) {
+  constructor(private readonly bus: IEventBus, _catalog?: InteriorCatalog) {
     this.group.name = 'Enterable interiors'
   }
 
@@ -36,7 +43,6 @@ export class InteriorStreamer {
   setPlayerPosition(pos: Vec3): void {
     if (!pos.every(Number.isFinite)) return
     this.player.fromArray(pos)
-    // Compare against the last selection, not the last 16 ms of walking.
     if (this.player.distanceToSquared(this.lastSelection) >= 1) this.dirty = true
   }
 
@@ -47,8 +53,6 @@ export class InteriorStreamer {
     if (this.dirty) this.select()
     for (const { building, doors } of this.active.values()) {
       const [x, y, z] = building.entrancePosition
-      // Keep the sliding doors clear until the trailing camera is inside.
-      // The floor above the entrance should never trigger the ground doors.
       const distance = Math.hypot(this.player.x - x, this.player.z - z)
       const amount = this.player.y > y + 2.6 ? 0 : Math.max(0, Math.min(1, (6.6 - distance) / 1.8))
       for (const [i, door] of doors.entries()) {
@@ -65,15 +69,17 @@ export class InteriorStreamer {
     this.dirty = false
     this.lastSelection.copy(this.player)
     const at = this.player.toArray()
-    // A large teaching block can be more than 70 m across. Keep its walls
-    // solid even on a phone approaching a corner in a dense neighbourhood.
     const nearest = this.buildings.map(building => {
       const [x, , z] = localPoint(building, at)
-      const distance = Math.hypot(Math.max(0, Math.abs(x) - building.width / 2),
-        Math.max(0, Math.abs(z) - building.depth / 2))
+      const distance = Math.hypot(
+        Math.max(0, Math.abs(x) - building.width / 2),
+        Math.max(0, Math.abs(z) - building.depth / 2),
+      )
       return { building, distance }
-    }).filter(item => item.distance <= 70).sort((a, b) => a.distance - b.distance)
-    const cap = this.tier === 'low' ? 3 : 6
+    }).filter(item => item.distance <= INTERIOR_STREAM_RADIUS)
+      .sort((a, b) => a.distance - b.distance)
+
+    const cap = this.tier === 'low' ? 1 : INTERIOR_MAX_ACTIVE
     const wanted = new Set(nearest.slice(0, cap).map(item => item.building))
     for (const [id, slot] of this.active) if (!wanted.has(slot.building)) this.unload(id)
     for (const building of wanted) if (!this.active.has(building.id)) this.load(building)
@@ -82,7 +88,6 @@ export class InteriorStreamer {
   private load(building: Building): void {
     const interior = generateInterior(building, this.pool)
     this.group.add(interior.visual)
-    this.catalog.setSourceVisible(building.id, false)
     this.active.set(building.id, interior)
     this.bus.emit('world:collider-added', { id: interior.collision.name, mesh: interior.collision })
     for (const collider of interior.extraColliders) this.bus.emit('world:solid-added', collider)
@@ -94,7 +99,6 @@ export class InteriorStreamer {
     this.bus.emit('world:collider-removed', slot.collision.name)
     for (const collider of slot.extraColliders) this.bus.emit('world:collider-removed', collider.id)
     slot.dispose()
-    this.catalog.setSourceVisible(id, true)
     this.active.delete(id)
   }
 
@@ -110,6 +114,7 @@ export class InteriorStreamer {
   get activeIds(): string[] { return [...this.active.keys()] }
   isActive(id: string): boolean { return this.active.has(id) }
   get activeCount(): number { return this.active.size }
+  get activeLabelCount(): number { return this.pool.activeLabelCount }
   getExtraSolidColliders() {
     return [...this.active.values()].flatMap(slot => slot.extraColliders)
   }

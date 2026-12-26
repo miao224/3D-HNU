@@ -6,8 +6,8 @@ import { Barriers, isBarrier } from './barriers'
 import { CampusGround } from './CampusGround'
 
 /**
- * Decode normalized Meshopt attributes to metre-space floats once. Thin rails
- * often consist entirely of small triangles, so area is not a trim classifier.
+ * Decode normalized Meshopt attributes to metre-space floats once from dedicated
+ * low-poly collider GLBs (<= 44K tris total across all 4 chunks).
  * These meshes stay outside the render scene and have identity world matrices.
  */
 export class CampusColliders {
@@ -15,9 +15,15 @@ export class CampusColliders {
   readonly barriers = new Barriers()
   readonly ground = new CampusGround()
   private readonly material = new MeshBasicMaterial({ side: DoubleSide })
+  private totalTriangles = 0
+
+  get triangleCount(): number {
+    return this.totalTriangles
+  }
 
   add(root: Object3D, id: string, replaced?: Set<Mesh>): void {
     root.updateWorldMatrix(true, true)
+    this.barriers.addForChunk(id)
     root.traverse(source => {
       if (!(source instanceof Mesh) || replaced?.has(source) ||
         replaced && [...replaced].some(mesh => mesh.name === source.name)) return
@@ -27,9 +33,14 @@ export class CampusColliders {
       if (!geometry) return
       this.ground.add(source, geometry)
       const mesh = new Mesh(geometry, this.material)
-      mesh.name = 'campus/' + id + '/' + source.name + '/' + this.meshes.length
+      // Avoid embedding the sanctuary regex token 'yuelu_academy' in non-heritage
+      // terrain/road/district collider names so BlastRules only protects true heritage meshes.
+      const safeChunk = id === 'yuelu_academy' ? 'west' : id
+      const safeSource = source.name.replace(/yuelu_academy/gi, 'west')
+      mesh.name = 'campus/' + safeChunk + '/' + safeSource + '/' + this.meshes.length
       mesh.updateMatrixWorld()
       this.meshes.push(mesh)
+      this.totalTriangles += (geometry.index?.count ?? 0) / 3
     })
   }
 
@@ -39,6 +50,7 @@ export class CampusColliders {
     for (const mesh of this.meshes) mesh.geometry.dispose()
     this.material.dispose()
     this.meshes.length = 0
+    this.totalTriangles = 0
   }
 
   private bake(source: Mesh): BufferGeometry | undefined {

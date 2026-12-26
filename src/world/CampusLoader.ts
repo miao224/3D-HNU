@@ -4,7 +4,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import type { IEventBus } from '../types/events'
 import type {
-  CampusChunkEntry, CampusChunkManifest, LoadProgress, QualityTier, Vec3,
+  CampusChunkEntry, CampusChunkManifest, DestructibleTreeSpec, HideSeekArenaSpec,
+  InteriorZoneSpec, LoadProgress, MinimapConfig, QualityTier, SurfaceMaterial, Vec3,
 } from '../types/world'
 import { CampusColliders } from './colliders'
 import { FALLBACK_MANIFEST, fallbackPlaza } from './fallback'
@@ -13,7 +14,7 @@ import { CampusPresentation, disposeTree } from './presentation'
 import { InteriorCatalog } from './InteriorCatalog'
 import { InteriorStreamer } from './InteriorStreamer'
 import { isInsideDongfanghongBgmQuietZone } from './CampusGround'
-import type { DestructibleTreeSpec, InteriorZoneSpec, SurfaceMaterial } from '../types/world'
+import { InstancedTrees } from './InstancedTrees'
 import { generateCampusTrees } from './Trees'
 
 export { FALLBACK_MANIFEST, validateManifest }
@@ -27,6 +28,7 @@ export class CampusLoader {
   private readonly colliders = new CampusColliders()
   private readonly catalog = new InteriorCatalog()
   private readonly interiors: InteriorStreamer
+  private readonly instancedTrees = new InstancedTrees()
   private manifest?: CampusChunkManifest
   private url = manifestURL()
   private loading?: Promise<void>
@@ -43,6 +45,7 @@ export class CampusLoader {
   init(scene: Scene): void {
     scene.add(this.root)
     this.interiors.init(scene)
+    this.instancedTrees.init(scene)
   }
 
   loadInitialChunks(progress: LoadProgress): Promise<void> {
@@ -53,12 +56,30 @@ export class CampusLoader {
   getLandmarks() { return this.manifest?.landmarks.slice() ?? [] }
   getDestructibles() { return this.manifest?.destructibles.slice() ?? [] }
   getProps() { return this.manifest?.propCatalog.slice() ?? [] }
+  getMinimapConfig(): MinimapConfig | null {
+    if (!this.manifest?.minimap) return null
+    return {
+      url: assetURL(this.manifest.minimap.url, this.url),
+      bounds: { ...this.manifest.minimap.bounds },
+      northUp: true,
+    }
+  }
+  getHideSeekArenas(): HideSeekArenaSpec[] {
+    return (this.manifest?.hideSeekArenas ?? []).map(a => ({
+      ...a,
+      center: [...a.center] as Vec3,
+      spawnPosition: [...a.spawnPosition] as Vec3,
+      landmarkIds: a.landmarkIds.slice(),
+    }))
+  }
   getColliderMeshes(): Mesh[] { return this.colliders.meshes.slice() }
   getInteriorZones() { return this.interiorZones.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
   isInteriorActive(id: string): boolean { return this.interiors.isActive(id) }
   getInteriorAt(pos: Vec3): InteriorZoneSpec | null { return this.interiors.getInteriorAt(pos) }
   setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
+  setTreeVisible(treeId: string, visible: boolean): void { this.instancedTrees.setTreeVisible(treeId, visible) }
+  restoreAllTreesVisual(): void { this.instancedTrees.restoreAllTreesVisual() }
   getSurfaceAt(pos: Vec3): SurfaceMaterial {
     return this.colliders.ground.surfaceAt(pos, this.interiors.getInteriorAt(pos))
   }
@@ -66,19 +87,29 @@ export class CampusLoader {
   getExtraSolidColliders() {
     return this.colliders.barriers.solids.slice().concat(this.interiors.getExtraSolidColliders())
   }
+  getMemoryStats(): { meshes: number; triangles: number; interiorsLoaded: number } {
+    const pres = this.presentation.getStats()
+    const tree = this.instancedTrees.getStats()
+    return {
+      meshes: pres.meshes + tree.meshes,
+      triangles: pres.triangles + tree.triangles,
+      interiorsLoaded: this.interiors.activeCount,
+    }
+  }
 
   setQuality(tier: QualityTier): void {
     this.tier = tier
     this.presentation.setQuality(tier)
     this.interiors.setQuality(tier)
+    this.instancedTrees.setQuality(tier)
   }
 
   follow(position: Vec3): void {
     this.presentation.follow(position)
   }
 
-  update(evening: number): void {
-    this.presentation.update(evening)
+  update(evening: number, dt = 0, fogFar?: number): void {
+    this.presentation.update(evening, dt, fogFar)
     this.interiors.update()
   }
 
@@ -87,9 +118,12 @@ export class CampusLoader {
     this.manager.abort()
     this.presentation.dispose()
     this.interiors.dispose()
+    this.instancedTrees.dispose()
     this.colliders.dispose()
     disposeTree(this.root)
     this.manifest = undefined
+    this.trees = []
+    this.interiorZones = []
   }
 
   private async stream(progress: LoadProgress): Promise<void> {
@@ -112,12 +146,10 @@ export class CampusLoader {
 
     const chunks = this.manifest.chunks.slice().sort((a, b) => b.priority - a.priority)
     const failed = new Set<string>()
-    // A manifest has no per-file byte counts. Divide work per chunk, using
-    // available transfer lengths and reserving the tail for decode and physics.
     for (const [i, entry] of chunks.entries()) {
       if (signal.aborted) return
       const report = (fraction: number) => {
-        if (!signal.aborted) progress(.04 + .95 * (i + fraction) / chunks.length, entry.name)
+        if (!signal.aborted) progress(.04 + .88 * (i + fraction) / chunks.length, entry.name)
       }
       report(0)
       try {
@@ -136,7 +168,23 @@ export class CampusLoader {
     this.interiorZones = this.catalog.build(this.colliders.ground)
     this.interiors.register(this.interiorZones)
     this.interiors.setQuality(this.tier)
-    this.trees = generateCampusTrees(this.colliders.ground)
+
+    // Load real DigitalHNU instanced trees from manifest (4 InstancedMesh draw calls)
+    if (this.manifest?.trees?.length) {
+      this.trees = this.manifest.trees.slice()
+      progress(.95, '载入校园香樟林')
+      await this.instancedTrees.load(
+        this.gltf,
+        this.url,
+        this.manifest.treePrototypes ?? [],
+        this.trees,
+        signal,
+      )
+      if (signal.aborted) return
+      this.instancedTrees.setQuality(this.tier)
+    } else {
+      this.trees = generateCampusTrees(this.colliders.ground)
+    }
     progress(1, failed.size ? '备用场景就绪' : '校园就绪')
   }
 
@@ -174,12 +222,10 @@ export class CampusLoader {
     scene.name = 'Campus/' + id
     this.root.add(scene)
     const replaced = this.catalog.inspect(scene)
-    this.presentation.add(scene, replaced)
+    this.presentation.add(scene, replaced, this.ready)
     const start = this.colliders.meshes.length
     const firstSolid = this.colliders.barriers.solids.length
     this.colliders.add(collision, id, replaced)
-    // Initial meshes are consumed by getColliderMeshes() once. Any chunks
-    // streamed after that handoff become raycastable as soon as they attach.
     if (this.ready) {
       for (const solid of this.colliders.barriers.solids.slice(firstSolid)) {
         this.bus.emit('world:solid-added', solid)
@@ -197,8 +243,6 @@ export class CampusLoader {
   }
 
   private patchMissingAreas(failed: Set<string>): void {
-    // Entry paths can cross chunk boundaries. Check every landing, even when
-    // the building loaded and only the neighbouring ground is missing.
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0), 0, 1.5)
     const supported = ([x, y, z]: Vec3) => {
       ray.ray.origin.set(x, y + .35, z)
