@@ -294,18 +294,24 @@ export class AnimeCharacterBuilder {
 
 /** Articulate in joint space. The outer group is reserved for feet and network yaw. */
 export function setCharacterAnimation(root: Group, speed: number, grounded: boolean, emote: EmoteId, dt: number) {
+  const previousSpeed = Number(root.userData.animSpeed ?? 0)
+  const animSpeed = MathUtils.damp(previousSpeed, Math.max(0, speed), 12, Math.max(0, dt))
+  root.userData.animSpeed = animSpeed
+  speed = animSpeed < .12 ? 0 : animSpeed
   const p = root.userData.parts as Record<string, Group> | undefined
   if (!p) return
   const t = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
   const run = Math.min(1, speed / 8)
   const phase = (root.userData.stride = (root.userData.stride ?? 0) + dt * (7 + run * 6))
   const stride = grounded ? Math.sin(phase) * run * .74 : .28
+  const downed = root.userData.lifeState === 'downed'
   const sit = emote === 'sit', dance = emote === 'dance', cheer = emote === 'cheer'
   const beat = Math.sin(t * 6)
-  p.hips.position.y = sit ? .152 : .72 + (grounded ? .042 * Math.abs(stride) : 0)
+  p.hips.position.y = downed ? .31 : sit ? .152 : .72 + (grounded ? .042 * Math.abs(stride) : 0)
+  p.hips.rotation.x = downed ? -.78 : 0
   p.hips.rotation.z = dance ? beat * .085 : 0
   p.torso.position.y = Math.sin(t * 2.25) * .008
-  p.torso.rotation.x = sit ? .09 : -.13 * run
+  p.torso.rotation.x = downed ? -.45 : sit ? .09 : -.13 * run
   p.torso.rotation.y = dance ? beat * .33 : .085 * stride
   p.hairSwing.rotation.set(.045 * Math.sin(t * 2.8) + .1 * run, 0, .043 * Math.sin(t * 2 + phase * run))
   p.head.rotation.set(grounded ? .028 * Math.sin(t * 2) : -.1, .035 * Math.sin(t * 1.7), dance ? -.19 * beat : 0)
@@ -316,10 +322,10 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
     const arm = p[side + 'Arm']
     const leg = p[side + 'Leg']
     const swing = sign * stride
-    leg.rotation.x = sit ? 1.49 : swing
-    p[side + 'Knee'].rotation.x = sit ? 0 : -Math.max(0, -swing) * .83
-    arm.rotation.x = sit ? .64 : -swing * .84
-    arm.rotation.z = sign * (grounded ? .146 : .72)
+    leg.rotation.x = downed ? 1.1 : sit ? 1.49 : swing
+    p[side + 'Knee'].rotation.x = downed ? -.65 : sit ? 0 : -Math.max(0, -swing) * .83
+    arm.rotation.x = downed ? -.95 : sit ? .64 : -swing * .84
+    arm.rotation.z = sign * (downed ? .55 : grounded ? .146 : .72)
     if (emote === 'wave' && sign > 0) arm.rotation.z = 2.39 + Math.sin(t * 8) * .35
     if (cheer) arm.rotation.z = sign * (2.29 + Math.sin(t * 6) * .16)
     if (dance) arm.rotation.z = sign * (1.28 + beat * .82)

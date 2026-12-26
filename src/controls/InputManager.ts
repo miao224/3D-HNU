@@ -1,324 +1,375 @@
-import { PerspectiveCamera } from 'three'
+import type { PerspectiveCamera } from 'three'
 import type { IEventBus } from '../types/events'
-import type { CameraMode, AvatarPoseState } from '../types/avatar'
+import type { CameraMode, AvatarPoseState, EmoteId } from '../types/avatar'
 import type { ControlFrame, IControls } from '../types/controls'
+import type { WeaponId } from '../types/gameplay'
 import type { IPhysicsWorld } from '../types/physics'
 import { CameraRig } from '../avatar/CameraRig'
 
-interface TouchPoint { x: number; y: number; originX: number; originY: number; side: 'left' | 'right' }
+interface TouchPoint { x: number; y: number; side: 'left' | 'right' }
 
-const movementKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
-const emoteKeys: Record<string, 'wave' | 'cheer' | 'dance' | 'sit'> = {
-  KeyZ: 'wave', KeyX: 'cheer', KeyC: 'dance', KeyB: 'sit',
-}
+const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+const emoteKeys: Record<string, EmoteId> = { KeyZ: 'wave', KeyX: 'cheer', KeyC: 'dance', KeyB: 'sit' }
+const cameraExclusions = ['debris', 'trigger', 'ghost']
 
 function isEditable(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null
   return !!element && (element.isContentEditable || element.tagName === 'INPUT'
     || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT')
 }
-function isInteractive(target: EventTarget | null): boolean {
-  const element = target as HTMLElement | null
-  return !!element?.closest('button, input, textarea, select, a, [role="dialog"], [data-hud-interactive]')
+
+function modalOpen() {
+  // The notice card remains mounted inside a hidden veil after acceptance.
+  return !!document.querySelector(':is([role="dialog"], [aria-modal="true"], .modal.is-open, [data-modal-open="true"], .chat-form):not([hidden], [hidden] *, [aria-hidden="true"], [aria-hidden="true"] *)')
 }
 
 export class InputManager implements IControls {
   private canvas?: HTMLCanvasElement
-  private camera?: PerspectiveCamera
-  private physics?: IPhysicsWorld
   private readonly held = new Set<string>()
   private readonly touch = new Map<number, TouchPoint>()
+  private readonly buttons = new Map<number, string>()
   private enabled = false
+  private typing = false
   private touchEnabled = false
   private pointerLocked = false
-  private dragging = false
-  private lastPointerX = 0
-  private lastPointerY = 0
+  private releasing = false
+  private lockOnEnable = false
   private jumpQueued = false
+  private sosQueued = false
+  private chatQueued = false
+  private mouseAim = false
+  private demolition = false
+  private ghost = false
+  private weapon: WeaponId = 'c4'
   private sprintTouch = false
   private touchMove = { forward: 0, right: 0 }
   private yaw = 0
   private pitch = 0
   private cameraMode: CameraMode = 'third-person'
   private cameraRig?: CameraRig
-  private emittingLook = false
-  private rightPointerMoved = false
+  private readonly lifetime = new AbortController()
   private readonly off: (() => void)[] = []
 
   constructor(private readonly bus: IEventBus) {
     this.off.push(
       bus.on('controls:move', ({ forward, right }) => {
-        if (this.enabled) this.touchMove = { forward: Math.max(-1, Math.min(1, forward)), right: Math.max(-1, Math.min(1, right)) }
+        if (this.active) this.touchMove = { forward: Math.max(-1, Math.min(1, forward)), right: Math.max(-1, Math.min(1, right)) }
       }),
       bus.on('controls:look', ({ yawDelta, pitchDelta }) => {
-        if (this.enabled && !this.emittingLook) this.applyLook(yawDelta, pitchDelta)
+        if (this.active) this.setLook(this.yaw + yawDelta, this.pitch + pitchDelta)
       }),
-      bus.on('controls:jump', () => { if (this.enabled) this.jumpQueued = true }),
-      bus.on('controls:sprint', sprint => { if (this.enabled) this.sprintTouch = sprint }),
+      bus.on('controls:jump', () => { if (this.active) this.jumpQueued = true }),
+      bus.on('controls:sprint', sprint => { if (this.active) this.sprintTouch = sprint }),
+      bus.on('chat:open-input', () => {
+        this.pauseInput()
+        this.chatQueued = true
+      }),
+      bus.on('gameplay:weapon', weapon => { this.weapon = weapon }),
+      bus.on('gameplay:state', state => {
+        this.demolition = state.mode === 'demolition'
+        this.ghost = state.localLifeState === 'ghost'
+      }),
+      bus.on('camera:shake', ({ intensity }) => this.cameraRig?.triggerCameraShake(intensity)),
+      bus.on('avatar:life-state', ({ peerId, state }) => { if (peerId === 'local') this.ghost = state === 'ghost' }),
+      bus.on('physics:teleported', () => this.cameraRig?.resetFollow()),
     )
+  }
+
+  private get active() {
+    return this.enabled && !this.typing && !isEditable(document.activeElement)
   }
 
   init(canvas: HTMLCanvasElement, camera: PerspectiveCamera, physics: IPhysicsWorld): void {
     this.canvas = canvas
-    this.camera = camera
-    this.physics = physics
-    this.cameraRig = new CameraRig(camera, (origin, direction, maxDist) =>
-      physics.raycast(origin, direction, maxDist))
-    this.touchEnabled = (navigator.maxTouchPoints ?? 0) > 0
-      || window.matchMedia?.('(pointer: coarse)').matches === true
-    this.bind()
-  }
+    this.cameraRig = new CameraRig(camera, (origin, direction, maxDist) => physics.raycastWithFilter
+      ? physics.raycastWithFilter(origin, direction, maxDist, cameraExclusions)
+      : physics.raycast(origin, direction, maxDist))
+    this.cameraRig.setMode(this.cameraMode)
+    this.touchEnabled = (navigator.maxTouchPoints ?? 0) > 0 || window.matchMedia?.('(pointer: coarse)').matches === true
 
-  private bind() {
-    if (!this.canvas) return
-    const canvas = this.canvas
-    const keydown = (event: KeyboardEvent) => {
-      if (!this.enabled || isEditable(event.target) || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-      if (movementKeys.has(event.code)) {
-        event.preventDefault(); this.held.add(event.code)
-      }
-      if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') this.held.add(event.code)
-      if (event.repeat) return
-      if (event.code === 'Space') { event.preventDefault(); this.jumpQueued = true; this.bus.emit('controls:jump') }
-      if (event.code === 'KeyV') this.bus.emit('controls:toggle-camera')
-      if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
-        this.bus.emit('gameplay:weapon', event.code === 'Digit1' ? 'c4' : event.code === 'Digit2' ? 'firework-rpg' : 'shock-grenade')
-      }
-      if (event.code === 'KeyE') this.bus.emit('controls:interact')
-      if (event.code === 'KeyF') this.bus.emit('controls:primary')
-      if (event.code === 'KeyR') this.bus.emit('controls:secondary')
-      if (event.code === 'KeyM') this.bus.emit('ui:toggle-menu')
-      if (event.code === 'KeyT' || event.code === 'Enter') {
-        event.preventDefault()
-        this.bus.emit('ui:toggle-chat')
-      }
-      const emote = emoteKeys[event.code]
-      if (emote) { event.preventDefault(); this.bus.emit('avatar:emote', emote) }
+    const { signal } = this.lifetime
+    window.addEventListener('keydown', event => this.keyDown(event), { signal })
+    window.addEventListener('keyup', event => this.held.delete(event.code), { signal })
+    window.addEventListener('blur', () => this.pauseInput(), { signal })
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.pauseInput() }, { signal })
+    document.addEventListener('focusin', event => { if (isEditable(event.target)) this.pauseInput() }, { signal })
+    document.addEventListener('pointerlockchange', () => this.syncPointerLock(), { signal })
+    document.addEventListener('pointerlockerror', () => this.syncPointerLock(), { signal })
+    document.addEventListener('mousemove', event => {
+      if (this.active && this.isPointerLocked()) this.look(event.movementX, event.movementY, .0024)
+    }, { signal })
+    canvas.addEventListener('pointerdown', event => this.canvasDown(event), { signal })
+    canvas.addEventListener('pointermove', event => {
+      if (this.active && event.pointerType === 'touch') this.touchMovePointer(event)
+    }, { signal })
+    canvas.addEventListener('contextmenu', event => event.preventDefault(), { signal })
+    canvas.addEventListener('wheel', event => {
+      if (this.active && this.cameraMode === 'third-person' && !modalOpen()) this.cameraRig?.zoom(event.deltaY * .004)
+    }, { passive: true, signal })
+
+    // Capture before a HUD button stops propagation. Track each finger until
+    // release, even when it moves away from the button or the HUD disappears.
+    window.addEventListener('pointerdown', event => this.hudDown(event), { signal, capture: true })
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      window.addEventListener(type, event => this.releasePointer(event), { signal, capture: true })
     }
-    const keyup = (event: KeyboardEvent) => {
-      this.held.delete(event.code)
-    }
-    const blur = () => this.clearHeld()
-    const pointerlock = () => { this.pointerLocked = document.pointerLockElement === canvas }
-    const pointermove = (event: PointerEvent) => {
-      if (!this.enabled) return
-      if (event.pointerType === 'touch' && this.touchEnabled) {
-        this.touchMovePointer(event)
-        return
-      }
-      if (this.pointerLocked || this.dragging) {
-        if (this.dragging && (event.movementX !== 0 || event.movementY !== 0)) this.rightPointerMoved = true
-        this.look(event.movementX || event.clientX - this.lastPointerX, event.movementY || event.clientY - this.lastPointerY)
-      }
-      this.lastPointerX = event.clientX; this.lastPointerY = event.clientY
-    }
-    const pointerdown = (event: PointerEvent) => {
-      if (!this.enabled) return
-      if (event.pointerType === 'touch' && this.touchEnabled) {
-        this.touchStart(event); return
-      }
-      if (event.button === 2) {
-        this.dragging = true
-        this.rightPointerMoved = false
-        this.lastPointerX = event.clientX; this.lastPointerY = event.clientY
-        canvas.setPointerCapture?.(event.pointerId)
-      }
-      if (event.button === 0) {
-        if (!isInteractive(event.target)) this.bus.emit('controls:primary')
-        if (!this.pointerLocked && !isInteractive(event.target) && !this.modalOpen()) {
-          // Embedded browsers can reject a lock. Right-drag remains available.
-          canvas.requestPointerLock?.()?.catch?.(() => {})
-        }
-      }
-    }
-    const pointerup = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') this.touchEnd(event)
-      if (event.button === 2) {
-        if (this.enabled && this.dragging && !this.rightPointerMoved) this.bus.emit('controls:secondary')
-        this.dragging = false
-        if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
-      }
-    }
-    const pointercancel = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') this.touchEnd(event)
-      this.dragging = false
-    }
-    const wheel = (event: WheelEvent) => {
-      if (this.enabled && this.cameraMode === 'third-person') this.cameraRig?.zoom(event.deltaY * 0.004)
-    }
-    const contextmenu = (event: MouseEvent) => event.preventDefault()
-    const hudPointerDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null
-      const control = target?.closest<HTMLElement>('[data-control]')?.dataset.control
-      if (control && !isEditable(event.target)) this.touchStartForButton(control)
-    }
-    const touchToggle = (event: Event) => {
+    window.addEventListener('controls:touch-ui', event => {
       const detail = (event as CustomEvent<boolean>).detail
       if (typeof detail === 'boolean') this.touchEnabled = detail
+      if (!this.touchEnabled) this.clearHeld()
+    }, { signal })
+  }
+
+  private keyDown(event: KeyboardEvent) {
+    if (!this.active || isEditable(event.target) || event.isComposing || event.metaKey || event.altKey || event.defaultPrevented) return
+    const code = event.code
+    const control = code === 'ControlLeft' || code === 'ControlRight'
+    if (event.ctrlKey && !control && !this.ghost) return
+    if (code === 'Escape') {
+      if (!event.repeat && !modalOpen()) this.setPointerLockEnabled(!this.isPointerLocked())
+      return
     }
-    canvas.addEventListener('pointerdown', pointerdown)
-    canvas.addEventListener('pointermove', pointermove)
-    canvas.addEventListener('pointerup', pointerup)
-    canvas.addEventListener('pointercancel', pointercancel)
-    canvas.addEventListener('wheel', wheel, { passive: true })
-    canvas.addEventListener('contextmenu', contextmenu)
-    window.addEventListener('keydown', keydown)
-    window.addEventListener('keyup', keyup)
-    window.addEventListener('blur', blur)
-    document.addEventListener('pointerlockchange', pointerlock)
-    window.addEventListener('controls:touch-ui', touchToggle)
-    window.addEventListener('pointerdown', hudPointerDown)
-    this.off.push(
-      () => canvas.removeEventListener('pointerdown', pointerdown),
-      () => canvas.removeEventListener('pointermove', pointermove),
-      () => canvas.removeEventListener('pointerup', pointerup),
-      () => canvas.removeEventListener('pointercancel', pointercancel),
-      () => canvas.removeEventListener('wheel', wheel),
-      () => canvas.removeEventListener('contextmenu', contextmenu),
-      () => window.removeEventListener('keydown', keydown),
-      () => window.removeEventListener('keyup', keyup),
-      () => window.removeEventListener('blur', blur),
-      () => document.removeEventListener('pointerlockchange', pointerlock),
-      () => window.removeEventListener('controls:touch-ui', touchToggle),
-      () => window.removeEventListener('pointerdown', hudPointerDown),
-    )
+    if (event.repeat || this.held.has(code)) return
+    if (moveKeys.has(code) || control || code === 'Space' || code === 'KeyE' || code === 'KeyC'
+        || code === 'ShiftLeft' || code === 'ShiftRight') {
+      this.held.add(code)
+      event.preventDefault()
+    }
+    if (code === 'Space') this.bus.emit('controls:jump')
+    if (code === 'KeyV') this.bus.emit('controls:toggle-camera')
+    if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
+      this.bus.emit('gameplay:weapon', code === 'Digit1' ? 'c4' : code === 'Digit2' ? 'firework-rpg' : 'shock-grenade')
+    }
+    if (code === 'KeyE') this.bus.emit('controls:interact')
+    if (code === 'KeyF') this.sosQueued = true
+    if (code === 'KeyR') this.bus.emit('controls:secondary')
+    if (code === 'KeyM') this.bus.emit('ui:toggle-menu')
+    if (code === 'KeyT' || code === 'Enter') {
+      event.preventDefault()
+      this.bus.emit('chat:open-input')
+      this.bus.emit('ui:toggle-chat')
+    }
+    const emote = emoteKeys[code]
+    if (emote && !this.ghost) {
+      event.preventDefault()
+      this.bus.emit('avatar:emote', emote)
+    }
   }
 
-  private modalOpen(): boolean {
-    return !!document.querySelector('[role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden]), .modal.is-open, [data-modal-open="true"]')
+  isPointerLocked(): boolean {
+    return !!this.canvas && !this.releasing && document.pointerLockElement === this.canvas
   }
 
-  private applyLook(deltaX: number, deltaY: number) {
-    this.yaw += deltaX
-    this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch + deltaY))
+  private syncPointerLock() {
+    if (!this.canvas) return
+    if (document.pointerLockElement !== this.canvas) this.releasing = false
+    else if (!this.active || this.releasing || modalOpen()) {
+      this.setPointerLockEnabled(false)
+      return
+    }
+    const locked = this.isPointerLocked()
+    if (locked === this.pointerLocked) return
+    this.pointerLocked = locked
+    if (!locked) this.clearHeld()
+    this.bus.emit('controls:pointer-lock', locked)
   }
 
-  private look(deltaX: number, deltaY: number) {
-    const sensitivity = this.pointerLocked ? 0.0024 : 0.004
-    const yawDelta = -deltaX * sensitivity
-    const pitchDelta = -deltaY * sensitivity
-    this.applyLook(yawDelta, pitchDelta)
-    this.emittingLook = true
-    this.bus.emit('controls:look', { yawDelta, pitchDelta })
-    this.emittingLook = false
+  setPointerLockEnabled(locked: boolean): void {
+    this.lockOnEnable = locked && !this.enabled
+    if (!this.canvas) return
+    if (!locked) {
+      this.releasing = true
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock?.()
+      if (this.pointerLocked) {
+        this.pointerLocked = false
+        this.clearHeld()
+        this.bus.emit('controls:pointer-lock', false)
+      }
+      return
+    }
+    if (!this.active || modalOpen() || document.pointerLockElement) return
+    this.releasing = false
+    // No pending latch. Some browsers reject, others silently defer the
+    // request during the post-Escape cooldown. Every fresh gesture may retry.
+    try {
+      this.canvas.requestPointerLock?.()?.catch?.(() => this.syncPointerLock())
+    } catch {
+      this.syncPointerLock()
+    }
+  }
+
+  private canvasDown(event: PointerEvent) {
+    if (!this.active || modalOpen() || (event.target && event.target !== this.canvas)) return
+    if (event.pointerType === 'touch') {
+      if (this.touchEnabled) this.touchStart(event)
+      return
+    }
+    if (!this.isPointerLocked()) {
+      if (event.button === 0) this.setPointerLockEnabled(true)
+      return
+    }
+    if (event.button === 0) this.bus.emit('controls:primary')
+    if (event.button === 2) {
+      this.mouseAim = true
+      this.bus.emit('controls:secondary')
+    }
+  }
+
+  private look(dx: number, dy: number, sensitivity: number) {
+    if (Number.isFinite(dx) && Number.isFinite(dy) && (dx || dy)) {
+      this.bus.emit('controls:look', { yawDelta: -dx * sensitivity, pitchDelta: -dy * sensitivity })
+    }
   }
 
   private touchStart(event: PointerEvent) {
-    if (!this.canvas || isInteractive(event.target)) return
+    if (!this.canvas) return
     const rect = this.canvas.getBoundingClientRect()
-    const side = event.clientX - rect.left < rect.width * 0.5 ? 'left' : 'right'
-    if ([...this.touch.values()].some(item => item.side === side)) return
-    this.touch.set(event.pointerId, { x: event.clientX, y: event.clientY, originX: event.clientX, originY: event.clientY, side })
+    const side = event.clientX - rect.left < rect.width * .5 ? 'left' : 'right'
+    for (const point of this.touch.values()) if (point.side === side) return
+    this.touch.set(event.pointerId, { x: event.clientX, y: event.clientY, side })
     this.canvas.setPointerCapture?.(event.pointerId)
-    if (side === 'right') {
-      this.lastPointerX = event.clientX
-      this.lastPointerY = event.clientY
-    }
   }
 
   private touchMovePointer(event: PointerEvent) {
     const point = this.touch.get(event.pointerId)
     if (!point || !this.canvas) return
-    point.x = event.clientX; point.y = event.clientY
+    const dx = event.clientX - point.x, dy = event.clientY - point.y
     if (point.side === 'left') {
-      const dx = event.clientX - point.originX
-      const dy = event.clientY - point.originY
-      const radius = Math.max(40, this.canvas.clientWidth * 0.13)
-      const x = Math.max(-1, Math.min(1, dx / radius))
-      const y = Math.max(-1, Math.min(1, -dy / radius))
+      const radius = Math.max(40, this.canvas.clientWidth * .13)
+      const x = dx / radius, y = -dy / radius
       const length = Math.hypot(x, y)
-      const deadzone = 0.12
-      const scaled = length <= deadzone ? 0 : Math.min(1, (length - deadzone) / (1 - deadzone))
-      const factor = length > 0 ? scaled / length : 0
+      const factor = length <= .12 ? 0 : Math.min(1, (length - .12) / .88) / length
       this.touchMove = { right: x * factor, forward: y * factor }
-      const sprint = length > 0.85
+      const sprint = length > .85
       if (sprint !== this.sprintTouch) this.bus.emit('controls:sprint', sprint)
-      this.sprintTouch = sprint
     } else {
-      const dx = event.clientX - this.lastPointerX
-      const dy = event.clientY - this.lastPointerY
-      this.lastPointerX = event.clientX; this.lastPointerY = event.clientY
-      this.look(dx, dy)
+      point.x = event.clientX
+      point.y = event.clientY
+      this.look(dx, dy, .004)
     }
   }
 
-  private touchStartForButton(control: string) {
-    if (control === 'jump') this.jumpQueued = true
-    else if (control === 'primary') this.bus.emit('controls:primary')
-    else if (control === 'secondary') this.bus.emit('controls:secondary')
-    else if (control === 'camera') this.bus.emit('controls:toggle-camera')
-    else if (control.startsWith('emote:')) {
-      const id = control.slice(6) as 'wave' | 'cheer' | 'dance' | 'sit'
-      this.bus.emit('avatar:emote', id)
+  private hudDown(event: PointerEvent) {
+    if (!this.active || event.pointerType !== 'touch' || event.button !== 0 || modalOpen()) return
+    const target = (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-control]')
+    const control = target?.dataset.control
+    if (!target || !control || target.matches?.(':disabled, [aria-disabled="true"]')) return
+    this.buttons.set(event.pointerId, control)
+    target.setPointerCapture?.(event.pointerId)
+    this.trigger(control)
+  }
+
+  trigger(control: string) {
+    if (!this.active) return
+    switch (control) {
+      case 'jump': this.bus.emit('controls:jump'); break
+      case 'primary': this.bus.emit('controls:primary'); break
+      case 'secondary': this.bus.emit('controls:secondary'); break
+      case 'interact': case 'revive': this.bus.emit('controls:interact'); break
+      case 'sos': this.sosQueued = true; break
+      case 'chat': this.bus.emit('chat:open-input'); this.bus.emit('ui:toggle-chat'); break
+      case 'camera': this.bus.emit('controls:toggle-camera'); break
+      default: {
+        const id = control.replace(/^emote:/, '')
+        if (id === 'wave' || id === 'cheer' || id === 'dance' || id === 'sit') this.bus.emit('avatar:emote', id)
+      }
     }
   }
 
-  trigger(control: 'jump' | 'primary' | 'secondary' | 'camera' | 'wave' | 'cheer' | 'dance' | 'sit') {
-    if (control === 'wave' || control === 'cheer' || control === 'dance' || control === 'sit') this.bus.emit('avatar:emote', control)
-    else this.touchStartForButton(control)
-  }
-
-  private touchEnd(event: PointerEvent) {
+  private releasePointer(event: PointerEvent) {
+    if (event.pointerType === 'mouse') this.mouseAim = false
+    this.buttons.delete(event.pointerId)
     const point = this.touch.get(event.pointerId)
     if (!point) return
     this.touch.delete(event.pointerId)
     if (point.side === 'left') {
-      this.touchMove = { forward: 0, right: 0 }; this.sprintTouch = false
+      this.touchMove = { forward: 0, right: 0 }
       this.bus.emit('controls:sprint', false)
     }
   }
 
   private clearHeld() {
     this.held.clear()
-    this.jumpQueued = false
     this.touch.clear()
+    this.buttons.clear()
+    this.jumpQueued = this.sosQueued = this.mouseAim = this.sprintTouch = false
     this.touchMove = { forward: 0, right: 0 }
-    this.sprintTouch = false
-    this.dragging = false
+  }
+
+  private pauseInput() {
+    this.clearHeld()
+    this.setPointerLockEnabled(false)
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled
-    if (!enabled) this.clearHeld()
+    if (!enabled) this.pauseInput()
+    else if (this.lockOnEnable) this.setPointerLockEnabled(true)
   }
-  setCameraMode(mode: CameraMode): void { this.cameraMode = mode; this.cameraRig?.setMode(mode) }
+
+  setChatTyping(typing: boolean) {
+    this.typing = typing
+    if (typing) this.pauseInput()
+  }
+
+  setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode
+    this.cameraRig?.setMode(mode)
+  }
+
   setLook(yaw: number, pitch: number): void {
-    this.yaw = yaw
-    this.pitch = Math.max(-1.38, Math.min(1.38, pitch))
+    if (Number.isFinite(yaw)) this.yaw = yaw
+    if (Number.isFinite(pitch)) this.pitch = Math.max(-1.38, Math.min(1.38, pitch))
     this.cameraRig?.setLook(this.yaw, this.pitch)
   }
 
   sample(_dt: number): ControlFrame {
-    if (!this.enabled) return { forward: 0, right: 0, jump: false, sprint: false, yaw: this.yaw, pitch: this.pitch }
-    let forward = this.touchMove.forward
-    let right = this.touchMove.right
-    if (this.held.has('KeyW') || this.held.has('ArrowUp')) forward += 1
-    if (this.held.has('KeyS') || this.held.has('ArrowDown')) forward -= 1
-    if (this.held.has('KeyD') || this.held.has('ArrowRight')) right += 1
-    if (this.held.has('KeyA') || this.held.has('ArrowLeft')) right -= 1
-    const length = Math.hypot(forward, right)
-    if (length > 1) { forward /= length; right /= length }
-    const frame = {
-      forward, right, jump: this.jumpQueued, sprint: this.sprintTouch || this.held.has('ShiftLeft') || this.held.has('ShiftRight'),
-      yaw: this.yaw, pitch: this.pitch,
+    const active = this.active
+    const frame: ControlFrame = {
+      forward: 0, right: 0, jump: false, sprint: false, yaw: this.yaw, pitch: this.pitch,
+      flyUp: 0, interactHold: false, sosPressed: false, chatPressed: this.chatQueued,
+      pointerLocked: this.isPointerLocked(), aimingThrow: false,
     }
-    this.jumpQueued = false
+    this.chatQueued = false
+    if (!active) return frame
+    const held = this.held
+    let { forward, right } = this.touchMove
+    if (held.has('KeyW') || held.has('ArrowUp')) forward += 1
+    if (held.has('KeyS') || held.has('ArrowDown')) forward -= 1
+    if (held.has('KeyD') || held.has('ArrowRight')) right += 1
+    if (held.has('KeyA') || held.has('ArrowLeft')) right -= 1
+    const length = Math.max(1, Math.hypot(forward, right))
+    frame.forward = forward / length
+    frame.right = right / length
+    frame.sprint = this.sprintTouch || held.has('ShiftLeft') || held.has('ShiftRight')
+    frame.jump = this.jumpQueued
+    frame.sosPressed = this.sosQueued
+    frame.interactHold = held.has('KeyE')
+    frame.aimingThrow = this.mouseAim || (this.demolition && this.weapon !== 'firework-rpg')
+    let up = held.has('Space')
+    let down = held.has('ControlLeft') || held.has('ControlRight') || held.has('KeyC')
+    for (const name of this.buttons.values()) {
+      if (name === 'ascend' || name === 'fly-up' || name === 'jump') up = true
+      if (name === 'descend' || name === 'fly-down') down = true
+      if (name === 'interact' || name === 'revive') frame.interactHold = true
+      if (name === 'aim' || name === 'secondary') frame.aimingThrow = true
+    }
+    frame.flyUp = Number(up) - Number(down)
+    this.jumpQueued = this.sosQueued = false
     return frame
   }
 
   updateCamera(pose: AvatarPoseState, dt: number): void {
-    if (!this.camera || !this.physics) return
-    this.cameraRig?.setMode(this.cameraMode)
+    if (pose.lifeState) this.ghost = pose.lifeState === 'ghost'
     this.cameraRig?.update({ ...pose, yaw: this.yaw, pitch: this.pitch }, dt)
   }
 
   dispose(): void {
-    this.clearHeld()
+    this.setEnabled(false)
+    this.lifetime.abort()
     for (const unsubscribe of this.off) unsubscribe()
     this.off.length = 0
-    if (this.canvas && document.pointerLockElement === this.canvas) document.exitPointerLock?.()
+    this.cameraRig = undefined
     this.canvas = undefined
-    this.camera = undefined
-    this.physics = undefined
   }
 }

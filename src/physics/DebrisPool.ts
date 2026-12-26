@@ -31,7 +31,7 @@ export class DebrisPool {
 
   private allocate(): Shard {
     const body = this.world.createRigidBody(this.rapier.RigidBodyDesc.dynamic()
-      .setLinearDamping(0.12).setAngularDamping(0.38).setCcdEnabled(true))
+      .setUserData({ tag: 'debris' }).setLinearDamping(0.12).setAngularDamping(0.38).setCcdEnabled(true))
     // Overlapping shards in a blast collide with the campus but skip shard/shard contact pairs.
     const collider = this.world.createCollider(this.rapier.ColliderDesc.cuboid(0.1, 0.1, 0.1)
       .setMass(1).setRestitution(0.28).setFriction(0.72).setCollisionGroups(0x0002_0001), body)
