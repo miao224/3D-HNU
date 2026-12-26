@@ -1,5 +1,7 @@
 import { Vector3, type Mesh } from 'three'
 import type RAPIER from '@dimforge/rapier3d-compat'
+import { crossesSanctuary, inSanctuary } from '../core/Monuments'
+import type { Vec3 } from '../types/world'
 import type { DebrisSpawnConfig } from '../types/physics'
 
 interface Shard {
@@ -8,6 +10,8 @@ interface Shard {
   slot: number
   remaining: number
   fadeTime: number
+  previous: Vec3
+  radius: number
   mesh?: Mesh
   scale: Vector3
 }
@@ -31,7 +35,7 @@ export class DebrisPool {
     // Overlapping shards in a blast collide with the campus but skip shard/shard contact pairs.
     const collider = this.world.createCollider(this.rapier.ColliderDesc.cuboid(0.1, 0.1, 0.1)
       .setMass(1).setRestitution(0.28).setFriction(0.72).setCollisionGroups(0x0002_0001), body)
-    return { body, collider, slot: 0, remaining: 0, fadeTime: 0, scale: new Vector3() }
+    return { body, collider, slot: 0, previous: [0, 0, 0], radius: 0, remaining: 0, fadeTime: 0, scale: new Vector3() }
   }
 
   private hide(shard: Shard) {
@@ -49,6 +53,8 @@ export class DebrisPool {
         || !position.every(Number.isFinite) || !impulse.every(Number.isFinite)
         || !angularVelocity.every(Number.isFinite)) continue
 
+      const radius = Math.hypot(...size) / 2
+      if (inSanctuary(position, radius)) continue
       const shard = this.active.length >= this.capacity
         ? this.active.shift()!
         : this.free.pop() ?? this.allocate()
@@ -63,6 +69,8 @@ export class DebrisPool {
       body.applyImpulse({ x: impulse[0], y: impulse[1], z: impulse[2] }, true)
       body.setAngvel({ x: angularVelocity[0], y: angularVelocity[1], z: angularVelocity[2] }, true)
 
+      shard.radius = radius
+      shard.previous = [...position]
       shard.slot = slot
       shard.remaining = lifetime
       shard.fadeTime = Math.min(0.45, lifetime * 0.3)
@@ -80,13 +88,16 @@ export class DebrisPool {
     for (let i = this.active.length - 1; i >= 0; i--) {
       const shard = this.active[i]
       shard.remaining -= dt
-      if (shard.remaining <= 0) {
+      const { x, y, z } = shard.body.translation()
+      const next: Vec3 = [x, y, z]
+      if (shard.remaining <= 0 || crossesSanctuary(shard.previous, next, shard.radius)) {
         this.hide(shard)
         shard.body.setEnabled(false)
         this.active.splice(i, 1)
         this.free.push(shard)
         continue
       }
+      shard.previous = next
       const mesh = meshes?.[shard.slot]
       if (!mesh) continue
       if (mesh !== shard.mesh) {
@@ -95,7 +106,7 @@ export class DebrisPool {
         shard.scale.copy(mesh.scale)
       }
       mesh.visible = true
-      mesh.position.copy(shard.body.translation())
+      mesh.position.set(x, y, z)
       mesh.quaternion.copy(shard.body.rotation())
       // Shrink out without changing shared materials or the spawn dimensions of a reused mesh.
       mesh.scale.copy(shard.scale).multiplyScalar(Math.min(1, shard.remaining / shard.fadeTime))

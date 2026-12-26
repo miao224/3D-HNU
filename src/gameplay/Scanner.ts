@@ -3,6 +3,7 @@ import type { AvatarPoseState } from '../types/avatar'
 import type { GameplayContext } from '../types/gameplay'
 import type { PropCatalogItem, Vec3 } from '../types/world'
 import type { SoloPropBots } from './SoloPropBots'
+import type { Placement } from './PropLayout'
 import { Effects } from './Effects'
 
 export interface Aim { origin: Vec3; direction: Vec3 }
@@ -31,6 +32,7 @@ export function cameraRay({ camera }: GameplayContext, pose: AvatarPoseState): A
 export function scan(
   ctx: GameplayContext, vfx: Effects, aim: Aim, bots: SoloPropBots | undefined,
   candidates: Map<string, AvatarPoseState | undefined>, catalog: PropCatalogItem[],
+  decorations: Placement[] = [],
 ): string | undefined {
   const origin = new Vector3(...aim.origin)
   const direction = new Vector3(...aim.direction).normalize()
@@ -39,7 +41,7 @@ export function scan(
   let nearest: string | undefined
   // Use the same oriented prop volume for local, remote and bot disguises.
   // A ray through bicycle spokes or between bench slats still finds the prop.
-  function testVolume(id: string, position: Vec3, yaw: number, propId: string | null) {
+  function testVolume(id: string | undefined, position: Vec3, yaw: number, propId: string | null) {
     const size = catalog.find(prop => prop.id === propId)?.colliderSize ?? [.62, 1.83, .62]
     const localRay = ray.ray.clone()
     const axis = new Vector3(0, 1, 0)
@@ -52,6 +54,13 @@ export function scan(
     if (distance < ray.near || distance > ray.far) return
     ray.far = distance
     nearest = id
+  }
+  // Decorative props stop the beam and yield a normal miss. They never
+  // participate in terrain queries or create obstacles on teleport paths.
+  for (const prop of decorations) {
+    if (origin.distanceToSquared(new Vector3(...prop.position)) <= (ray.far + prop.radius + 3) ** 2) {
+      testVolume(undefined, prop.position, prop.yaw, prop.item.id)
+    }
   }
   const roots = [...ctx.avatar.getRemoteHitTargets(), ...(bots?.targets() ?? [])]
   for (const root of roots) {

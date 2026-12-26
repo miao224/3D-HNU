@@ -4,6 +4,7 @@ import { Matrix4, Scene } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { createPhysicsWorld } from '../physics'
+import { PropLayout, separated } from '../gameplay/PropLayout'
 import { CampusLoader } from './CampusLoader'
 
 afterEach(() => {
@@ -89,6 +90,30 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
       expect(foot - ground(x, foot, z), id).toBeLessThan(.32)
       const box = new RAPIER.Cuboid(size[0] / 2, size[1] / 2 - .065, size[2] / 2)
       expect(world.intersectionWithShape({ x, y, z }, rotation, box), id).toBeNull()
+    }
+    // Validate the draw against the same production colliders used by players,
+    // including the below-datum arch. No flat synthetic floor in this test.
+    const landmarks = loader.getLandmarks()
+    for (const seed of [1, 2, 73, 343, 0x1234abcd, 0xffffffff]) {
+      const layout = new PropLayout(physics, landmarks, loader.getProps(), seed)
+      expect(layout.decorations.length).toBeGreaterThanOrEqual(24)
+      expect(layout.decorations.length).toBeLessThanOrEqual(38)
+      expect(new Set(layout.decorations.map(p => p.zone)).size).toBeGreaterThanOrEqual(4)
+      const verify = (all: typeof layout.decorations) => {
+        for (const [i, prop] of all.entries()) {
+          const [x, y, z] = prop.position
+          expect(separated(prop.position, prop.radius, all.slice(0, i), landmarks)).toBe(true)
+          const floor = physics.raycast([x, y + .4, z], [0, -1, 0], 1)
+          expect(floor?.normal[1]).toBeGreaterThanOrEqual(.9)
+          expect(floor?.point[1]).toBeCloseTo(y, 3)
+        }
+      }
+      for (const { position, lookAt } of landmarks) {
+        const yaw = Math.atan2(position[0] - lookAt[0], position[2] - lookAt[2])
+        const bots = layout.bots(5, { position, yaw, pitch: 0, grounded: true, speed: 0, emote: 'none', morphedPropId: null })
+        expect(bots).toHaveLength(5)
+        verify([...layout.decorations, ...bots])
+      }
     }
     console.info('Verified campus collision meshes', surfaces.length, 'triangles', triangles)
   } finally {

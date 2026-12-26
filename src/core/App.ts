@@ -6,6 +6,7 @@ import { EventBus } from './EventBus'
 import { demolitionView, guestArrival } from './Placement'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
+import { sanctuaryId } from './Monuments'
 import { createPhysicsWorld } from '../physics'
 import { createUI } from '../ui'
 import { createWorldSystem } from '../world'
@@ -70,6 +71,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       session: network.getSession(), gameplay: gameplay.getState(), landmarks: [], propCatalog: [],
     })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
+    physics.registerStaticBox('protected-monument-plinth', [0, 2.5, 0], [3.2, 2.5, 3.2], 'protected')
     if (listeners.signal.aborted) return
     // Listen before loading. A streamed collider can arrive while a preset,
     // gameplay or a later campus chunk is still being decoded.
@@ -252,10 +254,21 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
   })
   bus.on('avatar:emote', id => {
+    if (sanctuaryId(position) === 'dongfanghong_mao_statue') {
+      emote = 'none'
+      bus.emit('ui:toast', { level: 'info', text: '毛主席雕像瞻仰区域请保持庄重，暂不支持娱乐动作或道具变身', durationMs: 2200 })
+      return
+    }
     emote = emote === id ? 'none' : id
     emoteTime = 0
   })
   bus.on('avatar:morph', id => {
+    if (sanctuaryId(position) === 'dongfanghong_mao_statue') {
+      morphedPropId = null
+      avatar.setLocalMorphProp(null)
+      bus.emit('ui:toast', { level: 'info', text: '毛主席雕像瞻仰区域请保持庄重，暂不支持娱乐动作或道具变身', durationMs: 2200 })
+      return
+    }
     morphedPropId = id
     avatar.setLocalMorphProp(id)
   })
@@ -270,6 +283,11 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     network.update(dt)
     const input = controls.sample(dt)
     const player = physics.stepPlayer(input, dt)
+    if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId)) {
+      emote = 'none'
+      morphedPropId = null
+      avatar.setLocalMorphProp(null)
+    }
     emoteTime += dt
     if ((emote === 'sit' && (input.jump || input.forward || input.right)) ||
         ((emote === 'wave' || emote === 'cheer') && emoteTime > 3)) emote = 'none'

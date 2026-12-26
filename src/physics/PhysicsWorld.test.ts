@@ -84,7 +84,7 @@ describe('Rapier physics world', () => {
     physics.registerStaticTrimesh('campus', mesh)
     expect(physics.raycast([4, 3, 0], [0, -1, 0], 10)?.entityId).toBe('campus')
     physics.spawnDebris(Array.from({ length: 100 }, (_, index) => ({
-      position: [index * 0.02, 2, 0] as [number, number, number],
+      position: [100 + index * 0.02, 2, 0] as [number, number, number],
       size: [0.2, 0.2, 0.2] as [number, number, number],
       impulse: [0, 1, 0] as [number, number, number],
       angularVelocity: [0, 0, 1] as [number, number, number],

@@ -42,7 +42,9 @@ export class CampusColliders {
       vertex.fromBufferAttribute(attribute, i).applyMatrix4(source.matrixWorld).toArray(points, i * 3)
     }
 
-    const architecture = source.name.startsWith('B_')
+    // The monument's sculpted surfaces are small triangles. Retain all of
+    // them as solid static geometry just like the steps and stone plinth.
+    const architecture = source.name.startsWith('B_') && !source.name.startsWith('B_Monument')
     const a = new Vector3()
     const b = new Vector3()
     const c = new Vector3()

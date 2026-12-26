@@ -11,6 +11,7 @@ import type { LandmarkId, LandmarkInfo, PropCatalogItem, QualityTier, TimeOfDay,
  * A request is an intent. Consumers publish separate facts after applying it.
  */
 export interface AppEventMap {
+  'ui:toggle-guide': void
   'app:progress': { fraction: number; label?: string }
   'app:ready': void
   'app:error': { source: string; message: string }

@@ -37,7 +37,7 @@ describe('player camera and placement', () => {
     'centres an unobstructed target in %s at aspect %s', async (mode, aspect) => {
       const f = await fixture()
       f.game.setMode('demolition')
-      const here = pose([2, 0, 2])
+      const here = pose([102, 0, 2])
       const aim = demolitionView(f.physics, here.position, mode, aspect, [hall], {})
       expect(aim?.name).toBe(hall.name)
       f.camera.aspect = aspect
@@ -47,7 +47,7 @@ describe('player camera and placement', () => {
       const ray = cameraRay(f.context, here)
       const toTarget = new Vector3(...hall.position).sub(new Vector3(...ray.origin)).normalize()
       expect(toTarget.dot(new Vector3(...ray.direction))).toBeCloseTo(1, 7)
-      f.physics.registerStaticBox('wall', [1, 1, -2], [2, 2, .1])
+      f.physics.registerStaticBox('wall', [101, 1, -2], [2, 2, .1])
       expect(demolitionView(f.physics, here.position, mode, aspect, [hall], {})).toBeUndefined()
       f.game.dispose()
     },

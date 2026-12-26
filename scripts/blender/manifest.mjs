@@ -100,12 +100,12 @@ const sites = [
   ['fulin_hall', '复临舍', '复临舍北庭 · 红砖与玻璃幕墙', 2, 139, 116, -2.2, [137, 4, 134]],
 ]
 const targets = [
-  ['square_kiosk', '广场纪念岗亭', 'dongfanghong_square', 25, 11, 0, [3.2, 3, 2.8], 90, 20, '#C55742'],
-  ['campus_board', '湖大文化宣传墙', 'dongfanghong_square', 24, -12, 0, [1, 2.5, 5], 105, 22, '#CA905F'],
+  ['square_kiosk', '广场纪念岗亭', 'dongfanghong_square', 31, 8, 0, [3.2, 3, 2.8], 90, 20, '#C55742'],
+  ['campus_board', '湖大文化宣传墙', 'dongfanghong_square', 30, -12, 0, [1, 2.5, 5], 105, 22, '#CA905F'],
   ['night_stall', '麓山夜摊美食车', 'school_arch', 974, 46, -15.4, [2.2, 2.52, 1.4], 70, 15, '#F29A40'],
   ['annex', '旧实验副楼', 'name_stone', 902, 87, -11.8, [5, 4.6, 4], 165, 34, '#B6745D'],
-  ['rest_pavilion', '书院前坪休憩亭', 'yuelu_gate', -186, -100, 3.5, [3.6, 3.5, 3.6], 125, 27, '#735544'],
-  ['cycle_shelter', '单车停放棚', 'yuelu_gate', -179, -77, 3.4, [4.5, 2.6, 2.2], 85, 18, '#4C8F94'],
+  ['rest_pavilion', '书院前坪休憩亭', 'fulin_hall', 128, 114, -2, [3.6, 3.5, 3.6], 125, 27, '#735544'],
+  ['cycle_shelter', '单车停放棚', 'fulin_hall', 145, 118, -2.1, [4.5, 2.6, 2.2], 85, 18, '#4C8F94'],
 ]
 
 function ground(x, z, expected) {

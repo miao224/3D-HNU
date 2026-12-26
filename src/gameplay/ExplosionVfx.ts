@@ -3,6 +3,8 @@ import {
   IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, Vector3,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { inSanctuary } from '../core/Monuments'
+import { protectedBlast, protectedReason } from './BlastRules'
 import { CameraRig } from '../avatar/CameraRig'
 import type { DemolitionEvent, GameplayContext } from '../types/gameplay'
 import type { DebrisSpawnConfig } from '../types/physics'
@@ -50,6 +52,7 @@ export class DebrisPool {
   }
 
   spawn(targetId: string, event: DemolitionEvent): void {
+    if (protectedBlast(event.origin, event.weapon, event.radius)) return
     const pieces = this.pieces.get(targetId)
     if (!pieces?.length) return
     const blast = new Vector3(...event.origin)
@@ -160,11 +163,12 @@ export class ExplosionVfx extends Effects {
   }
 
   private readonly shake = ({ strength }: { strength: number }) => {
-    if (!this.reducedMotion) this.energy = Math.min(1, this.energy + strength)
+    console.log('DEBUGSHAKE',strength,this.reducedMotion); if (!this.reducedMotion) this.energy = Math.min(1, this.energy + strength)
   }
 
   spawn(event: DemolitionEvent): void {
     const { origin, radius, weapon } = event
+    if (protectedBlast(origin, weapon, radius)) { return }
     const shock = weapon === 'shock-grenade'
     const distance = this.context.camera.position.distanceTo(new Vector3(...origin))
     this.impulses.dispatchEvent({ type: 'camera-shake', strength: Math.min(1, radius / (distance + 1)) })
@@ -179,14 +183,15 @@ export class ExplosionVfx extends Effects {
     const rays = flare(event.id)
     flash.add(outer, core, rays)
     this.animate(flash, .32, t => {
-      flash.scale.setScalar(radius * .45 * (.14 + 1 - (1 - t) ** 4))
+      flash.scale.setScalar(radius * .40 * (.14 + 1 - (1 - t) ** 4))
       outer.material.opacity = .92 * (1 - t * t)
       core.material.opacity = Math.max(0, 1 - t * 1.38)
       rays.material.opacity = Math.max(0, 1 - t * t * 1.72)
     })
     this.ring(origin, radius, shock ? 0x49fff4 : 0xffbc46, .51)
     this.ring([origin[0], origin[1] + .19, origin[2]], radius * .78, shock ? 0xcefaff : 0xffef9d, .61)
-    this.burst(origin, 'sparks', radius * .85)
+    // Longest spark travels 1.42 × size, with up to .06 × size of geometry.
+    this.burst(origin, 'sparks', radius * .66)
     this.smoke(event)
     this.scorch(event)
   }
@@ -222,7 +227,8 @@ export class ExplosionVfx extends Effects {
     const [x, y, z] = origin
     const below = this.context.physics.raycast([x, y + .12, z], [0, -1, 0], 32)
     if (!below && y > radius + 1) return
-    const ground = below?.point ?? [x, 0, z]
+    const ground: Vec3 = below?.point ?? [x, 0, z]
+    if (inSanctuary(ground, radius * .41 + .02)) return
     const random = seededRandom(id)
     const shape = new CircleGeometry(radius * .41, 38)
     const positions = shape.getAttribute('position')
@@ -241,6 +247,7 @@ export class ExplosionVfx extends Effects {
   }
 
   restore(at: Vec3): void {
+    if (inSanctuary(at, 3.8)) return
     this.burst(at, 'stars', 2.2)
     this.ring(at, 3.8, 0x79ffdc, .81)
   }

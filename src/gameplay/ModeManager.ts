@@ -84,6 +84,7 @@ export class ModeManager implements IGameplaySystem {
       this.demolition.hydrateBuildingDamage(this.damage, true)
     } else if (this.mode === 'hide-and-seek') {
       this.hunt = new HideAndSeekMode(this.context, this.bus, this.publish, this.scores)
+      if (this.pose) this.hunt.update(0, this.pose)
     } else this.roam = new FreeRoam(this.context, this.bus, this.visited)
   }
 

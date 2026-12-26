@@ -25,6 +25,7 @@ describe('Mode manager', () => {
 
   it('does not leave scene objects, active colliders, locks or duplicate listeners after repeated switches', async () => {
     const f = await fixture()
+    f.camera.position.x = 100
     const foreign = new Group()
     f.scene.add(foreign)
     const emitted = vi.fn()
@@ -36,7 +37,7 @@ describe('Mode manager', () => {
       f.game.setMode('demolition')
       expect(f.scene.getObjectByName('square-petals')).toBeUndefined()
       expect(f.boxes.size).toBe(1)
-      f.advance(.016)
+      f.advance(.016, pose([100, 0, 0]))
       f.bus.emit('controls:primary')
       expect(f.scene.getObjectByName('remote-c4')).toBeDefined()
       f.bus.emit('controls:secondary')
@@ -67,13 +68,13 @@ describe('Mode manager', () => {
 
   it('discovers landmarks once and keeps batched ambient petals near the relevant areas', async () => {
     const f = await fixture()
-    f.advance(.01)
-    f.advance(1)
+    f.advance(.01, pose(campuses[0].position))
+    f.advance(1, pose(campuses[0].position))
     expect(f.toasts).toEqual(['发现地标 · 东方红广场'])
     f.advance(.03, pose(campuses[1].position))
     f.game.setMode('demolition')
     f.game.setMode('free-roam')
-    f.advance(.01)
+    f.advance(.01, pose(campuses[0].position))
     expect(f.toasts).toEqual(['发现地标 · 东方红广场', '发现地标 · 岳麓书院'])
     f.advance(1, pose([200, 1, 200]))
     expect(f.scene.getObjectByName('square-petals')?.visible).toBe(false)
@@ -81,16 +82,16 @@ describe('Mode manager', () => {
   })
 
   it('routes camera-centred weapon actions to core and rejects stale or impossible remote actions', async () => {
-    const f = await fixture([hall], [player('peer', [0, 0, 0])])
+    const f = await fixture([hall], [player('peer', [100, 0, 0])])
     f.game.setMode('demolition')
-    f.camera.position.z = 4
-    f.advance(.05)
+    f.camera.position.set(100, 1.51, 4)
+    f.advance(.05, pose([100, 0, 0]))
     f.bus.emit('gameplay:weapon', 'firework-rpg')
     f.bus.emit('controls:primary')
     const fire = f.actions.at(-1)!
     if (fire.type !== 'fire') throw new Error('Expected a fire request')
     expect(fire.weapon).toBe('firework-rpg')
-    expect(fire.origin).toEqual([0, 1.51, 0])
+    expect(fire.origin).toEqual([100, 1.51, 0])
     expect(fire.direction[2]).toBe(-1)
     f.game.handleAction({ ...fire, origin: [100, 4, 300] }, 'peer')
     f.game.handleAction({ ...fire, direction: [0, 0, 0] }, 'peer')
@@ -115,7 +116,8 @@ describe('Mode manager', () => {
     f.game.applySnapshot(next)
     expect(f.states).toHaveLength(count + 1)
     f.game.applySnapshot({ ...next, revision: 3, mode: 'hide-and-seek' })
-    f.advance(.01)
+    f.camera.position.x = 100
+    f.advance(.01, pose([100, 0, 0]))
     f.bus.emit('controls:primary')
     expect(f.scene.getObjectByName('remote-c4')).toBeDefined()
     f.bus.emit('controls:secondary')

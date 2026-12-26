@@ -6,6 +6,7 @@ import { AnimeCharacterBuilder, setCharacterAnimation } from './AnimeCharacterBu
 import { Nameplate, attachNameplate } from './Nameplate'
 import { PropMorphVisuals } from './PropMorphVisuals'
 import { VrmAvatarAdapter } from './VrmAvatarAdapter'
+import { sanctuaryId } from '../core/Monuments'
 import type { QualityTier } from '../types/world'
 
 interface RemoteAvatar {
@@ -116,8 +117,11 @@ export class AvatarSystem implements IAvatarSystem {
   syncRemotePlayers(players: readonly RemotePlayerState[], dt: number): void {
     if (!this.scene) return
     const seen = new Set<string>()
-    for (const state of players) {
-      if (state.peerId === 'local') continue
+    for (const original of players) {
+      if (original.peerId === 'local') continue
+      const state = sanctuaryId(original.pose.position) === 'dongfanghong_mao_statue'
+        ? { ...original, pose: { ...original.pose, emote: 'none' as const, morphedPropId: null } }
+        : original
       seen.add(state.peerId)
       let current = this.remote.get(state.peerId)
       if (!current) {

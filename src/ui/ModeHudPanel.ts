@@ -32,7 +32,14 @@ export function createModeHudPanel(context: Context) {
   const phase = el('span', 'phase')
   const time = el('b', 'timer')
   const counts = el('span', 'alive-count')
+  const layout = el('span', 'layout-code')
   summary.append(badge, phase, time, counts)
+  const duration = el('div', 'duration-presets')
+  for (const [preset, label] of [['quick','快节奏 30秒/4分'], ['standard','标准大校园 60秒/7分'], ['long','全校持久战 90秒/10分']] as const) {
+    const choice = button(label, 'quiet', () => bus.emit('room:action', { type: 'set-duration', preset }))
+    choice.dataset.preset = preset
+    duration.append(choice)
+  }
   const start = button('开始新一局', 'primary round-start', () => {
     bus.emit('room:action', { type: 'start-round' })
   }, 'play')
@@ -51,7 +58,7 @@ export function createModeHudPanel(context: Context) {
     pressed(lock, yaw !== null)
   })
   actions.append(choose, lock, taunt)
-  game.append(summary, start, actions, props)
+  game.append(summary, layout, duration, start, actions, props)
   element.append(demolition, game)
 
   const blind = el('section', 'blindfold')
@@ -128,7 +135,13 @@ export function createModeHudPanel(context: Context) {
     time.hidden = !active
     counts.textContent = '存活 ' + alive + ' · 抓到 ' + hideSeek.caughtIds.length
     counts.hidden = hideSeek.phase === 'lobby'
+    layout.hidden = hideSeek.layoutSeed === undefined
+    if (hideSeek.layoutSeed !== undefined) {
+      layout.textContent = '随机布景 #' + (hideSeek.layoutSeed & 0xffff).toString(16).toUpperCase().padStart(4, '0')
+    }
     start.hidden = !state.session.isHost || active
+    duration.hidden = !state.session.isHost || active
+    for (const item of duration.children) pressed(item, (item as HTMLElement).dataset.preset === hideSeek.durationPreset)
     const preview = !active && state.session.status === 'offline'
     actions.hidden = !preview && (!active || seeker || caught)
     lock.hidden = taunt.hidden = preview

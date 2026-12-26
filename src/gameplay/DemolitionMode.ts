@@ -5,15 +5,11 @@ import type {
 } from '../types/gameplay'
 import type { DestructibleTargetSpec, Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
+import { MONUMENT_NOTICE } from '../core/Monuments'
+import { allowedTarget, blast, protectedBlast, protectedReason } from './BlastRules'
 import { Architecture } from './Architecture'
 import { DebrisPool, ExplosionVfx } from './ExplosionVfx'
 import { Weapons } from './Weapons'
-
-const blast = {
-  c4: { radius: 6.8, power: 145 },
-  'firework-rpg': { radius: 5.6, power: 67 },
-  'shock-grenade': { radius: 12, power: 132 },
-} satisfies Record<WeaponId, { radius: number; power: number }>
 
 interface Target {
   spec: DestructibleTargetSpec
@@ -52,7 +48,7 @@ export class DemolitionMode {
     private readonly bus: IEventBus,
     private readonly changed: () => void,
   ) {
-    const specs = ctx.world.getDestructibleSpecs()
+    const specs = ctx.world.getDestructibleSpecs().filter(allowedTarget)
     this.debris = new DebrisPool(ctx, specs)
     this.vfx = new ExplosionVfx(ctx)
     this.weapons = new Weapons(ctx, bus, (where, weapon, actor) => {
@@ -106,6 +102,7 @@ export class DemolitionMode {
   }
 
   private explode(origin: Vec3, weapon: WeaponId, actorId: string): void {
+    if (protectedBlast(origin, weapon)) { return }
     const timestamp = Date.now()
     const { power, radius } = blast[weapon]
     const id = timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
@@ -134,6 +131,10 @@ export class DemolitionMode {
   applyRemoteDemolitionEvent(event: DemolitionEvent): void {
     if (this.seen.has(event.id) || !Number.isFinite(event.radius) || event.radius <= 0 || !event.origin.every(Number.isFinite)) return
     this.remember(event.id)
+    if (protectedBlast(event.origin, event.weapon, event.radius)) {
+      this.bus.emit('ui:toast', { text: protectedReason(event.origin, event.weapon, event.radius) === 'mountain' ? '岳麓山安息着革命先烈，属于受保护区域，禁止爆破' : protectedReason(event.origin, event.weapon, event.radius) ? '该建筑为湖南大学红色历史建筑/重点文保地标，禁止爆破' : MONUMENT_NOTICE, level: 'info' })
+      return
+    }
     this.vfx.spawn(event)
     this.lastEffect = this.elapsed
     this.recent.push({ event, time: this.elapsed })

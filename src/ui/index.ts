@@ -2,6 +2,8 @@ import type { IEventBus, Unsubscribe } from '../types/events'
 import type { IUI, UIState } from '../types/ui'
 import { localFacing } from '../network/LocalFacing'
 import { createChatAndEmotePanel } from './ChatAndEmotePanel'
+import { createSolemnNoticeModal } from './SolemnNoticeModal'
+import { createModeGuide } from './ModeGuide'
 import { createLoadingOverlay } from './LoadingOverlay'
 import { createLobbyModal } from './LobbyModal'
 import { createMobileTouchHud } from './MobileTouchHud'
@@ -45,13 +47,15 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   const top = createTopHudBar(context)
   const map = createTeleportMapDrawer(context, top.setPlace)
   const mode = createModeHudPanel(context)
+  const guide = createModeGuide(context)
+  const solemn = createSolemnNoticeModal(context)
   const conversation = createChatAndEmotePanel(context)
   const settings = createSettingsModal(context)
   const touch = createMobileTouchHud(context, conversation.toggleEmotes)
   const feedback = createToastAndCrosshair(context)
   const panels = { lobby: lobby.element, settings: settings.element, room: lobby.room, map: map.element }
-  hud.append(top.element, mode.element, conversation.element, touch.element)
-  veil.append(panels.settings, panels.room, panels.map)
+  hud.append(top.element, mode.element, guide.element, conversation.element, touch.element)
+  veil.append(panels.settings, panels.room, panels.map, solemn.element)
   surface.append(hud, veil, mode.blind, lobby.element, loading, feedback.element)
   root.append(surface)
 
@@ -127,6 +131,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   function refreshGame() {
     top.refresh()
     mode.refresh()
+    guide.refresh()
     feedback.refresh()
     if (state.panel === 'map') map.refresh()
     if (blind !== (state.ready && state.panel !== 'lobby' && isBlind(state))) layout()
@@ -215,6 +220,8 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   layout()
 
   return () => {
+    guide.dispose()
+    solemn.dispose()
     lifetime.abort()
     subscriptions.forEach(off => off())
     localFacing(bus).lockedYaw = null

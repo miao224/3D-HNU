@@ -106,6 +106,15 @@
 .role-pill { padding: 6px 10px; border-radius: 10px; background: #d7f2ff; color: #195e7d; }
 .timer { font: 800 18px/1.1 "Trebuchet MS", sans-serif; color: var(--red); font-variant-numeric: tabular-nums; }
 .alive-count { margin-left: auto; color: var(--soft); }
+.layout-code {
+  justify-self: start;
+  color: #27695f;
+  background: #def5eb;
+  padding: 4px 9px;
+  border-radius: 12px;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
 .hider-actions { grid-template-columns: 1.12fr 1fr 1fr; }
 .hider-actions .quiet { padding-inline: 5px; font-size: 12px; }
 .props {
@@ -398,3 +407,5 @@
 .keyboard-open .chatting :is(.top-hud, .mode-panel) { display: none; }
 .keyboard-open .chat-panel.expanded { bottom: 6px; }
 .keyboard-open .expanded .chat-log { max-height: clamp(0px, calc(var(--visible-height) - 142px), 285px); }
+.duration-presets { display:flex; gap:4px; flex-wrap:wrap; margin:4px 0; }
+.duration-presets .quiet { min-height:28px; font-size:11px; padding:0 7px; }

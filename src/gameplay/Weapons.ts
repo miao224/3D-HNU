@@ -6,6 +6,8 @@ import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, WeaponId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
+import { crossesSanctuary, inSanctuary, MONUMENT_NOTICE } from '../core/Monuments'
+import { protectedBlast, protectedReason } from './BlastRules'
 import { ink } from './Effects'
 import { disposeTree, Model } from './geometry'
 
@@ -33,6 +35,8 @@ interface Projectile {
   age: number
 }
 
+const MOUNTAIN_NOTICE = '岳麓山安息着革命先烈，属于受保护区域，禁止爆破'
+const HERITAGE_NOTICE = '该建筑为湖南大学红色历史建筑/重点文保地标，禁止爆破'
 const up = new Vector3(0, 1, 0)
 const delta = new Vector3()
 const normal = new Vector3()
@@ -119,6 +123,10 @@ export class Weapons {
     const aim = new Vector3(...direction)
     if (!origin.every(Number.isFinite) || !direction.every(Number.isFinite) || aim.lengthSq() < .00001) return
     aim.normalize()
+    if (inSanctuary(origin, weapon === 'c4' ? 0 : 1.2)) {
+      this.hint(actorId, protectedReason(origin, weapon) === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(origin, weapon) ? HERITAGE_NOTICE : MONUMENT_NOTICE)
+      return
+    }
     if (weapon === 'c4') {
       this.place(origin, aim.toArray(), actorId)
       return
@@ -156,6 +164,11 @@ export class Weapons {
       return
     }
     const hit = this.ctx.physics.raycast(origin, aim, 18)
+    const end: Vec3 = hit?.point ?? new Vector3(...origin).addScaledVector(new Vector3(...aim), 18).toArray()
+    if (crossesSanctuary(origin, end) || (hit && protectedBlast(hit.point, 'c4'))) {
+      this.hint(actorId, protectedReason(end, 'c4') === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(end, 'c4') ? HERITAGE_NOTICE : MONUMENT_NOTICE)
+      return
+    }
     if (!hit) {
       this.hint(actorId, '请瞄准 18 米内的墙面或地面')
       return
@@ -170,7 +183,7 @@ export class Weapons {
   }
 
   private hint(actorId: string, text: string): void {
-    if (actorId === this.ctx.network.getSession().localId) this.bus.emit('ui:toast', { text, level: 'info', durationMs: 1350 })
+    if (actorId === this.ctx.network.getSession().localId) this.bus.emit('ui:toast', { text, level: 'info', durationMs: text === MONUMENT_NOTICE ? 2600 : 1350 })
   }
 
   detonate(actorId: string): void {
@@ -206,19 +219,23 @@ export class Weapons {
       const grenade = weapon === 'shock-grenade'
       let remaining = Math.min(dt, shot.life - shot.age)
       let hit = false
+      let blocked = false
       while (remaining > 1e-8) {
         const step = Math.min(remaining, grenade ? 1 / 60 : remaining)
         remaining -= step
         shot.age += step
-        if (this.advance(shot, step)) {
-          hit = true
-          break
-        }
+        const before = root.position.toArray()
+        hit = this.advance(shot, step)
+        // Cover the rocket nose, hand offset and ribbon width at every substep.
+        blocked = crossesSanctuary(before, root.position.toArray(), 1.2)
+        if (hit || blocked) break
       }
-      if (hit || shot.life - shot.age < 1e-7) {
+      if (blocked || hit || shot.life - shot.age < 1e-7) {
         this.shots.delete(shot)
         disposeTree(root)
-        this.explode(root.position.toArray(), weapon, actorId)
+        const origin = root.position.toArray()
+        if (blocked || protectedBlast(origin, weapon)) this.hint(actorId, protectedReason(origin, weapon) === 'mountain' ? MOUNTAIN_NOTICE : protectedReason(origin, weapon) ? HERITAGE_NOTICE : MONUMENT_NOTICE)
+        else this.explode(origin, weapon, actorId)
         continue
       }
       const { body, trail } = shot
@@ -228,7 +245,7 @@ export class Weapons {
       body.position.copy(shot.offset).multiplyScalar(Math.max(0, 1 - shot.age * (grenade ? 4 : 8)))
       const distance = this.ctx.camera.position.distanceTo(root.position)
       if (trail) {
-        body.scale.setScalar(Math.min(1, distance * .19))
+        body.scale.setScalar(Math.min(1, distance * .19, shot.age * 10))
         body.rotation.y = shot.age * 11
         for (let i = 0; i < trail.count; i++) {
           const t = (shot.age * 3.6 + i / trail.count) % 1

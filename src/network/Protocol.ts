@@ -63,6 +63,7 @@ function idList(value: unknown): value is string[] {
 
 function hideSeek(value: unknown): value is HideSeekState {
   return record(value) && choice(value.phase, PHASES) && finite(value.timeLeft, 0, 86400)
+    && (value.layoutSeed === undefined || integer(value.layoutSeed, 0xffffffff))
     && idList(value.seekerIds) && idList(value.caughtIds) && integer(value.soloBotsCount, 128)
     && (value.winner === undefined || value.winner === 'hiders' || value.winner === 'seekers')
     && record(value.scores) && Object.keys(value.scores).length <= 1024

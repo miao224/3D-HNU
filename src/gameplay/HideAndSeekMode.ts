@@ -3,16 +3,19 @@ import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, HideSeekRole, HideSeekState } from '../types/gameplay'
 import type { NetworkSession } from '../types/network'
 import type { Vec3 } from '../types/world'
+import { sanctuaryId } from '../core/Monuments'
 import { playCue } from '../audio/cues'
 import { Blindfold } from './Blindfold'
 import { Effects } from './Effects'
 import { defaultProps } from './PropModels'
+import { nextLayoutSeed, PropLayout } from './PropLayout'
+import { RoundProps } from './RoundProps'
 import { cameraRay, eyeRay, scan } from './Scanner'
 import type { Aim } from './Scanner'
 import { botId, SoloPropBots } from './SoloPropBots'
 
 export function lobby(scores: Record<string, number> = {}): HideSeekState {
-  return { phase: 'lobby', timeLeft: 0, scores: { ...scores }, seekerIds: [], caughtIds: [], soloBotsCount: 0 }
+  return { phase: 'lobby', timeLeft: 0, scores: { ...scores }, seekerIds: [], caughtIds: [], soloBotsCount: 0, hidingDurationSec: 60, seekingDurationSec: 420, durationPreset: 'standard' }
 }
 
 function copyState(state: HideSeekState): HideSeekState {
@@ -30,7 +33,8 @@ export class HideAndSeekMode {
   private readonly catalog
   private bots?: SoloPropBots
   private roster = new Set<string>()
-  private round = 0
+  private layout?: PropLayout
+  private readonly props: RoundProps
   private time = 0
   private lastTick = 0
   private backgroundTimer?: number
@@ -53,6 +57,15 @@ export class HideAndSeekMode {
     this.vfx = new Effects(ctx.scene, 'prop-hunt-effects')
     const items = ctx.world.getPropCatalog()
     this.catalog = items.length ? items : defaultProps
+    this.props = new RoundProps(ctx.scene)
+    if (ctx.network.getSession().isHost) this.setLayout(nextLayoutSeed())
+  }
+
+  private setLayout(seed: number): void {
+    this.state.layoutSeed = seed
+    if (this.layout?.seed === seed) return
+    this.layout = new PropLayout(this.ctx.physics, this.ctx.world.getLandmarks(), this.catalog, seed)
+    this.props.show(this.layout)
   }
 
   private get localId(): string { return this.ctx.network.getSession().localId }
@@ -124,6 +137,13 @@ export class HideAndSeekMode {
       this.morph(action.propId)
       return
     }
+    if (action.type === 'set-duration' && session.isHost && !this.playing) {
+      const presets = { quick: [30, 240], standard: [60, 420], long: [90, 600] } as const
+      const [hidingDurationSec, seekingDurationSec] = presets[action.preset]
+      this.state = { ...this.state, hidingDurationSec, seekingDurationSec, durationPreset: action.preset }
+      this.changed()
+      return
+    }
     if (action.type === 'start-round' && session.isHost && !this.playing) {
       this.startRound(actorId)
       return
@@ -150,7 +170,9 @@ export class HideAndSeekMode {
     const seeker = previous < 0 ? actorId : players[(previous + 1) % players.length]
     const scores = { ...this.state.scores }
     for (const id of players) if (!Object.hasOwn(scores, id)) scores[id] = 0
-    this.state = { ...lobby(scores), phase: 'hiding', timeLeft: 30, seekerIds: [seeker], soloBotsCount: solo ? 5 : 0 }
+    const layoutSeed = nextLayoutSeed(this.state.layoutSeed)
+    this.state = { ...lobby(scores), layoutSeed, phase: 'hiding', timeLeft: this.state.hidingDurationSec ?? 60, hidingDurationSec: this.state.hidingDurationSec ?? 60, seekingDurationSec: this.state.seekingDurationSec ?? 420, durationPreset: this.state.durationPreset, seekerIds: [seeker], soloBotsCount: solo ? 5 : 0 }
+    this.setLayout(layoutSeed)
     this.prepareRound()
     this.changed()
   }
@@ -159,17 +181,21 @@ export class HideAndSeekMode {
     this.clearRound()
     this.startClock()
     this.roster = participants(this.ctx)
-    if (this.state.soloBotsCount > 0) {
+    if (this.state.soloBotsCount > 0 && this.layout) {
       const count = this.state.soloBotsCount
       this.roster = new Set(this.state.seekerIds)
+      this.bots = new SoloPropBots(this.ctx, this.vfx, this.layout, count, this.localPose)
+      if (this.bots.count < count) {
+        this.clearRound()
+        this.state = { ...lobby(this.state.scores), layoutSeed: this.layout.seed }
+        this.hint('这里没有足够的安全空地，请传送到附近地标再开局')
+        return
+      }
       for (let i = 0; i < count; i++) this.roster.add(botId(i))
-      const offline = this.ctx.network.getSession().status === 'offline'
-      this.bots = new SoloPropBots(this.ctx, this.vfx, this.catalog, count, offline ? this.round : 0, this.localPose)
       this.bots.sync(this.state.caughtIds)
     }
-    this.round++
     this.ctx.sound.play('round-start')
-    if (this.getRole(this.localId) === 'hider') this.hint('30 秒躲藏 · 点击切换伪装，交互键锁定朝向')
+    if (this.getRole(this.localId) === 'hider') this.hint((this.state.hidingDurationSec ?? 60) + ' 秒躲藏 · 点击切换伪装，交互键锁定朝向')
     this.updateBlindfold()
   }
 
@@ -259,7 +285,7 @@ export class HideAndSeekMode {
     for (const id of this.roster) {
       if (this.getRole(id) === 'hider') candidates.set(id, this.pose(id))
     }
-    const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog)
+    const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog, this.layout?.decorations)
     if (!targetId || (requested !== undefined && requested !== targetId)) {
       this.scanAt.set(actorId, this.time + 1.2)
       playCue(this.ctx.sound, 'tag-miss', aim.origin)
@@ -316,11 +342,13 @@ export class HideAndSeekMode {
     const old = this.state
     const wasPlaying = this.playing
     this.state = copyState(next)
+    if (next.layoutSeed !== undefined) this.setLayout(next.layoutSeed)
     if (next.phase === 'lobby') {
       if (old.phase !== 'lobby') this.clearRound()
       return
     }
-    if (this.playing && (!wasPlaying || (next.phase === 'hiding' && old.phase === 'seeking') || next.soloBotsCount !== old.soloBotsCount)) {
+    if (this.playing && (!wasPlaying || next.layoutSeed !== old.layoutSeed ||
+      (next.phase === 'hiding' && old.phase === 'seeking') || next.soloBotsCount !== old.soloBotsCount)) {
       this.prepareRound()
       return
     }
@@ -372,7 +400,7 @@ export class HideAndSeekMode {
     if (session.isHost && this.bots && peers.size > 1) {
       // Bot positions follow the solo player's surroundings and are local.
       // Do not strand a late joiner in a round with a different set of targets.
-      this.state = lobby(this.state.scores)
+      this.state = { ...lobby(this.state.scores), layoutSeed: this.layout?.seed }
       this.clearRound()
       this.hint('有伙伴加入，开始新一局就能一起玩了')
       this.changed()
@@ -454,7 +482,7 @@ export class HideAndSeekMode {
     let phaseChanged = false
     if (this.state.phase === 'hiding' && remaining <= 1e-6) {
       this.state.phase = 'seeking'
-      this.state.timeLeft = Math.max(0, 180 + Math.min(0, remaining))
+      this.state.timeLeft = Math.max(0, (this.state.seekingDurationSec ?? 420) + Math.min(0, remaining))
       this.beginSeeking()
       phaseChanged = true
     }
@@ -482,6 +510,8 @@ export class HideAndSeekMode {
 
   dispose(): void {
     this.clearRound()
+    this.props.dispose()
+    this.layout = undefined
     this.vfx.dispose()
     this.blindfold.dispose()
   }

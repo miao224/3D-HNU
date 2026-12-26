@@ -83,7 +83,7 @@ function round(): GameplayState {
     demolitionDamage: { hall: { targetId: 'hall', hp: 75, maxHp: 100, destroyed: false } },
     hideSeek: {
       phase: 'seeking', timeLeft: 61.25, seekerIds: ['z'], caughtIds: ['c'],
-      scores: { a: 2, b: 17 }, soloBotsCount: 0,
+      scores: { a: 2, b: 17 }, soloBotsCount: 0, layoutSeed: 0x4efa4257,
     },
   }
 }
@@ -273,6 +273,7 @@ describe('NetworkManager', () => {
     expect(guest.manager.getSession()).toMatchObject({ hostId: 'b', isHost: true, peerIds: ['c'] })
     expect(other.manager.getSession()).toMatchObject({ hostId: 'b', isHost: false, peerIds: ['b'] })
     expect(other.snapshots.at(-1)).toEqual({ ...previous, hostId: 'b', revision: previous.revision + 1 })
+    expect(other.snapshots.at(-1)?.hideSeek.layoutSeed).toBe(0x4efa4257)
     expect(migration).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       detail: { previous: 'z', hostId: 'b', revision: previous.revision + 1 },
     }))
@@ -328,6 +329,11 @@ describe('NetworkManager', () => {
     guest.transport.handlers!.onMessage('z', {
       type: 'snapshot', snapshot: { ...last, revision: 99, hideSeek: { ...last.hideSeek, timeLeft: NaN } },
     })
+    for (const layoutSeed of [-1, .3, 0x100000000, '123']) {
+      guest.transport.handlers!.onMessage('z', {
+        type: 'snapshot', snapshot: { ...last, revision: 99, hideSeek: { ...last.hideSeek, layoutSeed } },
+      } as NetworkMessage)
+    }
     expect(guest.snapshots).toHaveLength(1)
   })
 

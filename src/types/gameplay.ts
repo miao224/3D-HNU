@@ -29,6 +29,8 @@ export type HideSeekRole = 'hider' | 'seeker' | 'spectator'
 
 export interface HideSeekState {
   phase: HideSeekPhase
+  /** Unsigned host-selected seed, present in the lobby and throughout the round. */
+  layoutSeed?: number
   /** Seconds remaining in this phase. */
   timeLeft: number
   seekerIds: string[]
@@ -36,6 +38,9 @@ export interface HideSeekState {
   scores: Record<string, number>
   winner?: 'hiders' | 'seekers'
   soloBotsCount: number
+  hidingDurationSec?: number
+  seekingDurationSec?: number
+  durationPreset?: 'quick' | 'standard' | 'long'
 }
 
 /** Network-safe requests. The host validates the actor and resolves hits. */
@@ -43,7 +48,8 @@ export type GameplayAction =
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
   | { type: 'detonate' }
   | { type: 'reset-damage' }
-  | { type: 'start-round'; soloBotsCount?: number }
+  | { type: 'start-round'; soloBotsCount?: number; hidingDurationSec?: number; seekingDurationSec?: number }
+  | { type: 'set-duration'; preset: 'quick' | 'standard' | 'long' }
   | { type: 'morph'; propId: string | null }
   | { type: 'tag'; targetId: string }
   | { type: 'end-round' }

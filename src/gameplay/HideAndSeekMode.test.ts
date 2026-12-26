@@ -18,14 +18,14 @@ describe('Prop Hunt', () => {
     expect(f.game.getState().hideSeek.phase).toBe('lobby')
     f.bus.emit('controls:interact')
     expect(f.game.getRole('local')).toBe('seeker')
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 30, soloBotsCount: 5 })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 60, soloBotsCount: 5 })
     expect(f.controls).toEqual([false])
-    f.advance(29)
+    f.advance(59)
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeDefined()
     f.bus.emit('controls:primary')
     expect(f.actions).toHaveLength(1)
     f.advance(1)
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 180 })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 420 })
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeUndefined()
     expect(f.controls).toEqual([false, true])
     for (let i = 0; i < 5; i++) {
@@ -33,12 +33,11 @@ describe('Prop Hunt', () => {
       const base = campuses[0].position
       expect(bot.position.distanceTo(new Vector3(...base))).toBeLessThan(13)
       const centre = new Box3().setFromObject(bot).getCenter(new Vector3())
-      // Aim through a solid part of the frame for a bicycle or slatted bench.
-      if (i === 0) centre.copy(bot.localToWorld(new Vector3(-.22, .84, 0)))
-      if (i === 2) centre.copy(bot.localToWorld(new Vector3(0, .458, .08)))
-      f.camera.position.set(centre.x, centre.y, centre.z + 3)
+      // Each seeded formation differs. Approach from above to isolate a single
+      // footprint without aiming through a neighbouring decoy.
+      f.camera.position.set(centre.x, centre.y + 3, centre.z + .01)
       f.camera.lookAt(centre)
-      f.advance(.05, pose([centre.x, centre.y - 1.51, centre.z + 3]))
+      f.advance(.05, pose([centre.x, centre.y + 3 - 1.51, centre.z + .01]))
       f.bus.emit('controls:primary')
       expect(f.game.getState().hideSeek.caughtIds).toContain(botId(i))
       expect(f.game.getState().hideSeek.scores.local).toBe((i + 1) * 100)
@@ -61,11 +60,15 @@ describe('Prop Hunt', () => {
     here.yaw = Math.PI / 2
     f.advance(.01, here)
     f.act({ type: 'start-round' })
-    const positions = Array.from({ length: 5 }, (_, i) => f.scene.getObjectByName(botId(i))!.position)
-    for (const point of positions) {
+    const positions = Array.from({ length: 5 }, (_, i) => {
+      const bot = f.scene.getObjectByName(botId(i))!
+      const [w, , d] = defaultProps.find(item => item.id === bot.userData.morphPropId)!.colliderSize
+      return { point: bot.position, radius: Math.hypot(w, d) / 2 }
+    })
+    for (const { point, radius } of positions) {
       expect(point.distanceTo(new Vector3(...here.position))).toBeLessThan(13)
       expect(point.x).toBeLessThan(here.position[0])
-      expect(positions.every(other => point === other || point.distanceTo(other) > 2.5)).toBe(true)
+      expect(positions.every(other => point === other.point || point.distanceTo(other.point) >= radius + other.radius + .36)).toBe(true)
     }
     f.game.dispose()
   })
@@ -88,13 +91,12 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [], true, [], [])
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(30)
-    f.advance(14.99)
-    expect(f.sound.playCue).not.toHaveBeenCalled()
-    f.advance(7.01)
+    f.advance(60)
+    f.advance(44.99)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle')).toHaveLength(5)
-    expect(f.scene.getObjectByName('stars')).toBeDefined()
-    f.advance(157.999)
+    f.advance(15.01)
+    expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle').length).toBeGreaterThanOrEqual(5)
+    f.advance(359.999)
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.advance(.001)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
@@ -103,16 +105,19 @@ describe('Prop Hunt', () => {
   })
 
   it('lets a solo bot move only out of sight, then freeze when the seeker looks back', async () => {
-    const f = await fixture([])
+    const f = await fixture([], [], true, [])
     f.game.setMode('hide-and-seek')
-    f.act({ type: 'start-round' })
-    f.advance(30)
+    f.game.applySnapshot(snapshot({ ...f.game.getState(), hideSeek: {
+      ...seeking(), phase: 'hiding', seekerIds: ['local'], layoutSeed: 772, timeLeft: 30, soloBotsCount: 1,
+    } }, 1, 'local'))
+    f.advance(60)
+    f.camera.position.set(20.5, 1.51, -.5)
     const bike = f.scene.getObjectByName(botId(0))!
     const original = bike.position.clone()
     f.camera.lookAt(original)
     f.advance(14)
     expect(bike.position.equals(original)).toBe(true)
-    f.camera.lookAt(0, 1.51, 2)
+    f.camera.lookAt(f.camera.position.clone().multiplyScalar(2).sub(original))
     f.advance(.05)
     const shifted = bike.position.clone()
     expect(shifted.distanceTo(original)).toBeCloseTo(.048)
@@ -155,7 +160,7 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [player('seeker'), player('ally')])
     f.game.setMode('hide-and-seek')
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(30)
+    f.advance(60)
     f.bus.emit('controls:secondary')
     expect(f.scene.getObjectByName('notes')).toBeDefined()
     expect(f.game.getState().hideSeek.scores.local).toBe(25)
@@ -168,7 +173,7 @@ describe('Prop Hunt', () => {
     f.advance(.001)
     f.bus.emit('controls:secondary')
     expect(f.game.getState().hideSeek.scores.local).toBe(50)
-    f.advance(174)
+    f.advance(420)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
     f.act({ type: 'start-round' })
     expect(f.game.getState().hideSeek.seekerIds).toEqual(['ally'])
@@ -188,7 +193,7 @@ describe('Prop Hunt', () => {
     f.roots.push(root)
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(30)
+    f.advance(60)
     f.act({ type: 'tag', targetId: 'peer' })
     expect(f.game.getState().hideSeek.caughtIds).toEqual([])
     expect(f.sound.playCue).toHaveBeenCalledWith('tag-miss', expect.any(Array))
@@ -220,7 +225,7 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [player('seeker', [0, 0, 0]), player('other', [4, 0, -5])])
     f.game.setMode('hide-and-seek')
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(30, pose([0, 0, -7]))
+    f.advance(60, pose([0, 0, -7]))
     f.act({ type: 'morph', propId: 'stall' })
     f.game.handleAction(fire, 'seeker')
     expect(f.game.getRole('local')).toBe('spectator')

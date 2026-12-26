@@ -1,8 +1,10 @@
+import { crossesSanctuary } from '../core/Monuments'
 import { Vector3 } from 'three'
 import type { Group } from 'three'
 import type { AvatarPoseState } from '../types/avatar'
 import type { GameplayContext } from '../types/gameplay'
-import type { PropCatalogItem, Vec3 } from '../types/world'
+import type { Vec3 } from '../types/world'
+import { separated, supportedPosition, type PropLayout, type Placement } from './PropLayout'
 import { playCue } from '../audio/cues'
 import { Effects } from './Effects'
 import { disposeTree, seededRandom } from './geometry'
@@ -13,18 +15,12 @@ interface Bot {
   root: Group
   nextHint: number
   height: number
-  width: number
+  spot: Placement
   pathAxis: Vector3
   thinkIn: number
   movesLeft: number
   destination?: Vector3
 }
-
-// Lateral and forward offsets in the seeker's frame at the start of the round.
-const spots: [PropCatalogItem['fallbackShape'], number, number][] = [
-  ['bike', -5.4, 4.8], ['cone', 2.7, 9.2], ['bench', 8.6, 1.4],
-  ['trashbin', 4.7, 3.1], ['planter', -7.8, 7.1], ['stall', 9.1, 6.2],
-]
 
 export const botId = (index: number) => 'bot-' + index
 
@@ -38,63 +34,31 @@ export class SoloPropBots {
   constructor(
     private readonly ctx: GameplayContext,
     private readonly vfx: Effects,
-    catalog: PropCatalogItem[],
+    private readonly layout: PropLayout,
     count: number,
-    variation: number,
     pose?: AvatarPoseState,
   ) {
-    this.random = seededRandom('solo-' + variation)
-    const landmarks = ctx.world.getLandmarks()
-    const square = landmarks.find(l => l.id === 'dongfanghong_square') ?? landmarks[0]
-    const base = new Vector3(...(pose?.position ?? square?.position ?? [0, 0, 0]))
-    const aim = pose ? new Vector3(-Math.sin(pose.yaw), 0, -Math.cos(pose.yaw))
-      : square ? new Vector3(...square.lookAt).sub(base).setY(0) : new Vector3(0, 0, -1)
-    if (aim.lengthSq() < .01) aim.set(0, 0, -1)
-    aim.normalize()
-    const right = new Vector3(-aim.z, 0, aim.x)
-    const yaw = Math.atan2(-aim.x, -aim.z)
-    for (let i = 0; i < count; i++) {
-      const [shape, lateral, forward] = spots[(i + variation) % spots.length]
-      const prop = catalog.find(p => p.fallbackShape === shape) ?? catalog[i % catalog.length]
-      const root = propModel(prop)
-      const id = botId(i)
+    this.random = seededRandom('solo-' + layout.seed)
+    const positions = layout.bots(count, pose)
+    for (const [index, spot] of positions.entries()) {
+      const { item, position, yaw } = spot
+      const root = propModel(item)
+      const id = botId(index)
       root.name = id
       root.userData.peerId = id
-      root.userData.morphPropId = prop.id
-      const side = (variation % 2 ? -1 : 1) * lateral
-      root.position.copy(this.chooseSpot(base, aim, right, side, forward, prop.colliderSize))
-      root.rotation.y = yaw + (shape === 'bike' ? .28 : 0)
+      root.userData.morphPropId = item.id
+      root.position.set(...position)
+      root.rotation.y = yaw
       ctx.scene.add(root)
       this.bots.push({
-        id, root, nextHint: 15 + this.random() * 7, height: prop.colliderSize[1],
-        width: prop.colliderSize[0], pathAxis: right, thinkIn: 8 + this.random() * 6,
-        movesLeft: shape === 'stall' ? 0 : shape === 'bike' ? 2 : 1,
+        id, root, spot, nextHint: 15 + this.random() * 7, height: item.colliderSize[1],
+        pathAxis: new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), thinkIn: 8 + this.random() * 6,
+        movesLeft: item.fallbackShape === 'stall' ? 0 : item.fallbackShape === 'bike' ? 2 : 1,
       })
     }
   }
 
-  private chooseSpot(base: Vector3, aim: Vector3, right: Vector3, side: number, front: number, size: Vec3) {
-    const start = base.clone().setY(base.y + .72)
-    const fallback = base.clone().addScaledVector(aim, front).addScaledVector(right, side)
-    // Try the authored formation, then spread around the player on paths
-    // near walls, steps or the river. Never depend on a global y=0 plane.
-    for (let i = 0; i < 40; i++) {
-      const radius = 3 + (i % 8) * 1.15
-      const angle = i * 2.4 + Math.atan2(side, front)
-      const feet = i === 0 ? fallback.clone() : base.clone()
-        .addScaledVector(aim, Math.cos(angle) * radius).addScaledVector(right, Math.sin(angle) * radius)
-      if (this.bots.some(bot => bot.root.position.distanceTo(feet) < 2.6)) continue
-      const to = feet.clone().sub(base)
-      const distance = to.length()
-      const wall = this.ctx.physics.raycast(start.toArray(), to.normalize().toArray(), distance + size[2] * .5)
-      if (wall && wall.distance <= distance + size[2] * .5) continue
-      const floor = this.ctx.physics.raycast([feet.x, feet.y + 2, feet.z], [0, -1, 0], 4)
-      if (!floor || floor.normal[1] < .79 || Math.abs(floor.point[1] - base.y) > 1.15) continue
-      feet.y = floor.point[1]
-      return feet
-    }
-    return fallback
-  }
+  get count(): number { return this.bots.length }
 
   /** Sidestep along the path when the seeker passes with their back turned.
    * Freeze immediately on camera. Never teleport, pass a wall or wander away
@@ -113,12 +77,16 @@ export class SoloPropBots {
       const direction = this.stride.copy(bot.pathAxis).multiplyScalar(sign)
       const length = 1.26 + this.random() * .72
       const destination = here.clone().addScaledVector(direction, length)
-      if (this.bots.some(other => other !== bot && other.root.position.distanceTo(destination) < 2.4)) return
+      const { radius, item, yaw } = bot.spot
+      const blocked = (p: Vector3) => !separated(p.toArray(), radius, this.layout.decorations, this.layout.landmarks) ||
+        this.bots.some(other => other !== bot && (other.destination ?? other.root.position).distanceTo(p) < radius + other.spot.radius + .36)
+      if (crossesSanctuary(here.toArray(), destination.toArray(), radius)) return
+      if (blocked(destination) || blocked(here.clone().lerp(destination, .5))) return
       const start: Vec3 = [here.x, here.y + Math.min(.64, bot.height * .5), here.z]
-      if (this.ctx.physics.raycast(start, direction.toArray(), length + bot.width * .5)) return
-      const floor = this.ctx.physics.raycast([destination.x, here.y + .72, destination.z], [0, -1, 0], 1.45)
-      if (!floor || floor.normal[1] < .92 || Math.abs(floor.point[1] - here.y) > .13) return
-      destination.y = floor.point[1]
+      if (this.ctx.physics.raycast(start, direction.toArray(), length + radius)) return
+      const floor = supportedPosition(this.ctx.physics, destination.toArray(), yaw, item.colliderSize)
+      if (!floor || Math.abs(floor[1] - here.y) > .13) return
+      destination.y = floor[1]
       bot.destination = destination
     }
     if (!bot.destination) return

@@ -11,13 +11,13 @@ import { createGameplaySystem } from './index'
 import { defaultProps } from './PropModels'
 
 export const hall: DestructibleTargetSpec = {
-  id: 'hall', name: '志学堂', landmarkId: 'dongfanghong_square', position: [0, 1.5, -6],
+  id: 'hall', name: '志学堂', landmarkId: 'dongfanghong_square', position: [100, 1.5, -6],
   size: [4, 3, 2], maxHp: 100, shardCount: 8, colorHex: '#d66b54',
 }
 
 export const campuses: LandmarkInfo[] = [
-  { id: 'dongfanghong_square', name: '东方红广场', subtitle: '广场', position: [0, 0, 0], lookAt: [0, 0, -4], chunkId: 'plaza' },
-  { id: 'yuelu_gate', name: '岳麓书院', subtitle: '书院', position: [31, 0, 0], lookAt: [31, 0, -4], chunkId: 'gate' },
+  { id: 'dongfanghong_square', name: '东方红广场', subtitle: '广场', position: [20.5, 0, -.5], lookAt: [0, 5.8, 0], chunkId: 'plaza' },
+  { id: 'yuelu_gate', name: '岳麓书院', subtitle: '书院', position: [61, 0, 0], lookAt: [61, 0, -4], chunkId: 'gate' },
 ]
 
 export function pose(position: Vec3 = [0, 0, 0]): AvatarPoseState {
