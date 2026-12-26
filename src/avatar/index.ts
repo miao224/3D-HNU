@@ -1,13 +1,12 @@
-import { Group, MathUtils, PerspectiveCamera, Scene, Vector3 } from 'three'
-import type { IAvatarSystem, AvatarPoseState, AvatarPresetId, CameraMode, EmoteId } from '../types/avatar'
+import { Group, Mesh, PerspectiveCamera, Scene, Vector3 } from 'three'
+import type { IAvatarSystem, AvatarPoseState, AvatarPresetId, CameraMode } from '../types/avatar'
 import type { RemotePlayerState } from '../types/network'
 import type { IEventBus } from '../types/events'
 import { AnimeCharacterBuilder, setCharacterAnimation } from './AnimeCharacterBuilder'
-import { CameraRig } from './CameraRig'
 import { Nameplate, attachNameplate } from './Nameplate'
 import { PropMorphVisuals } from './PropMorphVisuals'
 import { VrmAvatarAdapter } from './VrmAvatarAdapter'
-import type { IPhysicsWorld } from '../types/physics'
+import type { QualityTier } from '../types/world'
 
 interface RemoteAvatar {
   root: Group
@@ -20,58 +19,74 @@ export class AvatarSystem implements IAvatarSystem {
   private scene?: Scene
   private localRoot?: Group
   private localPreset: AvatarPresetId = 'hnu-sakura'
-  private localEmote: EmoteId = 'none'
+  private camera?: PerspectiveCamera
+  private quality: QualityTier = 'medium'
+  private readonly target = new Vector3()
   private localMorph: string | null = null
   private cameraMode: CameraMode = 'third-person'
   private readonly builder = new AnimeCharacterBuilder()
   private readonly vrm = new VrmAvatarAdapter()
-  private readonly props = new PropMorphVisuals()
+  private readonly props = new PropMorphVisuals(root => this.applyQuality(root))
   private readonly remote = new Map<string, RemoteAvatar>()
   private readonly off: (() => void)[] = []
 
   constructor(private readonly bus: IEventBus) {
     this.off.push(
-      bus.on('avatar:emote', emote => { this.localEmote = emote }),
-      bus.on('avatar:morph', propId => { this.setLocalMorphProp(propId) }),
-      bus.on('avatar:camera', mode => { this.setCameraMode(mode) }),
       bus.on('world:ready', ({ propCatalog }) => this.props.registerCatalog(propCatalog)),
     )
   }
 
-  async init(scene: Scene, _camera: PerspectiveCamera): Promise<void> {
+  async init(scene: Scene, camera: PerspectiveCamera): Promise<void> {
     this.scene = scene
+    this.camera = camera
     await this.setLocalPreset(this.localPreset)
+  }
+
+  setQuality(tier: QualityTier): void {
+    this.quality = tier
+    if (this.localRoot) this.applyQuality(this.localRoot)
+    for (const { root } of this.remote.values()) this.applyQuality(root)
+  }
+
+  private applyQuality(root: Group) {
+    root.traverse(item => {
+      if (!(item instanceof Mesh)) return
+      item.castShadow = this.quality !== 'low' && (root.userData.isLocal || this.quality === 'high')
+      item.receiveShadow = this.quality !== 'low'
+    })
   }
 
   async setLocalPreset(presetId: AvatarPresetId): Promise<void> {
     this.localPreset = presetId
+    this.releaseLocal()
     this.vrm.dispose()
-    if (this.localRoot) {
-      this.localRoot.removeFromParent()
-      this.disposeObject(this.localRoot)
-    }
     const root = this.builder.build(presetId)
+    this.attachLocal(root)
+  }
+
+  private attachLocal(root: Group) {
     root.userData.peerId = 'local'
     root.userData.isLocal = true
     root.visible = this.cameraMode === 'third-person'
     this.localRoot = root
+    this.applyQuality(root)
     this.scene?.add(root)
     if (this.localMorph) this.props.set(root, this.localMorph)
   }
 
   async loadCustomVrm(fileOrUrl: File | string): Promise<void> {
     if (!this.scene) throw new Error('Avatar system is not initialized')
-    const oldRoot = this.localRoot
     const model = await this.vrm.loadCustomVrm(fileOrUrl)
-    model.userData.peerId = 'local'
-    model.userData.isLocal = true
-    model.visible = this.cameraMode === 'third-person'
-    if (oldRoot) {
-      oldRoot.removeFromParent()
-      this.disposeObject(oldRoot)
-    }
-    this.localRoot = model
-    this.scene.add(model)
+    this.releaseLocal()
+    this.attachLocal(model)
+  }
+
+  private releaseLocal() {
+    if (!this.localRoot) return
+    this.props.set(this.localRoot, null)
+    this.localRoot.removeFromParent()
+    if (!this.localRoot.userData.vrm) this.disposeObject(this.localRoot)
+    this.localRoot = undefined
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -89,8 +104,13 @@ export class AvatarSystem implements IAvatarSystem {
     if (!this.localRoot) return
     this.localRoot.position.set(...pose.position)
     this.localRoot.rotation.y = pose.yaw
-    if (this.vrm.root === this.localRoot) this.vrm.update(pose, dt, this.localEmote)
-    else setCharacterAnimation(this.localRoot, pose.speed, pose.grounded, this.localEmote, dt)
+    const eye = this.target.copy(this.localRoot.position)
+    eye.y += 1.54
+    this.localRoot.visible = this.cameraMode === 'third-person' &&
+      (!this.camera || this.camera.position.distanceToSquared(eye) > .38 ** 2)
+    if (this.localMorph) return
+    if (this.vrm.root === this.localRoot) this.vrm.update(pose, dt, pose.emote)
+    else setCharacterAnimation(this.localRoot, pose.speed, pose.grounded, pose.emote, dt)
   }
 
   syncRemotePlayers(players: readonly RemotePlayerState[], dt: number): void {
@@ -104,6 +124,9 @@ export class AvatarSystem implements IAvatarSystem {
         const root = this.builder.build(state.presetId)
         root.userData.peerId = state.peerId
         root.userData.remote = true
+        root.position.set(...state.pose.position)
+        root.rotation.y = state.pose.yaw
+        this.applyQuality(root)
         this.scene.add(root)
         current = {
           root,
@@ -113,12 +136,16 @@ export class AvatarSystem implements IAvatarSystem {
         }
         this.remote.set(state.peerId, current)
       } else if (current.root.userData.presetId !== state.presetId) {
+        this.props.set(current.root, null)
         current.plate.dispose()
         current.root.removeFromParent()
         this.disposeObject(current.root)
         const root = this.builder.build(state.presetId)
         root.userData.peerId = state.peerId
         root.userData.remote = true
+        root.position.set(...state.pose.position)
+        root.rotation.y = state.pose.yaw
+        this.applyQuality(root)
         this.scene.add(root)
         current.root = root
         current.plate = attachNameplate(root, state.nickname, state.role)
@@ -130,15 +157,18 @@ export class AvatarSystem implements IAvatarSystem {
       }
       const target = state.pose.position
       const alpha = 1 - Math.exp(-Math.max(0, Math.min(0.05, dt)) * 14)
-      current.root.position.lerp(new Vector3(...target), alpha)
-      current.root.rotation.y = MathUtils.damp(current.root.rotation.y, state.pose.yaw, 14, dt)
+      this.target.set(...target)
+      if (current.root.position.distanceToSquared(this.target) > 9 ** 2) current.root.position.copy(this.target)
+      else current.root.position.lerp(this.target, alpha)
+      const delta = state.pose.yaw - current.root.rotation.y
+      current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * alpha
       current.state = state
       current.plate.setVisible(!(state.role === 'hider' && !!state.pose.morphedPropId))
       if (current.propId !== state.pose.morphedPropId) {
         current.propId = state.pose.morphedPropId
         this.props.set(current.root, current.propId)
       }
-      setCharacterAnimation(current.root, state.pose.speed, state.pose.grounded, state.pose.emote, dt)
+      if (!current.propId) setCharacterAnimation(current.root, state.pose.speed, state.pose.grounded, state.pose.emote, dt)
     }
     for (const [peerId] of this.remote) if (!seen.has(peerId)) this.removeRemotePlayer(peerId)
   }
@@ -146,6 +176,7 @@ export class AvatarSystem implements IAvatarSystem {
   removeRemotePlayer(peerId: string): void {
     const current = this.remote.get(peerId)
     if (!current) return
+    this.props.set(current.root, null)
     current.plate.dispose()
     current.root.removeFromParent()
     this.disposeObject(current.root)
@@ -158,13 +189,10 @@ export class AvatarSystem implements IAvatarSystem {
     for (const unsubscribe of this.off) unsubscribe()
     this.off.length = 0
     for (const peerId of [...this.remote.keys()]) this.removeRemotePlayer(peerId)
-    if (this.localRoot) {
-      this.localRoot.removeFromParent()
-      this.disposeObject(this.localRoot)
-    }
+    this.releaseLocal()
     this.vrm.dispose()
     this.props.dispose()
-    this.localRoot = undefined
+    this.camera = undefined
     this.scene = undefined
   }
 

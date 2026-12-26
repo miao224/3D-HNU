@@ -32,6 +32,8 @@ export class HideAndSeekMode {
   private roster = new Set<string>()
   private round = 0
   private time = 0
+  private lastTick = 0
+  private backgroundTimer?: number
   private readonly whistleAt = new Map<string, number>()
   private readonly scanAt = new Map<string, number>()
   private readonly remoteMorph = new Map<string, string | null>()
@@ -116,6 +118,12 @@ export class HideAndSeekMode {
 
   handleAction(action: GameplayAction, actorId: string): void {
     const session = this.ctx.network.getSession()
+    // Try on disguises before a solo round. Starting a round always removes
+    // the preview, so a seeker cannot retain a prop while scanning.
+    if (!this.playing && session.status === 'offline' && action.type === 'morph' && actorId === session.localId) {
+      this.morph(action.propId)
+      return
+    }
     if (action.type === 'start-round' && session.isHost && !this.playing) {
       this.startRound(actorId)
       return
@@ -149,13 +157,14 @@ export class HideAndSeekMode {
 
   private prepareRound(): void {
     this.clearRound()
+    this.startClock()
     this.roster = participants(this.ctx)
     if (this.state.soloBotsCount > 0) {
       const count = this.state.soloBotsCount
       this.roster = new Set(this.state.seekerIds)
       for (let i = 0; i < count; i++) this.roster.add(botId(i))
       const offline = this.ctx.network.getSession().status === 'offline'
-      this.bots = new SoloPropBots(this.ctx, this.vfx, this.catalog, count, offline ? this.round : 0)
+      this.bots = new SoloPropBots(this.ctx, this.vfx, this.catalog, count, offline ? this.round : 0, this.localPose)
       this.bots.sync(this.state.caughtIds)
     }
     this.round++
@@ -168,7 +177,7 @@ export class HideAndSeekMode {
     this.blindfold.hide()
     this.ctx.sound.play('round-start')
     if (this.getRole(this.localId) === 'seeker') {
-      this.hint(this.bots ? '在东方红广场和岳麓书院门前找出 5 件伪装道具' : '开始搜寻！点击扫描 16 米内的可疑道具')
+      this.hint(this.bots ? '找出附近的 5 件伪装道具 · 瞄准后按主动作扫描' : '开始搜寻！点击扫描 16 米内的可疑道具')
     } else if (this.getRole(this.localId) === 'hider') this.hint('搜寻开始！按 R 吹哨可获得 25 点勇气值')
   }
 
@@ -210,12 +219,14 @@ export class HideAndSeekMode {
       return
     }
     this.lockedYaw = this.localPose?.yaw ?? 0
+    this.bus.emit('gameplay:prop-lock', this.lockedYaw)
     this.restoreFirstPerson = this.ctx.avatar.getCameraMode() === 'first-person'
     if (this.restoreFirstPerson) this.bus.emit('ui:settings', { cameraMode: 'third-person' })
     this.hint('朝向已锁定 · 可自由环视')
   }
 
   private unlockFacing(): void {
+    if (this.lockedYaw !== undefined) this.bus.emit('gameplay:prop-lock', null)
     this.lockedYaw = undefined
     if (this.restoreFirstPerson) this.bus.emit('ui:settings', { cameraMode: 'first-person' })
     this.restoreFirstPerson = false
@@ -290,6 +301,7 @@ export class HideAndSeekMode {
   }
 
   private announceWinner(): void {
+    this.stopClock()
     this.blindfold.hide()
     this.unlockFacing()
     this.morph(null)
@@ -300,6 +312,7 @@ export class HideAndSeekMode {
   }
 
   applyState(next: HideSeekState): void {
+    this.lastTick = performance.now()
     const old = this.state
     const wasPlaying = this.playing
     this.state = copyState(next)
@@ -351,8 +364,20 @@ export class HideAndSeekMode {
   }
 
   sessionChanged(session: NetworkSession): void {
-    if (!this.playing) return
+    if (!this.playing) {
+      if (session.status !== 'offline') this.morph(null)
+      return
+    }
     const peers = new Set([session.localId, ...session.peerIds])
+    if (session.isHost && this.bots && peers.size > 1) {
+      // Bot positions follow the solo player's surroundings and are local.
+      // Do not strand a late joiner in a round with a different set of targets.
+      this.state = lobby(this.state.scores)
+      this.clearRound()
+      this.hint('有伙伴加入，开始新一局就能一起玩了')
+      this.changed()
+      return
+    }
     if (!this.bots) {
       for (const id of this.roster) if (!peers.has(id)) this.roster.delete(id)
       for (const id of peers) this.roster.add(id)
@@ -364,7 +389,8 @@ export class HideAndSeekMode {
   }
 
   update(dt: number, pose: AvatarPoseState): void {
-    this.time += dt
+    const elapsed = this.backgroundTimer === undefined ? dt : this.elapsed()
+    this.time += elapsed
     this.localPose = pose
     this.vfx.update(dt)
     if (!this.playing) return
@@ -388,12 +414,40 @@ export class HideAndSeekMode {
       }
     }
 
-    const host = this.ctx.network.getSession().isHost
+    if (this.state.phase === 'seeking') this.bots?.update(dt)
+    this.advanceClock(elapsed)
+  }
+
+  /** Rendering pauses on hidden tabs and physics caps frame deltas. A host
+   * copying a link or changing tabs must still advance the shared countdown. */
+  private startClock(): void {
+    if (typeof window === 'undefined' || this.ctx.network.getSession().status === 'offline') return
+    this.lastTick = performance.now()
+    this.backgroundTimer = window.setInterval(() => {
+      if (!document.hidden || !this.playing || !this.ctx.network.getSession().isHost) return
+      const elapsed = this.elapsed()
+      this.time += elapsed
+      this.advanceClock(elapsed)
+    }, 500)
+  }
+
+  private elapsed(): number {
+    const now = performance.now()
+    const dt = Math.max(0, now - this.lastTick) / 1000
+    this.lastTick = now
+    return dt
+  }
+
+  private stopClock(): void {
+    if (this.backgroundTimer !== undefined) window.clearInterval(this.backgroundTimer)
+    this.backgroundTimer = undefined
+  }
+
+  private advanceClock(dt: number): void {
     const remaining = this.state.timeLeft - dt
     const lastSecond = Math.ceil(this.state.timeLeft)
     this.state.timeLeft = Math.max(0, remaining)
-    if (this.state.phase === 'seeking') this.bots?.update(dt)
-    if (!host) {
+    if (!this.ctx.network.getSession().isHost) {
       this.updateBlindfold()
       return
     }
@@ -413,6 +467,7 @@ export class HideAndSeekMode {
   }
 
   private clearRound(): void {
+    this.stopClock()
     this.blindfold.hide()
     this.unlockFacing()
     this.morph(null)

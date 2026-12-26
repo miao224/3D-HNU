@@ -43,6 +43,8 @@ export interface AppEventMap {
   'avatar:camera': CameraMode
 
   'gameplay:weapon': WeaponId
+  /** Confirmed local disguise heading, or null when the camera turns the prop. */
+  'gameplay:prop-lock': number | null
   'gameplay:state': GameplayState
   'gameplay:demolition': DemolitionEvent
   'audio:play': { id: SoundId; position?: Vec3 }

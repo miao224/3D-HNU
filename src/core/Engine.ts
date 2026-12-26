@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer,
+  ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer,
 } from 'three'
 import type { IEventBus } from '../types/events'
 import type { QualityTier } from '../types/world'
@@ -10,7 +10,9 @@ export type FrameUpdate = (dt: number) => void
 /** Owns the renderer, camera, resize observer and single render loop. Modules own their assets. */
 export class Engine {
   readonly scene = new Scene()
-  readonly camera = new PerspectiveCamera(60, 1, 0.05, 400)
+  // The riverside arch and the mountain are almost two kilometres apart.
+  // Quality controls fog, mesh culling and shadows independently of the clip plane.
+  readonly camera = new PerspectiveCamera(60, 1, 0.075, 2500)
   readonly renderer: WebGLRenderer
   private readonly observer = new ResizeObserver(() => this.resize())
   private tier: QualityTier
@@ -31,6 +33,7 @@ export class Engine {
       powerPreference: quality === 'low' ? 'low-power' : 'high-performance',
     })
     this.renderer.toneMapping = ACESFilmicToneMapping
+    this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.shadowMap.type = PCFShadowMap
     this.setQuality(quality)
     this.observer.observe(canvas)
@@ -46,7 +49,6 @@ export class Engine {
     this.tier = tier
     const config = QUALITY_CONFIG[tier]
     this.renderer.shadowMap.enabled = config.shadows
-    this.camera.far = config.viewDistance
     this.resize()
     this.bus.emit('engine:quality', tier)
   }

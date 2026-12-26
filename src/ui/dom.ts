@@ -96,7 +96,8 @@ export function savePreference(key: string, value: string): void {
 }
 
 export function isSeeker({ session, gameplay }: ViewState): boolean {
-  return gameplay.mode === 'hide-and-seek' && gameplay.hideSeek.seekerIds.includes(session.localId)
+  const { phase, seekerIds } = gameplay.hideSeek
+  return gameplay.mode === 'hide-and-seek' && (phase === 'hiding' || phase === 'seeking') && seekerIds.includes(session.localId)
 }
 
 export function isBlind(state: ViewState): boolean {

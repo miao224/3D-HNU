@@ -330,8 +330,17 @@ describe('campus UI lifecycle', () => {
     root.find('变身道具栏').click()
     root.find('路锥').click()
     expect(action).toHaveBeenCalledWith({ type: 'morph', propId: 'cone' })
+    bus.emit('avatar:morph', 'cone')
+    const interact = vi.fn()
+    const secondary = vi.fn()
+    bus.on('controls:interact', interact)
+    bus.on('controls:secondary', secondary)
     root.find('锁定朝向').click()
+    expect(interact).toHaveBeenCalledOnce()
+    bus.emit('gameplay:prop-lock', 0)
     expect(localFacing(bus).lockedYaw).toBe(0)
+    root.find('口哨挑衅').click()
+    expect(secondary).toHaveBeenCalledOnce()
     bus.emit('gameplay:state', {
       ...state.gameplay, mode: 'hide-and-seek', hideSeek: { ...hiding, seekerIds: ['local'] },
     })

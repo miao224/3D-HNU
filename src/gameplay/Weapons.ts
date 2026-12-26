@@ -152,7 +152,7 @@ export class Weapons {
   private place(origin: Vec3, aim: Vec3, actorId: string): void {
     const count = [...this.packs].filter(pack => pack.actorId === actorId).length
     if (count >= 6) {
-      this.hint(actorId, '已放置 6 枚炸药，按 R 连环引爆')
+      this.hint(actorId, '已放置 6 枚炸药，用副动作连环引爆')
       return
     }
     const hit = this.ctx.physics.raycast(origin, aim, 18)
@@ -166,7 +166,7 @@ export class Weapons {
     this.root.add(root)
     this.packs.add({ actorId, origin: [...hit.point], root, light, beepAt: this.time + .9, detonateAt: Infinity })
     playCue(this.ctx.sound, 'c4-place', hit.point)
-    this.hint(actorId, '遥控炸药 ' + (count + 1) + ' / 6  ·  R 引爆')
+    this.hint(actorId, '遥控炸药 ' + (count + 1) + ' / 6  ·  副动作或 R 引爆')
   }
 
   private hint(actorId: string, text: string): void {

@@ -1,9 +1,9 @@
 # 3D-HNU third-party notices
 
-Wave 0 contains the application scaffold and no campus models, terrain extracts
-or third-party textures. The following credits identify the planned sources.
-Record the actual asset names, versions, changes and license files with each
-future import. Expose applicable credits in the published experience.
+The three campus chunks and four extracted prop models ship with their
+[asset-specific credits](public/assets/credits/README.md), [license](public/assets/credits/LICENSE)
+and [upstream notices](public/assets/credits/NOTICE.md). Keep these files with
+the models. The in-game settings panel links to the credits.
 
 ## Campus and geographic data
 

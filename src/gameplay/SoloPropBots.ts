@@ -1,7 +1,8 @@
 import { Vector3 } from 'three'
 import type { Group } from 'three'
+import type { AvatarPoseState } from '../types/avatar'
 import type { GameplayContext } from '../types/gameplay'
-import type { LandmarkInfo, PropCatalogItem, Vec3 } from '../types/world'
+import type { PropCatalogItem, Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
 import { Effects } from './Effects'
 import { disposeTree, seededRandom } from './geometry'
@@ -19,11 +20,10 @@ interface Bot {
   destination?: Vector3
 }
 
-// Lateral and forward offsets from the walkable landmark entrance. Perimeter
-// props stay aligned to the walkway, with the cone nearer the middle.
+// Lateral and forward offsets in the seeker's frame at the start of the round.
 const spots: [PropCatalogItem['fallbackShape'], number, number][] = [
   ['bike', -5.4, 4.8], ['cone', 2.7, 9.2], ['bench', 8.6, 1.4],
-  ['trashbin', 4.7, 3.1], ['planter', -6.8, 6.4], ['stall', 9.1, 6.2],
+  ['trashbin', 4.7, 3.1], ['planter', -7.8, 7.1], ['stall', 9.1, 6.2],
 ]
 
 export const botId = (index: number) => 'bot-' + index
@@ -41,11 +41,18 @@ export class SoloPropBots {
     catalog: PropCatalogItem[],
     count: number,
     variation: number,
+    pose?: AvatarPoseState,
   ) {
     this.random = seededRandom('solo-' + variation)
     const landmarks = ctx.world.getLandmarks()
     const square = landmarks.find(l => l.id === 'dongfanghong_square') ?? landmarks[0]
-    const gate = landmarks.find(l => l.id === 'yuelu_gate') ?? landmarks.find(l => l.id.includes('academy'))
+    const base = new Vector3(...(pose?.position ?? square?.position ?? [0, 0, 0]))
+    const aim = pose ? new Vector3(-Math.sin(pose.yaw), 0, -Math.cos(pose.yaw))
+      : square ? new Vector3(...square.lookAt).sub(base).setY(0) : new Vector3(0, 0, -1)
+    if (aim.lengthSq() < .01) aim.set(0, 0, -1)
+    aim.normalize()
+    const right = new Vector3(-aim.z, 0, aim.x)
+    const yaw = Math.atan2(-aim.x, -aim.z)
     for (let i = 0; i < count; i++) {
       const [shape, lateral, forward] = spots[(i + variation) % spots.length]
       const prop = catalog.find(p => p.fallbackShape === shape) ?? catalog[i % catalog.length]
@@ -53,46 +60,40 @@ export class SoloPropBots {
       const id = botId(i)
       root.name = id
       root.userData.peerId = id
-      const anchor = i < 3 ? square : gate ?? square
+      root.userData.morphPropId = prop.id
       const side = (variation % 2 ? -1 : 1) * lateral
-      const spot = this.chooseSpot(anchor, side, forward, prop.colliderSize)
-      root.position.copy(spot.feet)
-      root.rotation.y = spot.yaw + (shape === 'bike' ? .28 : 0)
+      root.position.copy(this.chooseSpot(base, aim, right, side, forward, prop.colliderSize))
+      root.rotation.y = yaw + (shape === 'bike' ? .28 : 0)
       ctx.scene.add(root)
       this.bots.push({
         id, root, nextHint: 15 + this.random() * 7, height: prop.colliderSize[1],
-        width: prop.colliderSize[0], pathAxis: spot.right, thinkIn: 8 + this.random() * 6,
+        width: prop.colliderSize[0], pathAxis: right, thinkIn: 8 + this.random() * 6,
         movesLeft: shape === 'stall' ? 0 : shape === 'bike' ? 2 : 1,
       })
     }
   }
 
-  private chooseSpot(landmark: LandmarkInfo | undefined, side: number, front: number, size: Vec3) {
-    const base = new Vector3(...(landmark?.position ?? [0, 0, 0]))
-    const aim = landmark ? new Vector3(...landmark.lookAt).sub(base).setY(0) : new Vector3(0, 0, -1)
-    if (aim.lengthSq() < .01) aim.set(0, 0, -1)
-    aim.normalize()
-    const right = new Vector3(-aim.z, 0, aim.x)
-    const yaw = Math.atan2(-aim.x, -aim.z)
+  private chooseSpot(base: Vector3, aim: Vector3, right: Vector3, side: number, front: number, size: Vec3) {
     const start = base.clone().setY(base.y + .72)
-    let fallback = base.clone().addScaledVector(aim, front).addScaledVector(right, side)
-    for (let i = 0; i < 8; i++) {
-      const shift = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 1.42
-      const feet = base.clone().addScaledVector(aim, front + shift).addScaledVector(right, side * (1 - i * .061))
+    const fallback = base.clone().addScaledVector(aim, front).addScaledVector(right, side)
+    // Try the authored formation, then spread around the player on paths
+    // near walls, steps or the river. Never depend on a global y=0 plane.
+    for (let i = 0; i < 40; i++) {
+      const radius = 3 + (i % 8) * 1.15
+      const angle = i * 2.4 + Math.atan2(side, front)
+      const feet = i === 0 ? fallback.clone() : base.clone()
+        .addScaledVector(aim, Math.cos(angle) * radius).addScaledVector(right, Math.sin(angle) * radius)
       if (this.bots.some(bot => bot.root.position.distanceTo(feet) < 2.6)) continue
       const to = feet.clone().sub(base)
       const distance = to.length()
       const wall = this.ctx.physics.raycast(start.toArray(), to.normalize().toArray(), distance + size[2] * .5)
       if (wall && wall.distance <= distance + size[2] * .5) continue
       const floor = this.ctx.physics.raycast([feet.x, feet.y + 2, feet.z], [0, -1, 0], 4)
-      if (floor) {
-        if (floor.normal[1] < .79 || Math.abs(floor.point[1] - base.y) > 1.15) continue
-        feet.y = floor.point[1]
-      }
-      fallback = feet
-      break
+      if (!floor || floor.normal[1] < .79 || Math.abs(floor.point[1] - base.y) > 1.15) continue
+      feet.y = floor.point[1]
+      return feet
     }
-    return { feet: fallback, yaw, right }
+    return fallback
   }
 
   /** Sidestep along the path when the seeker passes with their back turned.

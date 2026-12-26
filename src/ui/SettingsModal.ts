@@ -43,9 +43,21 @@ export function createSettingsModal(context: Context) {
   cheatsheet.append(
     el('h3', '', '操作指南'),
     el('p', '', 'WASD 移动 · Shift 奔跑 · 空格跳跃 · 1 / 2 / 3 切换武器'),
-    el('p', '', '点击画面控制视角 · 鼠标左右键操作 · Esc 释放鼠标'),
+    el('p', '', '右键拖动环视 · V 切换视角 · F 主动作 · R 副动作 · E 交互'),
+    el('p', '', '左键锁定鼠标 · Esc 释放 · T 聊天 · M 设置'),
     el('p', '', '触屏左侧摇杆移动，推到边缘奔跑。滑动右侧空白处转动视角。'),
   )
+  const credits = el('p')
+  const assets = el('a', '', 'DigitalHNU · 资源署名')
+  assets.href = import.meta.env.BASE_URL + 'assets/credits/README.md'
+  const osm = el('a', '', '© OpenStreetMap contributors')
+  osm.href = 'https://www.openstreetmap.org/copyright'
+  for (const link of [assets, osm]) {
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+  }
+  credits.append(assets, el('span', '', ' · '), osm)
+  cheatsheet.append(credits)
   wardrobe.append(cheatsheet)
   layout.append(controls, wardrobe)
   element.append(layout)

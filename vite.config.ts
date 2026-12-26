@@ -1,12 +1,15 @@
-import { defineConfig } from 'vite'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   base: './',
+  test: { exclude: [...configDefaults.exclude, 'tmp/**'] },
   resolve: { dedupe: ['three'] },
   // The compat distribution initializes its embedded WASM via await RAPIER.init().
   optimizeDeps: { exclude: ['@dimforge/rapier3d-compat'] },
   build: {
     target: 'es2022',
+    // rapier3d-compat ships its binary inside a single JS module (~4.34 MB).
+    chunkSizeWarningLimit: 4500,
     license: { fileName: 'dependency-licenses.md' },
     rolldownOptions: {
       output: {
@@ -22,4 +25,16 @@ export default defineConfig({
       },
     },
   },
+  plugins: [{
+    name: 'check-js-size',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      // Keep Vite's normal 500 kB notice for regular application chunks.
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk' && chunk.name !== 'rapier' && chunk.code.length > 500_000) {
+          this.warn(chunk.fileName + ' exceeds 500 kB after minification.')
+        }
+      }
+    },
+  }],
 })

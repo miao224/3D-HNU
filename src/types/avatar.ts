@@ -1,6 +1,6 @@
 import type { Object3D, PerspectiveCamera, Scene } from 'three'
 import type { RemotePlayerState } from './network'
-import type { Vec3 } from './world'
+import type { QualityTier, Vec3 } from './world'
 
 export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo'
 export type CameraMode = 'first-person' | 'third-person'
@@ -27,6 +27,7 @@ export interface PlayerProfile {
 
 export interface IAvatarSystem {
   init(scene: Scene, camera: PerspectiveCamera): Promise<void>
+  setQuality(tier: QualityTier): void
   setLocalPreset(presetId: AvatarPresetId): Promise<void>
   loadCustomVrm(fileOrUrl: File | string): Promise<void>
   setCameraMode(mode: CameraMode): void

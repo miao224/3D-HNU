@@ -13,7 +13,7 @@ export class VrmAvatarAdapter {
   private vrm?: AnyVRM
   private model?: Group
   private readonly loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  private readonly euler = new Vector3()
+  private request = 0
   private readonly bones = new Map<string, Object3D>()
 
   constructor() {
@@ -23,25 +23,33 @@ export class VrmAvatarAdapter {
   get root(): Group | undefined { return this.model }
 
   async loadCustomVrm(fileOrUrl: File | string): Promise<Group> {
-    let url = typeof fileOrUrl === 'string' ? fileOrUrl : URL.createObjectURL(fileOrUrl)
+    const request = ++this.request
+    const url = typeof fileOrUrl === 'string' ? fileOrUrl : URL.createObjectURL(fileOrUrl)
     try {
       const gltf = await this.loader.loadAsync(url)
       const loaded = gltf.userData.vrm as AnyVRM | undefined
-      if (!loaded) throw new Error('The selected file is not a VRM avatar')
+      if (!loaded || request !== this.request) {
+        VRMUtils.deepDispose(gltf.scene)
+        throw new Error('Invalid or superseded VRM')
+      }
       const scene = loaded.scene ?? gltf.scene
-      const box = new Vector3()
+      // Keep normalization below a unit-scale player group. This preserves
+      // the VRM0 axis correction and the world-space size of any disguise.
+      if (loaded.meta?.metaVersion === '0') VRMUtils.rotateVRM0(loaded)
+      // VRM 1 faces +Z. Our player, camera and movement all face -Z at yaw 0.
+      scene.rotateY(Math.PI)
       const bounds = new Box3().setFromObject(scene)
-      bounds.getSize(box); bounds.getCenter(new Vector3())
+      const box = bounds.getSize(new Vector3())
       if (box.y > 0.001) {
         const scale = 1.62 / box.y
         scene.scale.multiplyScalar(scale)
+        scene.position.y -= bounds.min.y * scale
       }
-      // VRM0 models face +Z. VRMUtils makes their orientation compatible with VRM1.
-      if (loaded.meta?.metaVersion === '0') VRMUtils.rotateVRM0(loaded)
       scene.updateMatrixWorld(true)
       this.dispose()
       this.vrm = loaded
-      this.model = scene
+      this.model = new Group()
+      this.model.add(scene)
       this.model.name = 'custom-vrm'
       this.model.userData.vrm = loaded
       this.bones.clear()
@@ -49,7 +57,7 @@ export class VrmAvatarAdapter {
         const bone = loaded.humanoid?.getNormalizedBoneNode(name)
         if (bone) this.bones.set(name, bone)
       }
-      return scene
+      return this.model
     } finally {
       if (typeof fileOrUrl !== 'string') URL.revokeObjectURL(url)
     }
@@ -71,28 +79,34 @@ export class VrmAvatarAdapter {
     rotate('chest', Math.sin(time * 2.2) * 0.012)
     rotate('leftUpperLeg', stride); rotate('rightUpperLeg', -stride)
     rotate('leftLowerLeg', Math.max(0, -stride) * 0.45); rotate('rightLowerLeg', Math.max(0, stride) * 0.45)
-    rotate('leftUpperArm', -stride * 0.6); rotate('rightUpperArm', stride * 0.6)
-    if (!pose.grounded) rotate('head', -0.12)
-    if (emote === 'wave') rotate('rightUpperArm', -1.1, Math.sin(time * 8) * 0.35)
+    // The normalized humanoid starts in a T-pose. Rest the arms by the sides.
+    rotate('leftUpperArm', -stride * 0.6, -1.27)
+    rotate('rightUpperArm', stride * 0.6, 1.27)
+    rotate('head', pose.grounded ? 0 : -.12)
+    if (emote === 'wave') rotate('rightUpperArm', -1.1, -.95 + Math.sin(time * 8) * 0.35)
     if (emote === 'cheer') {
-      rotate('leftUpperArm', -1.4, -0.3); rotate('rightUpperArm', -1.4, 0.3)
+      rotate('leftUpperArm', .15, 1.08)
+      rotate('rightUpperArm', .15, -1.08)
+    } else if (emote === 'dance') {
+      const beat = Math.sin(time * 6)
+      rotate('leftUpperArm', .2, beat * .8)
+      rotate('rightUpperArm', .2, beat * .8)
+      rotate('spine', 0, beat * .16)
+    } else if (emote === 'sit') {
+      rotate('leftUpperLeg', -1.48)
+      rotate('rightUpperLeg', -1.48)
+    }
+    const hips = this.bones.get('hips')
+    if (hips) {
+      hips.userData.restHeight ??= hips.position.y
+      hips.position.y = hips.userData.restHeight * (emote === 'sit' ? .23 : 1)
     }
     this.vrm.expressionManager?.setValue('blink', (Math.sin(time * 0.7) > 0.997) ? 1 : 0)
     this.vrm.update(dt)
   }
 
   dispose() {
-    if (this.model) {
-      this.model.traverse(object => {
-        const mesh = object as { geometry?: { dispose(): void }; material?: unknown }
-        mesh.geometry?.dispose()
-        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        for (const material of materials) {
-          const value = material as { dispose?: () => void } | undefined
-          value?.dispose?.()
-        }
-      })
-    }
+    this.request++
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
     this.bones.clear()
     this.model = undefined

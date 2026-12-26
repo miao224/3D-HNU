@@ -84,7 +84,7 @@ export async function fixture(
       getDestructibleSpecs: () => specs, getLandmarks: () => landmarks, getColliderMeshes: () => [], getPropCatalog: () => catalog,
     },
     avatar: {
-      init: vi.fn(), setLocalPreset: vi.fn(), loadCustomVrm: vi.fn(), setLocalMorphProp: vi.fn(),
+      init: vi.fn(), setQuality: vi.fn(), setLocalPreset: vi.fn(), loadCustomVrm: vi.fn(), setLocalMorphProp: vi.fn(),
       getRemoteHitTargets: () => roots, updateLocal: vi.fn(), syncRemotePlayers: vi.fn(), removeRemotePlayer: vi.fn(),
       getCameraMode: () => mode, setCameraMode: (value: CameraMode) => { mode = value }, dispose: vi.fn(),
     },

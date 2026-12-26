@@ -55,7 +55,6 @@ export class InputManager implements IControls {
       }),
       bus.on('controls:jump', () => { if (this.enabled) this.jumpQueued = true }),
       bus.on('controls:sprint', sprint => { if (this.enabled) this.sprintTouch = sprint }),
-      bus.on('avatar:camera', mode => { this.setCameraMode(mode) }),
     )
   }
 
@@ -74,23 +73,25 @@ export class InputManager implements IControls {
     if (!this.canvas) return
     const canvas = this.canvas
     const keydown = (event: KeyboardEvent) => {
-      if (!this.enabled || isEditable(event.target)) return
+      if (!this.enabled || isEditable(event.target) || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
       if (movementKeys.has(event.code)) {
         event.preventDefault(); this.held.add(event.code)
       }
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') this.held.add(event.code)
+      if (event.repeat) return
       if (event.code === 'Space') { event.preventDefault(); this.jumpQueued = true; this.bus.emit('controls:jump') }
       if (event.code === 'KeyV') this.bus.emit('controls:toggle-camera')
       if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
         this.bus.emit('gameplay:weapon', event.code === 'Digit1' ? 'c4' : event.code === 'Digit2' ? 'firework-rpg' : 'shock-grenade')
       }
-      if (event.code === 'KeyE') {
-        this.bus.emit('controls:primary')
-        this.bus.emit('controls:interact')
-      }
+      if (event.code === 'KeyE') this.bus.emit('controls:interact')
+      if (event.code === 'KeyF') this.bus.emit('controls:primary')
       if (event.code === 'KeyR') this.bus.emit('controls:secondary')
       if (event.code === 'KeyM') this.bus.emit('ui:toggle-menu')
-      if (event.code === 'KeyT' || event.code === 'Enter') this.bus.emit('ui:toggle-chat')
+      if (event.code === 'KeyT' || event.code === 'Enter') {
+        event.preventDefault()
+        this.bus.emit('ui:toggle-chat')
+      }
       const emote = emoteKeys[event.code]
       if (emote) { event.preventDefault(); this.bus.emit('avatar:emote', emote) }
     }
@@ -121,18 +122,19 @@ export class InputManager implements IControls {
         this.rightPointerMoved = false
         this.lastPointerX = event.clientX; this.lastPointerY = event.clientY
         canvas.setPointerCapture?.(event.pointerId)
-        this.bus.emit('controls:secondary')
       }
       if (event.button === 0) {
         if (!isInteractive(event.target)) this.bus.emit('controls:primary')
         if (!this.pointerLocked && !isInteractive(event.target) && !this.modalOpen()) {
-          void canvas.requestPointerLock?.()
+          // Embedded browsers can reject a lock. Right-drag remains available.
+          canvas.requestPointerLock?.()?.catch?.(() => {})
         }
       }
     }
     const pointerup = (event: PointerEvent) => {
       if (event.pointerType === 'touch') this.touchEnd(event)
       if (event.button === 2) {
+        if (this.enabled && this.dragging && !this.rightPointerMoved) this.bus.emit('controls:secondary')
         this.dragging = false
         if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
       }
@@ -142,7 +144,7 @@ export class InputManager implements IControls {
       this.dragging = false
     }
     const wheel = (event: WheelEvent) => {
-      if (this.cameraMode === 'third-person') this.cameraRig?.zoom(event.deltaY * 0.004)
+      if (this.enabled && this.cameraMode === 'third-person') this.cameraRig?.zoom(event.deltaY * 0.004)
     }
     const contextmenu = (event: MouseEvent) => event.preventDefault()
     const hudPointerDown = (event: PointerEvent) => {
@@ -183,7 +185,7 @@ export class InputManager implements IControls {
   }
 
   private modalOpen(): boolean {
-    return !!document.querySelector('[role="dialog"], [aria-modal="true"], .modal.is-open, [data-modal-open="true"]')
+    return !!document.querySelector('[role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden]), .modal.is-open, [data-modal-open="true"]')
   }
 
   private applyLook(deltaX: number, deltaY: number) {
@@ -268,6 +270,7 @@ export class InputManager implements IControls {
 
   private clearHeld() {
     this.held.clear()
+    this.jumpQueued = false
     this.touch.clear()
     this.touchMove = { forward: 0, right: 0 }
     this.sprintTouch = false

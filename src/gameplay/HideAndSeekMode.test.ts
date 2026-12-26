@@ -30,7 +30,7 @@ describe('Prop Hunt', () => {
     expect(f.controls).toEqual([false, true])
     for (let i = 0; i < 5; i++) {
       const bot = f.scene.getObjectByName(botId(i))!
-      const base = campuses[i < 3 ? 0 : 1].position
+      const base = campuses[0].position
       expect(bot.position.distanceTo(new Vector3(...base))).toBeLessThan(13)
       const centre = new Box3().setFromObject(bot).getCenter(new Vector3())
       // Aim through a solid part of the frame for a bicycle or slatted bench.
@@ -52,6 +52,36 @@ describe('Prop Hunt', () => {
     expect(f.game.getState().hideSeek.winner).toBeUndefined()
     f.game.dispose()
     expect(f.controls).toEqual([false, true, false, true])
+  })
+
+  it('starts every bot near the actual seeker after teleporting away from the square', async () => {
+    const f = await fixture()
+    f.game.setMode('hide-and-seek')
+    const here = pose([972, 0, 42])
+    here.yaw = Math.PI / 2
+    f.advance(.01, here)
+    f.act({ type: 'start-round' })
+    const positions = Array.from({ length: 5 }, (_, i) => f.scene.getObjectByName(botId(i))!.position)
+    for (const point of positions) {
+      expect(point.distanceTo(new Vector3(...here.position))).toBeLessThan(13)
+      expect(point.x).toBeLessThan(here.position[0])
+      expect(positions.every(other => point === other || point.distanceTo(other) > 2.5)).toBe(true)
+    }
+    f.game.dispose()
+  })
+
+  it('clears a solo prop preview on start and returns a practice room to lobby when a friend arrives', async () => {
+    const f = await fixture()
+    f.game.setMode('hide-and-seek')
+    f.act({ type: 'morph', propId: 'bench' })
+    expect(f.context.avatar.setLocalMorphProp).toHaveBeenLastCalledWith('bench')
+    f.act({ type: 'start-round' })
+    expect(f.context.avatar.setLocalMorphProp).toHaveBeenLastCalledWith(null)
+    f.bus.emit('network:session', { ...f.session, status: 'connected', peerIds: ['guest'] })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'lobby', soloBotsCount: 0 })
+    expect(f.scene.getObjectByName(botId(0))).toBeUndefined()
+    expect(f.controls.at(-1)).toBe(true)
+    f.game.dispose()
   })
 
   it('gives each live prop a 15–22 second hint and awards the round to surviving hiders at timeout', async () => {

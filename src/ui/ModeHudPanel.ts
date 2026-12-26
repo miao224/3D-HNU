@@ -9,39 +9,6 @@ const weapons: [WeaponId, string, Icon][] = [
 const phases: Record<HideSeekPhase, string> = {
   lobby: '等待开局', hiding: '藏身时间', seeking: '搜寻时间', 'round-end': '本局结束',
 }
-const whistleText = '吹了一声口哨，来找我呀！'
-
-/** One short, synthesized whistle. The chat cue works over the existing protocol. */
-function whistle(context: Context) {
-  let audio: AudioContext | undefined
-  let last = -Infinity
-  const { state, signal } = context
-  signal.addEventListener('abort', () => { void audio?.close() }, { once: true })
-  return () => {
-    if (state.settings.muted || !state.settings.volume || !globalThis.AudioContext) return
-    if (Date.now() - last < 1500) return
-    last = Date.now()
-    try {
-      audio ??= new AudioContext()
-      const tone = audio.createOscillator()
-      const gain = audio.createGain()
-      const t = audio.currentTime
-      tone.frequency.setValueAtTime(1150, t)
-      tone.frequency.exponentialRampToValueAtTime(1900, t + 0.16)
-      tone.frequency.exponentialRampToValueAtTime(1500, t + 0.45)
-      gain.gain.setValueAtTime(0, t)
-      gain.gain.linearRampToValueAtTime(0.09 * state.settings.volume, t + 0.04)
-      gain.gain.linearRampToValueAtTime(0, t + 0.48)
-      tone.connect(gain).connect(audio.destination)
-      tone.start(t)
-      tone.stop(t + 0.5)
-      if (audio.state === 'suspended') void audio.resume().catch(() => {})
-    } catch {
-      // Text still reaches the other players if audio output is unavailable.
-    }
-  }
-}
-
 export function createModeHudPanel(context: Context) {
   const { bus, state, signal, on } = context
   const facing = localFacing(bus)
@@ -77,23 +44,11 @@ export function createModeHudPanel(context: Context) {
     choose.setAttribute('aria-expanded', String(!props.hidden))
   }, 'box')
   choose.setAttribute('aria-expanded', 'false')
-  const lock = button('锁定朝向', 'quiet', () => {
-    facing.lockedYaw = facing.lockedYaw === null ? facing.yaw : null
-    pressed(lock, facing.lockedYaw !== null)
-    const text = facing.lockedYaw === null ? '已解除朝向锁定' : '已固定道具朝向，仍可自由观察。'
-    bus.emit('ui:toast', { text, level: 'info' })
-  }, 'lock')
-  const playWhistle = whistle(context)
-  let lastTaunt = -Infinity
-  const taunt = button('口哨挑衅', 'quiet', () => {
-    if (Date.now() - lastTaunt < 3000) return
-    lastTaunt = Date.now()
-    playWhistle()
-    bus.emit('chat:send', whistleText)
-  }, 'whistle')
-  on('chat:message', message => {
-    if (state.gameplay.mode === 'hide-and-seek' && message.text === whistleText
-      && message.senderId !== state.session.localId && !message.system) playWhistle()
+  const lock = button('锁定朝向', 'quiet', () => bus.emit('controls:interact'), 'lock')
+  const taunt = button('口哨挑衅', 'quiet', () => bus.emit('controls:secondary'), 'whistle')
+  on('gameplay:prop-lock', yaw => {
+    facing.lockedYaw = yaw
+    pressed(lock, yaw !== null)
   })
   actions.append(choose, lock, taunt)
   game.append(summary, start, actions, props)
@@ -124,8 +79,6 @@ export function createModeHudPanel(context: Context) {
 
   function morph(propId: string | null) {
     bus.emit('room:action', { type: 'morph', propId })
-    // A guest's prop also travels in its pose. Snapshots only contain round state.
-    if (state.morphedProp !== propId) bus.emit('avatar:morph', propId)
     props.hidden = true
     choose.setAttribute('aria-expanded', 'false')
   }
@@ -176,7 +129,9 @@ export function createModeHudPanel(context: Context) {
     counts.textContent = '存活 ' + alive + ' · 抓到 ' + hideSeek.caughtIds.length
     counts.hidden = hideSeek.phase === 'lobby'
     start.hidden = !state.session.isHost || active
-    actions.hidden = !active || seeker || caught
+    const preview = !active && state.session.status === 'offline'
+    actions.hidden = !preview && (!active || seeker || caught)
+    lock.hidden = taunt.hidden = preview
     if (actions.hidden) {
       props.hidden = true
       choose.setAttribute('aria-expanded', 'false')

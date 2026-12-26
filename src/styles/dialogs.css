@@ -215,7 +215,7 @@
   .destination { padding: 8px 10px; }
   .destination small { display: none; }
   .map-key { font-size: 12px; }
-  .toast-stack { top: max(45%, calc(var(--top) + 274px)); }
+  .toast-stack { top: calc(var(--top) + 208px); }
   .toast:not(:last-child) { display: none; }
   .toast { font-size: 13px; }
 }
@@ -241,7 +241,13 @@
   .destination small { display: none; }
   .destinations { gap: 5px; }
   .map-key { margin-top: 7px; font-size: 12px; }
-  .toast-stack { bottom: auto; top: 42%; }
+  .toast-stack { top: calc(var(--top) + 101px); }
+  .toast:not(:last-child) { display: none; }
+  .toast { padding: 6px 12px; font-size: 12px; }
+}
+/* Prop choices take priority over transient hints on smaller screens. */
+@media (max-width: 930px) {
+  .hud:has(.props:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { display: none; }
 }
 .feedback:not([data-layer="game"]) .toast-stack { top: var(--top); }
 .feedback:not([data-layer="game"]) .toast:not(:last-child) { display: none; }

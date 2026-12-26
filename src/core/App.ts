@@ -3,15 +3,17 @@ import { createAvatarSystem } from '../avatar'
 import { createControls } from '../controls'
 import { Engine } from './Engine'
 import { EventBus } from './EventBus'
+import { demolitionView, guestArrival } from './Placement'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
 import { createPhysicsWorld } from '../physics'
 import { createUI } from '../ui'
 import { createWorldSystem } from '../world'
 import type { AvatarPoseState, EmoteId, PlayerProfile } from '../types/avatar'
+import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
 import type { UISettings } from '../types/ui'
-import type { LandmarkInfo, TimeOfDay } from '../types/world'
+import type { LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
 
 /** The single composition root. Feature modules communicate through contracts and this bus. */
 export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): Promise<void> {
@@ -32,7 +34,13 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     quality: engine.quality, timeOfDay: 'noon', cameraMode: 'third-person', muted: false, volume: 0.7,
   }
   let emote: EmoteId = 'none'
+  let emoteTime = 0
   let morphedPropId: string | null = null
+  let avatarRequest = 0
+  let started = false
+  let position: Vec3 = [0, 0, 0]
+  let joining = false
+  let lastMode: GameplayState['mode'] = 'free-roam'
 
   function dispose() {
     if (listeners.signal.aborted) return
@@ -63,18 +71,21 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
     if (listeners.signal.aborted) return
+    // Listen before loading. A streamed collider can arrive while a preset,
+    // gameplay or a later campus chunk is still being decoded.
+    bus.on('world:collider-added', ({ id, mesh }) => physics.registerStaticTrimesh(id, mesh))
+    bus.on('world:collider-removed', id => physics.removeStaticBody(id))
     world.setQuality(settings.quality)
+    avatar.setQuality(settings.quality)
     world.setTimeOfDay(settings.timeOfDay)
     await world.loadInitialChunks((fraction, label) => bus.emit('app:progress', { fraction, label }))
     if (listeners.signal.aborted) return
     for (const mesh of world.getColliderMeshes()) physics.registerStaticTrimesh(mesh.name, mesh)
     controls.init(canvas, camera, physics)
-    controls.setEnabled(true)
+    controls.setEnabled(false)
     controls.setCameraMode(settings.cameraMode)
     avatar.setCameraMode(settings.cameraMode)
     sound.setVolume(settings.volume)
-    await avatar.setLocalPreset(profile.presetId)
-    if (listeners.signal.aborted) return
     await gameplay.init({ scene, camera, world, physics, avatar, sound, network })
     if (listeners.signal.aborted) return
   } catch (error) {
@@ -83,10 +94,23 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     throw error
   }
 
+  function guideDemolition(state: GameplayState) {
+    const view = demolitionView(physics, position, settings.cameraMode, camera.aspect,
+      world.getDestructibleSpecs(), state.demolitionDamage)
+    if (view) controls.setLook(view.yaw, view.pitch)
+    bus.emit('ui:toast', {
+      level: 'info', durationMs: 2700,
+      text: view ? view.name + ' · 主动作发射或放置，副动作引爆 C4' : '前往东方红广场、书院门前、牌坊或校名石寻找绿条目标',
+    })
+  }
+
   function teleport({ position, lookAt }: LandmarkInfo) {
     physics.teleportPlayer(position)
-    controls.setLook(Math.atan2(position[0] - lookAt[0], position[2] - lookAt[2]), 0)
-    bus.emit('physics:teleported', position)
+    const dx = position[0] - lookAt[0]
+    const dz = position[2] - lookAt[2]
+    const pitch = Math.atan2(lookAt[1] - position[1] - 1.54, Math.hypot(dx, dz))
+    controls.setLook(Math.atan2(dx, dz), pitch)
+    if (lastMode === 'demolition') guideDemolition(gameplay.getState())
   }
 
   function updateProfile(patch: Partial<PlayerProfile>) {
@@ -124,33 +148,59 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     else network.sendAction(action)
   })
   bus.on('room:create', () => run('network', network.createRoom()))
-  bus.on('room:join', code => run('network', network.joinRoom(code)))
+  bus.on('room:join', code => {
+    joining = true
+    run('network', network.joinRoom(code))
+  })
   bus.on('room:leave', () => run('network', network.leaveRoom()))
   bus.on('chat:send', text => network.sendChat(text))
   bus.on('network:session', session => {
+    if (session.isHost || !session.roomCode) joining = false
     if (session.localId !== profile.peerId) updateProfile({ peerId: session.localId })
     publishState()
   })
+  bus.on('network:players', players => {
+    if (!joining) return
+    const { hostId, peerIds } = network.getSession()
+    if (!hostId || players.length < peerIds.length || !players.length) return
+    joining = false
+    const available = guestArrival(physics, position, players)
+    if (available) {
+      physics.teleportPlayer(available)
+      if (lastMode === 'demolition') guideDemolition(gameplay.getState())
+    }
+  })
   bus.on('network:action', ({ action, actorId }) => applyAction(action, actorId))
   bus.on('network:snapshot', snapshot => {
-    setTime(snapshot.timeOfDay)
+    if (snapshot.timeOfDay !== settings.timeOfDay) setTime(snapshot.timeOfDay)
     gameplay.applySnapshot(snapshot)
   })
   bus.on('network:demolition', event => gameplay.applyDemolitionEvent(event))
   bus.on('network:peer-left', id => avatar.removeRemotePlayer(id))
-  bus.on('gameplay:state', publishState)
+  bus.on('physics:player', player => { position = player.position })
+  bus.on('physics:teleported', feet => { position = feet })
+  bus.on('gameplay:state', state => {
+    if (state.mode !== lastMode && state.mode === 'demolition') guideDemolition(state)
+    lastMode = state.mode
+    publishState()
+  })
   bus.on('gameplay:demolition', event => {
     const session = network.getSession()
     if (session.isHost && session.status === 'connected') network.broadcastDemolition(event)
   })
   bus.on('audio:play', ({ id, position }) => sound.play(id, position))
-  bus.on('world:collider-added', ({ id, mesh }) => physics.registerStaticTrimesh(id, mesh))
-  bus.on('world:collider-removed', id => physics.removeStaticBody(id))
   bus.on('world:teleport', id => {
     const destination = world.getLandmarks().find(item => item.id === id)
     if (destination) teleport(destination)
   })
-  bus.on('controls:enabled', enabled => controls.setEnabled(enabled))
+  bus.on('controls:enabled', enabled => {
+    controls.setEnabled(enabled)
+    // Avoid running the simulation and announcing discoveries behind the lobby.
+    if (enabled && !started) {
+      started = true
+      engine.start(frame)
+    }
+  })
   bus.on('controls:toggle-camera', () => {
     bus.emit('ui:settings', { cameraMode: settings.cameraMode === 'first-person' ? 'third-person' : 'first-person' })
   })
@@ -159,6 +209,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       settings.quality = patch.quality
       engine.setQuality(patch.quality)
       world.setQuality(patch.quality)
+      avatar.setQuality(patch.quality)
     }
     if (patch.cameraMode) {
       settings.cameraMode = patch.cameraMode
@@ -180,13 +231,30 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     if (patch.timeOfDay) bus.emit('room:action', { type: 'set-time', timeOfDay: patch.timeOfDay })
   })
   bus.on('ui:nickname', nickname => updateProfile({ nickname }))
-  bus.on('avatar:select', presetId => run('avatar', avatar.setLocalPreset(presetId).then(() => {
-    updateProfile({ presetId, customVrmName: undefined })
-  })))
-  bus.on('avatar:load-vrm', file => run('avatar', avatar.loadCustomVrm(file).then(() => {
-    updateProfile({ customVrmName: typeof file === 'string' ? '自定义 VRM' : file.name })
-  })))
-  bus.on('avatar:emote', id => { emote = id })
+  bus.on('avatar:select', presetId => {
+    const request = ++avatarRequest
+    run('avatar', avatar.setLocalPreset(presetId).then(() => {
+      if (request === avatarRequest) updateProfile({ presetId, customVrmName: undefined })
+    }))
+  })
+  bus.on('avatar:load-vrm', async file => {
+    const request = ++avatarRequest
+    const name = typeof file === 'string' ? '自定义 VRM' : file.name
+    try {
+      await avatar.loadCustomVrm(file)
+      if (request !== avatarRequest || listeners.signal.aborted) return
+      updateProfile({ customVrmName: name })
+      bus.emit('ui:toast', { level: 'success', text: '角色已导入 · ' + name + '（仅本机可见）' })
+    } catch {
+      if (request === avatarRequest) {
+        bus.emit('app:error', { source: 'avatar', message: 'VRM 角色导入失败，请检查文件是否完整。已保留原角色。' })
+      }
+    }
+  })
+  bus.on('avatar:emote', id => {
+    emote = emote === id ? 'none' : id
+    emoteTime = 0
+  })
   bus.on('avatar:morph', id => {
     morphedPropId = id
     avatar.setLocalMorphProp(id)
@@ -198,15 +266,17 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   if (spawn) teleport(spawn)
   bus.emit('app:ready')
 
-  engine.start(dt => {
+  function frame(dt: number) {
     network.update(dt)
     const input = controls.sample(dt)
     const player = physics.stepPlayer(input, dt)
+    emoteTime += dt
+    if ((emote === 'sit' && (input.jump || input.forward || input.right)) ||
+        ((emote === 'wave' || emote === 'cheer') && emoteTime > 3)) emote = 'none'
     const pose: AvatarPoseState = {
       position: player.position, grounded: player.grounded, yaw: input.yaw, pitch: input.pitch,
       speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId,
     }
-    bus.emit('physics:player', player)
     controls.updateCamera(pose, dt)
     avatar.updateLocal(pose, dt)
     avatar.syncRemotePlayers(network.getRemotePlayers(), dt)
@@ -215,5 +285,5 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     world.update(dt)
     sound.updateListener(camera)
     network.sendPose(pose, gameplay.getRole(network.getSession().localId))
-  })
+  }
 }

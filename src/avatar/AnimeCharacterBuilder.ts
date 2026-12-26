@@ -1,56 +1,251 @@
 import {
-  BackSide, BoxGeometry, BufferGeometry, CapsuleGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry,
-  CylinderGeometry, DataTexture, Group, Mesh, MeshBasicMaterial, MeshToonMaterial, RGBAFormat,
-  SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2,
+  BackSide, CatmullRomCurve3, CylinderGeometry, DataTexture, Group, MathUtils,
+  Mesh, MeshBasicMaterial, MeshToonMaterial, NearestFilter, RGBAFormat, SphereGeometry,
+  TorusGeometry, TubeGeometry, Vector3,
 } from 'three'
-import type { AvatarPresetId } from '../types/avatar'
+import { Model, TAU } from '../gameplay/geometry'
+import type { AvatarPresetId, EmoteId } from '../types/avatar'
+import type { Vec3 } from '../types/world'
 
-const palette = {
-  crimson: 0xa4163a, white: 0xfffaf2, navy: 0x19284a, cyan: 0x4ba9b3, ivory: 0xf4ead5,
-  charcoal: 0x28313b, cream: 0xf4dfbc, pink: 0xf5a7b8, skin: 0xffc9a8, black: 0x17131a,
-  gold: 0xf2c35f, brown: 0x6d3b2c,
+const ramp = new DataTexture(new Uint8Array([
+  60, 60, 60, 255, 124, 124, 124, 255, 205, 205, 205, 255, 255, 255, 255, 255,
+]), 4, 1, RGBAFormat)
+ramp.minFilter = ramp.magFilter = NearestFilter
+ramp.needsUpdate = true
+
+const ink = 0x311e3d, ivory = 0xfff8ee, skin = 0xffc8a9, navy = 0x283158
+const rose = 0xd72d55, petal = 0xff90ad, jade = 0x17777c, gold = 0xffc65b, denim = 0x396aa8
+const colours = {
+  'hnu-sakura': [0x66314b, 0x944960, 0xd47585],
+  'yuelu-hanfu': [0x20203e, 0x30395a, 0x577295],
+  'tech-hoodie': [0x203458, 0x3b5385, 0x608ec2],
+  'lushan-photo': [0x8d452b, 0xb75e37, 0xf8ae73],
 } as const
+const sides = [-1, 1] as const
 
-function gradientMap() {
-  const texture = new DataTexture(new Uint8Array([
-    54, 52, 70, 255, 54, 52, 70, 255,
-    142, 128, 139, 255, 142, 128, 139, 255,
-    244, 237, 224, 255, 244, 237, 224, 255,
-  ]), 3, 1, RGBAFormat)
-  texture.needsUpdate = true
-  return texture
-}
-const toonMap = gradientMap()
+/** Merge each articulated part into a single vertex-coloured cel mesh. */
+class Part extends Model {
+  oval(color: number, at: Vec3, size: Vec3, tilt = 0) {
+    this.add(new SphereGeometry(1, 16, 12).scale(...size), color, at, [0, 0, tilt])
+  }
 
-function toon(color: number) {
-  return new MeshToonMaterial({ color, gradientMap: toonMap })
+  band(color: number, y: number, top: number, bottom: number, height: number, depth = 1, z = 0) {
+    this.add(new CylinderGeometry(top, bottom, height, 24).scale(1, 1, depth), color, [0, y, z])
+  }
+
+  pleats(color: number, y: number, top: number, bottom: number, h: number) {
+    const geo = new CylinderGeometry(top, bottom, h, 48, 1, false)
+    const pos = geo.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i)
+      const fold = Math.round(Math.atan2(x, z) * 48 / TAU)
+      const r = fold % 2 ? 1 : .936
+      pos.setXYZ(i, x * r, pos.getY(i), z * r * .8)
+    }
+    geo.computeVertexNormals()
+    this.add(geo, color, [0, y, 0])
+  }
+
+  /** A tapered spline for hair, seams and embroidered trim. */
+  strand(color: number, path: Vec3[], radius: number, end = .1) {
+    const curve = new CatmullRomCurve3(path.map(p => new Vector3(...p)))
+    const rings = 10
+    const tube = new TubeGeometry(curve, rings, radius, 8)
+    const pos = tube.attributes.position
+    const v = new Vector3(), centre = new Vector3()
+    for (let i = 0; i <= rings; i++) {
+      const t = i / rings
+      curve.getPointAt(t, centre)
+      const taper = MathUtils.lerp(1, end, t * t)
+      for (let j = 0; j <= 8; j++) {
+        const k = i * 9 + j
+        v.fromBufferAttribute(pos, k).sub(centre).multiplyScalar(taper).add(centre)
+        pos.setXYZ(k, v.x, v.y, v.z)
+      }
+    }
+    tube.computeVertexNormals()
+    this.add(tube, color, [0, 0, 0])
+  }
+
+  flower(x: number, y: number, z: number, r: number, color: number) {
+    for (let i = 0; i < 5; i++) {
+      const a = i * TAU / 5
+      this.oval(color, [x + Math.sin(a) * r, y + Math.cos(a) * r, z], [r * .68, r, r * .44], -a)
+    }
+    this.oval(gold, [x, y, z], [r * .64, r * .64, r * .6])
+  }
+
+  attach(root: Group, name: string, outline = true) {
+    const batch = this.build(name)
+    batch.material.dispose()
+    const mesh = new Mesh(batch.geometry, new MeshToonMaterial({ vertexColors: true, gradientMap: ramp }))
+    mesh.name = name
+    mesh.castShadow = mesh.receiveShadow = true
+    root.add(mesh)
+    if (!outline) return
+    const shell = batch.geometry.clone()
+    const { position, normal } = shell.attributes
+    for (let i = 0; i < position.count; i++) {
+      position.setXYZ(i, position.getX(i) + .004 * normal.getX(i),
+        position.getY(i) + .004 * normal.getY(i), position.getZ(i) + .004 * normal.getZ(i))
+    }
+    const line = new Mesh(shell, new MeshBasicMaterial({ color: ink, side: BackSide }))
+    line.name = 'ink'
+    line.raycast = () => {}
+    root.add(line)
+  }
 }
-function mesh(geometry: BufferGeometry, material: MeshToonMaterial | MeshBasicMaterial, name: string) {
-  const value = new Mesh(geometry, material)
-  value.name = name
-  value.castShadow = true
-  value.receiveShadow = true
-  return value
+
+function joint(parent: Group, name: string, x = 0, y = 0, z = 0) {
+  const node = new Group()
+  node.name = name
+  node.position.set(x, y, z)
+  parent.add(node)
+  return node
 }
-function primitive(group: Group, geometry: BufferGeometry, color: number, name: string, position: [number, number, number], scale?: [number, number, number]) {
-  const value = mesh(geometry, toon(color), name)
-  value.position.set(...position)
-  if (scale) value.scale.set(...scale)
-  group.add(value)
-  return value
+
+function buildHead(head: Group, hairSwing: Group, preset: AvatarPresetId) {
+  const [hair, light, gleam] = colours[preset]
+  const face = new Part(), locks = new Part(), eyes = new Part()
+  face.oval(skin, [0, 0, 0], [.256, .246, .24])
+  face.add(new SphereGeometry(1, 32, 14, 0, TAU, 0, 1.32).scale(.281, .277, .268), hair, [0, .012, .01])
+  face.add(new SphereGeometry(1, 32, 16, 0, Math.PI).scale(.281, .275, .268), hair, [0, .012, .01])
+  for (const side of sides) {
+    face.oval(skin, [side * .24, -.05, 0], [.04, .057, .026])
+    const x = .105 * side
+    const iris = preset === 'yuelu-hanfu' ? jade : preset === 'tech-hoodie' ? denim : hair
+    eyes.oval(ivory, [x, -.022, -.219], [.058, .066, .012])
+    eyes.oval(ink, [x, -.02, -.23], [.044, .065, .013])
+    eyes.oval(iris, [x, -.027, -.24], [.035, .047, .009])
+    eyes.oval(0xffedef, [x - .013, .003, -.249], [.015, .017, .004])
+    eyes.oval(gleam, [x + .013, -.052, -.25], [.011, .008, .003])
+    eyes.strand(ink, [[x - side * .046, .019, -.236], [x, .041, -.239], [x + side * .052, .031, -.225], [x + side * .073, .045, -.209]], .01)
+    face.oval(0xff999a, [side * .141, -.093, -.182], [.036, .013, .014])
+    face.strand(hair, [[side * .18, .17, -.104], [side * .239, .06, -.086], [side * .243, -.138, -.097], [side * .217, -.23, -.069]], .05)
+    if (preset === 'tech-hoodie' || preset === 'lushan-photo') {
+      face.add(new TorusGeometry(.08, .008, 6, 20).scale(1.08, .88, 1), ink, [x, -.019, -.256])
+      face.rod(ink, [x * 1.8, -.006, -.256], [side * .254, -.001, -.03], .007)
+    }
+  }
+  if (preset === 'tech-hoodie' || preset === 'lushan-photo') face.rod(ink, [-.02, -.012, -.26], [.02, -.012, -.26], .007)
+  face.strand(0x914159, [[-.037, -.122, -.209], [0, -.137, -.205], [.037, -.122, -.209]], .006, 1)
+  eyes.attach(joint(head, 'eyes', 0, 0, 0), 'irises', false)
+
+  // Taper the fringe towards the face and layer coloured locks over the back.
+  for (let i = -3; i <= 3; i++) {
+    const x = i * .066
+    const z = -.247 + x * x * 2.05
+    face.strand(i % 3 ? hair : light, [[x * .52, .217, z * .5], [x * .91, .155, z * .87],
+      [x + .011, .092, z], [x - .028, .056 + .029 * Math.sin(i * 4), z - .008]], .052)
+    face.strand(i % 2 ? hair : light, [[x * .5, .216, -z * .54], [x, .084, -z * .95],
+      [x * 1.06, -.083, -z * .97], [x * .98, -.229 + Math.abs(i) * .018, -z * .57]], .057)
+    face.strand(gleam, [[x, .119, -z + .036], [x + .003, .101, -z + .044], [x, .077, -z + .048]], .007)
+  }
+  if (preset === 'hnu-sakura') {
+    for (const side of sides) {
+      locks.oval(hair, [side * .28, .03, .086], [.088, .102, .1])
+      for (let i = -1; i <= 1; i++) {
+        const x = .347 + .044 * i
+        locks.strand(i === 1 ? light : hair, [[side * .272, .05, .1], [side * x, -.064, .165],
+          [side * (x + .008), -.257, .213], [side * (x + .089), -.392 + .032 * i, .21]], .064)
+      }
+      locks.strand(gleam, [[side * .349, -.052, .226], [side * .35, -.161, .258], [side * .376, -.279, .261]], .01)
+      locks.oval(rose, [side * .278, .059, .177], [.1, .032, .044], side * .56)
+      locks.flower(side * .277, .06, .21, .035, petal)
+      locks.flower(side * .273, .064, -.038, .035, petal)
+    }
+    face.strand(light, [[0, .25, 0], [.073, .325, 0], [.12, .309, -.016]], .015)
+  } else if (preset === 'yuelu-hanfu') {
+    for (let i = -3; i <= 3; i++) {
+      const x = i * .057
+      locks.strand(i % 3 ? hair : light, [[x, .054, .17], [x * 1.21, -.145, .209],
+        [x * 1.12, -.425, .24], [x * 1.4, -.783 + Math.abs(x) * .4, .297]], .065)
+    }
+    face.oval(hair, [0, .205, .156], [.145, .146, .107])
+    face.rod(gold, [-.28, .156, .235], [.27, .219, .228], .012)
+    face.flower(.14, .19, .259, .042, ivory)
+    face.flower(.21, .152, .222, .029, petal)
+    for (const side of sides) {
+      locks.strand(jade, [[side * .11, .127, .286], [side * .172, -.069, .279], [side * .26, -.52, .314]], .018, .75)
+      locks.oval(gold, [side * .26, -.52, .315], [.023, .038, .023])
+    }
+  } else if (preset === 'tech-hoodie') {
+    for (let i = -2; i <= 2; i++) {
+      face.strand(i % 2 ? light : hair, [[i * .073, .15, .009], [i * .087, .25, .037],
+        [i * .09 + .061, .3 - Math.abs(i) * .026, .111]], .062)
+    }
+    face.add(new TorusGeometry(.295, .018, 8, 28, Math.PI), denim, [0, .005, .025])
+    for (const s of sides) face.oval(navy, [s * .294, -.026, .025], [.04, .092, .09])
+  } else {
+    face.oval(0xc65337, [-.025, .196, .013], [.314, .135, .302], .12)
+    face.band(0x86374a, .147, .27, .266, .036)
+    face.oval(0xc65337, [-.06, .334, .023], [.023, .027, .023])
+    face.flower(.241, .143, .157, .025, gold)
+    for (const s of sides) locks.strand(hair, [[s * .22, .07, .105], [s * .252, -.168, .096], [s * .218, -.3, .043]], .053, .65)
+  }
+  face.attach(head, 'face')
+  if (preset !== 'tech-hoodie') locks.attach(hairSwing, 'locks')
 }
-function eye(face: Group, x: number) {
-  const value = mesh(new SphereGeometry(0.045, 12, 8), new MeshBasicMaterial({ color: 0x251b2d }), 'eye')
-  value.position.set(x, 1.72, -0.285)
-  value.scale.set(0.72, 1.3, 0.3)
-  face.add(value)
-}
-function outline(object: Mesh, thickness = 1.035) {
-  const material = new MeshBasicMaterial({ color: 0x311d35, side: BackSide, transparent: true, opacity: 0.72 })
-  const shell = new Mesh(object.geometry, material)
-  shell.scale.setScalar(thickness)
-  shell.renderOrder = -1
-  object.add(shell)
+
+function buildUniform(torso: Group, hips: Group, preset: AvatarPresetId) {
+  const top = new Part(), lower = new Part()
+  const sailor = preset === 'hnu-sakura', hanfu = preset === 'yuelu-hanfu'
+  const tech = preset === 'tech-hoodie', photo = preset === 'lushan-photo'
+  const colour = tech ? denim : photo ? 0xf1b16f : ivory
+  top.band(skin, .51, .089, .08, .155)
+  top.band(colour, .266, .206, .153, .366, .727)
+  top.oval(colour, [0, .431, 0], [.219, .09, .143])
+  lower.band(colour, .081, .154, .174, .125, .72)
+  if (sailor) {
+    top.box(navy, [0, .408, .114], [.364, .173, .066])
+    top.box(ivory, [0, .349, .149], [.355, .011, .006])
+    top.box(ivory, [0, .365, .149], [.355, .005, .006])
+    for (const s of sides) {
+      top.rod(navy, [s * .154, .476, -.105], [0, .322, -.14], .034)
+      top.oval(rose, [s * .055, .348, -.166], [.066, .046, .02], s * .22)
+      top.rod(rose, [0, .35, -.162], [s * .052, .235, -.136], .023)
+    }
+    top.oval(gold, [0, .342, -.193], [.024, .024, .011])
+    lower.pleats(navy, -.056, .169, .311, .288)
+    lower.pleats(rose, -.193, .311, .321, .035)
+    lower.pleats(ivory, -.168, .302, .306, .009)
+    lower.band(navy, .09, .162, .174, .04, .8)
+  } else if (hanfu) {
+    lower.pleats(0xc7f4df, -.205, .162, .375, .83)
+    lower.pleats(jade, -.59, .373, .395, .083)
+    lower.pleats(gold, -.531, .357, .362, .012)
+    lower.band(jade, .165, .185, .18, .124, .78)
+    for (const s of sides) {
+      top.rod(jade, [s * .12, .476, -.116], [-s * .092, .178, -.122], .027)
+      lower.oval(jade, [s * .08, .14, .178], [.115, .053, .036], s * .45)
+      lower.strand(jade, [[0, .14, .177], [s * .112, -.096, .216], [s * .152, -.499, .295]], .033, .8)
+    }
+    lower.flower(0, .135, .229, .035, gold)
+  } else {
+    lower.band(tech ? navy : 0x713f37, -.01, .177, .196, .175, .75)
+    if (photo) lower.pleats(0x743549, -.085, .18, .272, .29)
+    top.band(tech ? navy : 0xc9553c, .057, .179, .186, .06, .77)
+    top.oval(tech ? 0x6095de : 0xd7613a, [0, .459, .044], [.246, .089, .184])
+    for (const s of sides) {
+      top.strand(tech ? ivory : ink, [[s * .087, .472, -.135], [s * .077, .342, -.152], [s * .059, .24, -.168]], .009, .85)
+      top.rod(tech ? navy : 0x793d2c, [s * .156, .466, .053], [s * .13, .21, .152], .025)
+    }
+    if (tech) {
+      top.box(navy, [0, .238, .172], [.305, .315, .121])
+      top.oval(navy, [0, .389, .176], [.153, .055, .063])
+      top.box(denim, [0, .185, .25], [.266, .135, .058])
+      top.box(gold, [0, .337, .239], [.057, .045, .009])
+      top.box(ivory, [0, .215, .282], [.232, .009, .006])
+    } else {
+      top.box(ink, [0, .205, -.172], [.226, .139, .083])
+      top.oval(navy, [0, .2, -.237], [.058, .058, .037])
+      top.rod(0x713f37, [-.154, .467, .111], [.155, .096, .112], .023)
+      lower.box(0x934834, [.155, .041, .138], [.193, .179, .079])
+      lower.box(gold, [.155, .049, .183], [.045, .03, .008])
+    }
+  }
+  top.attach(torso, 'uniform')
+  lower.attach(hips, 'waist')
 }
 
 export class AnimeCharacterBuilder {
@@ -58,117 +253,75 @@ export class AnimeCharacterBuilder {
     const root = new Group()
     root.name = 'root'
     root.userData.presetId = preset
-    const hips = new Group()
-    hips.name = 'hips'
-    const torso = new Group()
-    torso.name = 'torso'
-    const head = new Group()
-    head.name = 'head'
-    const leftArm = new Group()
-    leftArm.name = 'leftArm'
-    const rightArm = new Group()
-    rightArm.name = 'rightArm'
-    const leftLeg = new Group()
-    leftLeg.name = 'leftLeg'
-    const rightLeg = new Group()
-    rightLeg.name = 'rightLeg'
-    const hairSwing = new Group()
-    hairSwing.name = 'hairSwing'
-    root.add(hips)
-    hips.add(torso, leftLeg, rightLeg)
-    torso.add(head, leftArm, rightArm, hairSwing)
-    head.position.y = 1.35
-    root.userData.parts = { root, hips, torso, head, leftArm, rightArm, leftLeg, rightLeg, hairSwing }
-    this.buildBase(root, torso, head, leftArm, rightArm, leftLeg, rightLeg, hairSwing, preset)
-    return root
-  }
-
-  private buildBase(root: Group, torso: Group, head: Group, leftArm: Group, rightArm: Group,
-    leftLeg: Group, rightLeg: Group, hair: Group, preset: AvatarPresetId) {
-    primitive(head, new SphereGeometry(0.28, 20, 16), palette.skin, 'face', [0, 0.12, 0])
-    const face = head.getObjectByName('face') as Mesh
-    outline(face)
-    eye(head, -0.105); eye(head, 0.105)
-    primitive(head, new SphereGeometry(0.034, 10, 8), palette.pink, 'blush-l', [-0.18, 0.08, -0.265], [1.5, 0.55, 0.25])
-    primitive(head, new SphereGeometry(0.034, 10, 8), palette.pink, 'blush-r', [0.18, 0.08, -0.265], [1.5, 0.55, 0.25])
-    primitive(torso, new CapsuleGeometry(0.25, 0.43, 8, 12), palette.white, 'body', [0, 0.85, 0])
-    primitive(leftArm, new CapsuleGeometry(0.07, 0.36, 6, 10), palette.white, 'left-upper-arm', [-0.33, 0.9, 0])
-    primitive(rightArm, new CapsuleGeometry(0.07, 0.36, 6, 10), palette.white, 'right-upper-arm', [0.33, 0.9, 0])
-    primitive(leftLeg, new CapsuleGeometry(0.09, 0.49, 6, 10), palette.navy, 'left-leg', [-0.13, 0.34, 0])
-    primitive(rightLeg, new CapsuleGeometry(0.09, 0.49, 6, 10), palette.navy, 'right-leg', [0.13, 0.34, 0])
-    primitive(root, new CylinderGeometry(0.29, 0.34, 0.14, 12), palette.brown, 'left-loafer', [-0.13, 0.02, -0.045])
-    primitive(root, new CylinderGeometry(0.29, 0.34, 0.14, 12), palette.brown, 'right-loafer', [0.13, 0.02, -0.045])
-
-    if (preset === 'hnu-sakura') {
-      primitive(torso, new BoxGeometry(0.48, 0.35, 0.12), palette.navy, 'sailor-collar', [0, 1.12, -0.14])
-      primitive(torso, new BoxGeometry(0.14, 0.15, 0.08), palette.crimson, 'sailor-ribbon', [0, 0.98, -0.2])
-      primitive(root, new CylinderGeometry(0.3, 0.4, 0.28, 12), palette.crimson, 'pleated-skirt', [0, 0.58, 0], [1.15, 1, 0.94])
-      primitive(root, new CylinderGeometry(0.042, 0.042, 0.24, 8), palette.crimson, 'hair-tie-l', [-0.27, 1.63, 0])
-      primitive(root, new CylinderGeometry(0.042, 0.042, 0.24, 8), palette.crimson, 'hair-tie-r', [0.27, 1.63, 0])
-      primitive(hair, new SphereGeometry(0.19, 12, 10), palette.black, 'twin-tail-l', [-0.31, 1.5, 0.01], [0.72, 1.3, 0.72])
-      primitive(hair, new SphereGeometry(0.19, 12, 10), palette.black, 'twin-tail-r', [0.31, 1.5, 0.01], [0.72, 1.3, 0.72])
-    } else if (preset === 'yuelu-hanfu') {
-      primitive(torso, new BoxGeometry(0.56, 0.42, 0.16), palette.cyan, 'robe', [0, 0.91, 0], [1, 1, 0.8])
-      primitive(root, new ConeGeometry(0.48, 0.7, 8), palette.ivory, 'flowing-robe', [0, 0.5, 0], [1, 1, 0.78])
-      primitive(root, new TorusGeometry(0.31, 0.025, 6, 16), palette.crimson, 'crimson-sash', [0, 0.83, -0.01], [1, 0.5, 0.7])
-      primitive(hair, new CylinderGeometry(0.12, 0.16, 0.75, 10), palette.black, 'long-hair', [0, 1.2, 0.18], [1, 1, 0.7])
-      primitive(head, new CylinderGeometry(0.025, 0.025, 0.24, 8), palette.gold, 'hairpin', [0, 1.62, -0.03])
-    } else if (preset === 'tech-hoodie') {
-      primitive(torso, new BoxGeometry(0.55, 0.56, 0.32), palette.charcoal, 'hoodie', [0, 0.87, 0])
-      primitive(torso, new TorusGeometry(0.15, 0.025, 6, 16), palette.crimson, 'hoodie-logo', [0, 0.9, -0.18], [1, 0.65, 0.4])
-      primitive(root, new BoxGeometry(0.28, 0.46, 0.16), palette.crimson, 'backpack', [0, 0.88, 0.23])
-      primitive(hair, new ConeGeometry(0.25, 0.42, 7), palette.black, 'spiky-hair', [0, 1.57, 0])
-      primitive(root, new TorusGeometry(0.17, 0.022, 6, 16), palette.gold, 'neck-headphones', [0, 1.28, 0], [1, 1, 0.8])
-      primitive(root, new BoxGeometry(0.32, 0.12, 0.5), palette.crimson, 'sport-sneakers-l', [-0.13, 0.02, -0.05])
-      primitive(root, new BoxGeometry(0.32, 0.12, 0.5), palette.crimson, 'sport-sneakers-r', [0.13, 0.02, -0.05])
-    } else {
-      primitive(torso, new BoxGeometry(0.56, 0.5, 0.28), palette.cream, 'cardigan', [0, 0.87, 0])
-      primitive(torso, new TorusGeometry(0.13, 0.028, 6, 16), palette.crimson, 'scarf', [0, 1.16, -0.02], [1, 0.8, 0.75])
-      primitive(head, new TorusGeometry(0.16, 0.018, 6, 16), palette.black, 'glasses-l', [-0.105, 1.47, -0.265], [1, 0.7, 0.45])
-      primitive(head, new TorusGeometry(0.16, 0.018, 6, 16), palette.black, 'glasses-r', [0.105, 1.47, -0.265], [1, 0.7, 0.45])
-      primitive(root, new CylinderGeometry(0.05, 0.05, 0.14, 10), palette.brown, 'retro-camera', [0, 0.88, -0.3])
-      primitive(root, new TorusGeometry(0.16, 0.018, 6, 16), palette.brown, 'camera-strap', [0, 0.92, -0.22], [1, 1, 0.8])
-      primitive(hair, new SphereGeometry(0.23, 14, 10), palette.black, 'soft-hair', [0, 1.58, 0])
+    const hips = joint(root, 'hips', 0, .72)
+    const torso = joint(hips, 'torso')
+    const head = joint(torso, 'head', 0, .792)
+    const hairSwing = joint(head, 'hairSwing')
+    const parts: Record<string, Group> = { root, hips, torso, head, hairSwing }
+    buildHead(head, hairSwing, preset)
+    buildUniform(torso, hips, preset)
+    for (const s of sides) {
+      const side = s < 0 ? 'left' : 'right'
+      const arm = parts[side + 'Arm'] = joint(torso, side + 'Arm', s * .208, .41)
+      const leg = parts[side + 'Leg'] = joint(hips, side + 'Leg', s * .091)
+      const knee = parts[side + 'Knee'] = joint(leg, side + 'Knee', 0, -.326)
+      const sleeve = new Part(), thigh = new Part(), foot = new Part()
+      const tech = preset === 'tech-hoodie', hanfu = preset === 'yuelu-hanfu'
+      const clad = tech ? denim : hanfu ? 0xc6efe4 : preset === 'lushan-photo' ? 0xf3ba79 : ivory
+      sleeve.oval(clad, [0, -.101, 0], [.08, .18, .079])
+      sleeve.band(clad, -.284, .069, hanfu ? .146 : .059, .256)
+      sleeve.band(hanfu ? jade : navy, -.389, hanfu ? .147 : .063, hanfu ? .15 : .062, .042)
+      sleeve.band(hanfu ? gold : ivory, -.39, hanfu ? .15 : .065, hanfu ? .15 : .065, .008)
+      sleeve.oval(skin, [0, -.457, -.006], [.046, .077, .053])
+      sleeve.oval(skin, [0, -.449, -.049], [.029, .043, .024], s * .23)
+      sleeve.attach(arm, side + '-sleeve')
+      thigh.band(tech ? navy : skin, -.169, .082, .063, .329)
+      thigh.oval(tech ? navy : skin, [0, -.328, 0], [.064, .065, .066])
+      thigh.attach(leg, side + '-thigh')
+      foot.band(tech ? navy : skin, -.153, .063, .046, .3)
+      foot.band(tech ? navy : ivory, -.188, .068, .05, .223)
+      foot.band(tech ? denim : navy, -.088, .069, .068, .018)
+      foot.oval(tech ? ivory : 0x592f3d, [0, -.316, -.043], [.081, .065, .138])
+      foot.oval(tech ? denim : ink, [0, -.365, -.046], [.083, .029, .143])
+      foot.band(tech ? ivory : 0x592f3d, -.284, .067, .078, .064, 1.05)
+      foot.attach(knee, side + '-shoe')
     }
-
-    root.userData.materials = []
-    root.traverse(object => {
-      const material = (object as Mesh).material
-      if (material) root.userData.materials.push(material)
-    })
+    root.userData.parts = parts
+    setCharacterAnimation(root, 0, true, 'none', 0)
+    return root
   }
 }
 
-export function setCharacterAnimation(root: Group, speed: number, grounded: boolean, emote: string, dt: number) {
-  const parts = root.userData.parts as Record<string, Group> | undefined
-  if (!parts) return
-  const time = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
-  const locomotion = Math.min(1, speed / 9.6)
-  const stride = grounded ? Math.sin(time * (4 + locomotion * 8)) * locomotion * 0.55 : 0
-  parts.leftLeg.rotation.x = stride
-  parts.rightLeg.rotation.x = -stride
-  parts.leftArm.rotation.x = -stride * 0.65
-  parts.rightArm.rotation.x = stride * 0.65
-  parts.torso.position.y = Math.sin(time * 2.2) * (speed < 0.1 ? 0.012 : 0.004)
-  parts.hairSwing.rotation.z = Math.sin(time * (1.8 + speed * 0.2)) * 0.05
-  parts.head.rotation.x = grounded ? 0 : -0.16
-
-  if (emote === 'wave') parts.rightArm.rotation.z = Math.sin(time * 8) * 0.42 - 0.75
-  else if (emote === 'cheer') {
-    parts.leftArm.rotation.z = -1.15 + Math.sin(time * 6) * 0.16
-    parts.rightArm.rotation.z = 1.15 - Math.sin(time * 6) * 0.16
-  } else if (emote === 'dance') {
-    parts.root.rotation.z = Math.sin(time * 6) * 0.08
-    parts.leftArm.rotation.z = Math.sin(time * 6) * 0.45
-    parts.rightArm.rotation.z = -Math.sin(time * 6) * 0.45
-  } else if (emote === 'sit') {
-    parts.leftLeg.rotation.x = -0.8
-    parts.rightLeg.rotation.x = -0.8
-    parts.torso.rotation.x = -0.12
-  } else {
-    parts.leftArm.rotation.z *= 0.8
-    parts.rightArm.rotation.z *= 0.8
-    parts.torso.rotation.x *= 0.8
-    parts.root.rotation.z *= 0.8
+/** Articulate in joint space. The outer group is reserved for feet and network yaw. */
+export function setCharacterAnimation(root: Group, speed: number, grounded: boolean, emote: EmoteId, dt: number) {
+  const p = root.userData.parts as Record<string, Group> | undefined
+  if (!p) return
+  const t = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
+  const run = Math.min(1, speed / 8)
+  const phase = (root.userData.stride = (root.userData.stride ?? 0) + dt * (7 + run * 6))
+  const stride = grounded ? Math.sin(phase) * run * .74 : .28
+  const sit = emote === 'sit', dance = emote === 'dance', cheer = emote === 'cheer'
+  const beat = Math.sin(t * 6)
+  p.hips.position.y = sit ? .152 : .72 + (grounded ? .042 * Math.abs(stride) : 0)
+  p.hips.rotation.z = dance ? beat * .085 : 0
+  p.torso.position.y = Math.sin(t * 2.25) * .008
+  p.torso.rotation.x = sit ? .09 : -.13 * run
+  p.torso.rotation.y = dance ? beat * .33 : .085 * stride
+  p.hairSwing.rotation.set(.045 * Math.sin(t * 2.8) + .1 * run, 0, .043 * Math.sin(t * 2 + phase * run))
+  p.head.rotation.set(grounded ? .028 * Math.sin(t * 2) : -.1, .035 * Math.sin(t * 1.7), dance ? -.19 * beat : 0)
+  const eyes = p.head.getObjectByName('eyes')!
+  eyes.scale.y = 1 - Math.max(0, Math.sin(t * 1.66) - .996) * 230
+  for (const sign of sides) {
+    const side = sign < 0 ? 'left' : 'right'
+    const arm = p[side + 'Arm']
+    const leg = p[side + 'Leg']
+    const swing = sign * stride
+    leg.rotation.x = sit ? 1.49 : swing
+    p[side + 'Knee'].rotation.x = sit ? 0 : -Math.max(0, -swing) * .83
+    arm.rotation.x = sit ? .64 : -swing * .84
+    arm.rotation.z = sign * (grounded ? .146 : .72)
+    if (emote === 'wave' && sign > 0) arm.rotation.z = 2.39 + Math.sin(t * 8) * .35
+    if (cheer) arm.rotation.z = sign * (2.29 + Math.sin(t * 6) * .16)
+    if (dance) arm.rotation.z = sign * (1.28 + beat * .82)
   }
 }

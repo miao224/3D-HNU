@@ -1,4 +1,4 @@
-import { Box3, Raycaster, Vector3 } from 'three'
+import { Box3, Mesh, Raycaster, Vector3 } from 'three'
 import type { AvatarPoseState } from '../types/avatar'
 import type { GameplayContext } from '../types/gameplay'
 import type { PropCatalogItem, Vec3 } from '../types/world'
@@ -37,13 +37,38 @@ export function scan(
   const wall = ctx.physics.raycast(aim.origin, direction.toArray(), 16)
   const ray = new Raycaster(origin, direction, .015, Math.min(16, wall?.distance ?? Infinity))
   let nearest: string | undefined
+  // Use the same oriented prop volume for local, remote and bot disguises.
+  // A ray through bicycle spokes or between bench slats still finds the prop.
+  function testVolume(id: string, position: Vec3, yaw: number, propId: string | null) {
+    const size = catalog.find(prop => prop.id === propId)?.colliderSize ?? [.62, 1.83, .62]
+    const localRay = ray.ray.clone()
+    const axis = new Vector3(0, 1, 0)
+    localRay.origin.sub(new Vector3(...position)).applyAxisAngle(axis, -yaw)
+    localRay.direction.applyAxisAngle(axis, -yaw)
+    const bounds = new Box3(new Vector3(-size[0] / 2, 0, -size[2] / 2), new Vector3(size[0] / 2, size[1], size[2] / 2))
+    const hit = localRay.intersectBox(bounds, new Vector3())
+    if (!hit) return
+    const distance = hit.distanceTo(localRay.origin)
+    if (distance < ray.near || distance > ray.far) return
+    ray.far = distance
+    nearest = id
+  }
   const roots = [...ctx.avatar.getRemoteHitTargets(), ...(bots?.targets() ?? [])]
   for (const root of roots) {
     const id = root.userData.peerId
     if (!candidates.has(id)) continue
     candidates.delete(id)
+    if (!root.visible) continue
+    if (root.userData.morphPropId) {
+      testVolume(id, root.position.toArray(), root.rotation.y, root.userData.morphPropId)
+      continue
+    }
     root.updateWorldMatrix(true, true)
-    const [hit] = ray.intersectObject(root, true)
+    // Three's recursive ray test also visits hidden subtrees and sprites.
+    // A morphed player exposes only the visible prop, never their body or label.
+    const meshes: Mesh[] = []
+    root.traverseVisible(child => { if (child instanceof Mesh) meshes.push(child) })
+    const [hit] = ray.intersectObjects(meshes, false)
     if (!hit || hit.distance >= ray.far + 1e-5) continue
     ray.far = hit.distance
     nearest = id
@@ -51,19 +76,7 @@ export function scan(
   // The host's own avatar has no remote hit root. Also cover peers whose
   // optional model is still loading. Transform the ray to the prop's yaw.
   for (const [id, pose] of candidates) {
-    if (!pose) continue
-    const size = catalog.find(prop => prop.id === pose.morphedPropId)?.colliderSize ?? [.62, 1.83, .62]
-    const localRay = ray.ray.clone()
-    const axis = new Vector3(0, 1, 0)
-    localRay.origin.sub(new Vector3(...pose.position)).applyAxisAngle(axis, -pose.yaw)
-    localRay.direction.applyAxisAngle(axis, -pose.yaw)
-    const bounds = new Box3(new Vector3(-size[0] / 2, 0, -size[2] / 2), new Vector3(size[0] / 2, size[1], size[2] / 2))
-    const hit = localRay.intersectBox(bounds, new Vector3())
-    if (!hit) continue
-    const distance = hit.distanceTo(localRay.origin)
-    if (distance < ray.near || distance > ray.far) continue
-    ray.far = distance
-    nearest = id
+    if (pose) testVolume(id, pose.position, pose.yaw, pose.morphedPropId)
   }
   const muzzle = origin.clone().add(new Vector3(.27, -.22, 0).applyQuaternion(ctx.camera.quaternion))
   const end = ray.ray.at(ray.far, new Vector3())

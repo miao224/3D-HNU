@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Matrix4, Scene } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { createPhysicsWorld } from '../physics'
 import { CampusLoader } from './CampusLoader'
 
 afterEach(() => {
@@ -32,6 +33,8 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
   await RAPIER.init()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   const bus = new EventBus()
+  const physics = createPhysicsWorld(bus)
+  await physics.init()
   const error = vi.fn()
   bus.on('app:error', error)
   const loader = new CampusLoader(bus)
@@ -53,6 +56,7 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
       const indices = Uint32Array.from(mesh.geometry.index!.array)
       triangles += indices.length / 3
       world.createCollider(RAPIER.ColliderDesc.trimesh(positions as Float32Array, indices))
+      physics.registerStaticTrimesh(mesh.name, mesh)
     }
     world.step()
     const capsule = new RAPIER.Capsule(.54, .34)
@@ -67,6 +71,18 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
       const floor = ground(x, y, z)
       expect(y - floor, id).toBeCloseTo(.024, 3)
       expect(world.intersectionWithShape({ x, y: y + .88, z }, rotation, capsule), id).toBeNull()
+      // Exercise the shipped 1.8 m KCC as well as the independent clearance probe.
+      physics.teleportPlayer([x, y, z])
+      const input = { forward: 0, right: 0, yaw: 0, sprint: false, jump: false }
+      for (let i = 0; i < 120; i++) {
+        const state = physics.stepPlayer(input, 1 / 60)
+        physics.step(1 / 60)
+        if (i < 90) continue
+        expect(state.grounded, id + ' frame ' + i).toBe(true)
+        expect(Math.abs(state.position[1] - y), id).toBeLessThan(.05)
+        expect(Math.hypot(state.position[0] - x, state.position[2] - z), id).toBeLessThan(.05)
+      }
+      expect(physics.raycast([x, y + .5, z], [0, -1, 0], 1)?.entityId, id).toMatch(/^campus\//)
     }
     for (const { id, position: [x, y, z], size } of loader.getDestructibles()) {
       const foot = y - size[1] / 2
@@ -77,6 +93,7 @@ it('loads the shipped Meshopt triangles and checks every landing in Rapier', asy
     console.info('Verified campus collision meshes', surfaces.length, 'triangles', triangles)
   } finally {
     loader.dispose()
+    physics.dispose()
     world.free()
   }
 }, 30000)

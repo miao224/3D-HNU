@@ -23,6 +23,7 @@ export class CampusLoader {
   private manifest?: CampusChunkManifest
   private url = manifestURL()
   private loading?: Promise<void>
+  private ready = false
   private tier: QualityTier = 'medium'
 
   constructor(private readonly bus: IEventBus) {
@@ -34,7 +35,7 @@ export class CampusLoader {
   }
 
   loadInitialChunks(progress: LoadProgress): Promise<void> {
-    this.loading ??= this.stream(progress)
+    this.loading ??= this.stream(progress).then(() => { this.ready = !this.controller.signal.aborted })
     return this.loading
   }
 
@@ -143,7 +144,15 @@ export class CampusLoader {
     scene.name = 'Campus/' + id
     this.root.add(scene)
     this.presentation.add(scene)
+    const start = this.colliders.meshes.length
     this.colliders.add(collision, id)
+    // Initial meshes are consumed by getColliderMeshes() once. Any chunks
+    // streamed after that handoff become raycastable as soon as they attach.
+    if (this.ready) {
+      for (const mesh of this.colliders.meshes.slice(start)) {
+        this.bus.emit('world:collider-added', { id: mesh.name, mesh })
+      }
+    }
   }
 
   private installFallback(): void {

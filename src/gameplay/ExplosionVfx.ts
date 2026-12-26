@@ -3,6 +3,7 @@ import {
   IcosahedronGeometry, InstancedMesh, Mesh, MeshLambertMaterial, Object3D, Vector3,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { CameraRig } from '../avatar/CameraRig'
 import type { DemolitionEvent, GameplayContext } from '../types/gameplay'
 import type { DebrisSpawnConfig } from '../types/physics'
 import type { DestructibleTargetSpec, Vec3 } from '../types/world'
@@ -251,20 +252,15 @@ export class ExplosionVfx extends Effects {
     // Controls own camera position and orientation. Offset only the lens centre.
     if (this.energy === 0 && !this.offset) return
     const { camera } = this.context
-    camera.updateProjectionMatrix()
     this.offset = this.energy > 0
-    if (this.offset) {
-      const strength = this.energy ** 2 * .018
-      camera.projectionMatrix.elements[8] += Math.sin(this.elapsed * 97) * strength
-      camera.projectionMatrix.elements[9] += Math.cos(this.elapsed * 74) * strength
-      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-    }
+    const strength = this.energy ** 2 * .018
+    CameraRig.setLensOffset(camera, Math.sin(this.elapsed * 97) * strength, Math.cos(this.elapsed * 74) * strength)
   }
 
   override clear(): void {
     super.clear()
     this.energy = 0
-    if (this.offset) this.context.camera.updateProjectionMatrix()
+    if (this.offset) CameraRig.setLensOffset(this.context.camera)
     this.offset = false
   }
 

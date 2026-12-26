@@ -17,6 +17,9 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
   }
   on('ui:toast', ({ level, text, durationMs }) => {
     if (!text) return
+    for (const current of active.keys()) {
+      if (current.lastElementChild?.textContent === text) remove(current)
+    }
     const toast = el('div', 'toast toast-' + level)
     toast.append(icon(level === 'success' ? 'check' : 'sparkle'), el('span', '', text))
     stack.append(toast)

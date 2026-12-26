@@ -9,7 +9,6 @@ export const P2P_APP_ID = '3d-hnu-campus-v1'
 export const RELAY_URLS = [
   'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt',
-  'wss://test.mosquitto.org:8081/mqtt',
 ]
 export const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{

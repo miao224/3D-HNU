@@ -201,7 +201,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     }
     if (event.key !== 'Tab' || !state.panel) return
     const panel = panels[state.panel]
-    const fields = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled:not([hidden])')]
+    const fields = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled:not([hidden]),a[href]')]
     if (!fields.length) return
     const first = fields[0]
     const last = fields[fields.length - 1]

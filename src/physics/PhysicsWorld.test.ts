@@ -4,6 +4,59 @@ import { EventBus } from '../core/EventBus'
 import { createPhysicsWorld } from './index'
 
 describe('Rapier physics world', () => {
+  const idle = { forward: 0, right: 0, jump: false, sprint: false, yaw: 0 }
+
+  it.each([.006, 1 / 60, 1 / 30])('leaves the floor and lands again on every jump at dt=%s', async dt => {
+    const physics = createPhysicsWorld(new EventBus())
+    await physics.init()
+    physics.teleportPlayer([1, .03, 1])
+    for (let i = 0; i < 3; i++) {
+      let peak = 0
+      for (let frame = 0; frame * dt < 1; frame++) {
+        const state = physics.stepPlayer({ ...idle, jump: frame === 0 }, dt)
+        if (frame === 0) expect(state.grounded).toBe(false)
+        peak = Math.max(peak, state.position[1])
+        physics.step(dt)
+      }
+      expect(peak).toBeGreaterThan(1.4)
+      expect(physics.stepPlayer(idle, 0).grounded).toBe(true)
+    }
+    physics.dispose()
+  })
+
+  it('removes the temporary floor for terrain at -20 m and recovers a fall at the last safe spot', async () => {
+    const bus = new EventBus()
+    const physics = createPhysicsWorld(bus)
+    await physics.init()
+    expect(physics.raycast([0, 2, 0], [0, -1, 0], 25)?.tag).toBe('safety-ground')
+    const floor = new Mesh(new BoxGeometry(8, 1, 8), new MeshBasicMaterial())
+    floor.position.y = -20.5
+    physics.registerStaticTrimesh('river', floor)
+    expect(physics.raycast([0, 2, 0], [0, -1, 0], 25)?.entityId).toBe('river')
+    physics.teleportPlayer([0, -19, 0])
+    for (let i = 0; i < 60; i++) {
+      physics.stepPlayer(idle, 1 / 60)
+      physics.step(1 / 60)
+    }
+    const before = physics.stepPlayer(idle, 0)
+    expect(before.grounded).toBe(true)
+    expect(before.position[1]).toBeCloseTo(-19.97, 2)
+    let rescued = false
+    bus.once('physics:teleported', () => { rescued = true })
+    let minimum = 0
+    for (let i = 0; i < 160 && !rescued; i++) {
+      const { position } = physics.stepPlayer({ ...idle, forward: 1 }, 1 / 60)
+      minimum = Math.min(position[1], minimum)
+      physics.step(1 / 60)
+    }
+    expect(minimum).toBeLessThan(-44)
+    expect(rescued).toBe(true)
+    expect(physics.stepPlayer(idle, 0).position[1]).toBeCloseTo(-19.97, 1)
+    physics.dispose()
+    floor.geometry.dispose()
+    floor.material.dispose()
+  })
+
   it('initializes idempotently, collides the player and raycasts tagged boxes', async () => {
     const bus = new EventBus()
     const first = createPhysicsWorld(bus)

@@ -1,5 +1,7 @@
 import { Box3, CylinderGeometry, Group, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import type { Object3D } from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import type { PropCatalogItem, Vec3 } from '../types/world'
 import { Model, disposeTree } from './geometry'
 
@@ -109,25 +111,29 @@ function fit(object: Object3D, size: Vec3): Object3D {
   return model
 }
 
-export function propModel(prop: PropCatalogItem): Group {
+/** Both human disguises and bots use the same geometry, pivot and dimensions. */
+export function propModel(prop: PropCatalogItem, onLoaded?: () => void): Group {
   const root = new Group()
+  root.userData.fallback = true
   const placeholder = fit(fallback(prop), prop.colliderSize)
   root.add(placeholder)
   if (prop.url && typeof document !== 'undefined') {
     const url = prop.url
     // The GLB is an optional visual upgrade. A pending load cannot revive a
     // bot from a completed round. Keep the procedural model on load failure.
-    void import('three/addons/loaders/GLTFLoader.js').then(async ({ GLTFLoader }) => {
+    void Promise.resolve().then(async () => {
       const base = new URL(import.meta.env.BASE_URL, document.baseURI)
-      const asset = new URL(url.replace(/^\//, ''), base)
+      const asset = new URL(url.replace(/^\//, ''), /^(?:\.\/)?\/?assets\//.test(url) ? base : new URL('assets/campus/', base))
       if (!root.parent || asset.origin !== base.origin) return
-      const { scene } = await new GLTFLoader().loadAsync(asset.href)
+      const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(asset.href)
       if (!root.parent || !scene.children.length) {
         disposeTree(scene)
         return
       }
       disposeTree(placeholder)
       root.add(fit(scene, prop.colliderSize))
+      root.userData.fallback = false
+      onLoaded?.()
     }).catch(() => {})
   }
   return root

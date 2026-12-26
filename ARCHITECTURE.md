@@ -1,9 +1,8 @@
-# 3D-HNU · Wave 1 integration guide
+# 3D-HNU · Integration guide
 
 The browser runs one Three.js scene, one WebGL 2 renderer and one animation loop.
-Wave 0 supplies the contracts, wiring and empty implementations. A blue canvas and
-“引擎已就绪” indicate a working bootstrap. The campus, characters, game modes and
-room transport arrive in the feature worktrees.
+The lobby becomes interactive after the three campus chunks, physics and player
+systems are ready. The simulation starts when the player enters the campus.
 
 ## Working from main
 
@@ -19,10 +18,9 @@ Preview the generated `dist/` with `npm run preview`.
 | `wt-multiplayer-ui` | `src/network/**`, `src/ui/**`, `src/styles/**`, `docs/DEPLOY.md`, static host configs | `createNetworkManager(bus, transport?: ITransport): INetworkManager`, `createUI(bus): IUI` |
 
 The coordinator owns `src/types/**`, `src/core/**`, `src/main.ts`, `index.html`,
-the root package and build files, `tests/**` and root documentation. These stay
-frozen in Wave 1. Keep feature tests beside their implementation (`*.test.ts`).
-Coordinate cross-cutting changes with the coordinator. Keep a fallback when another
-worktree still returns empty arrays, offline state or an empty world.
+the root package and build files, `tests/**` and root documentation. Keep
+feature tests beside their implementation (`*.test.ts`) and coordinate shared
+contract changes before splitting work across worktrees.
 
 Every factory takes an `IEventBus` and returns a synchronous object. Keep the
 export names and interfaces intact. Use type-only imports from `src/types` for
@@ -65,11 +63,14 @@ responsible for importing concrete feature factories and passing dependencies.
   Use `world:collider-added` and `world:collider-removed` for later streaming.
 - Core initializes controls and the local preset before gameplay. `world:ready`
   publishes landmarks and props. Spawn at `dongfanghong_square` when present.
+  [Placement.ts](src/core/Placement.ts) separates arriving guests and finds
+  a clear initial view of nearby targets on entering demolition.
   `world:teleport` accepts any manifest landmark ID.
 - Each frame runs network maintenance, controls sampling, player movement,
   camera and avatar updates, gameplay, one physics step, world and audio updates,
   pose submission and rendering. The engine caps frame delta at 50 ms and resets
-  its clock on visibility changes. Keep render loops and global listeners out of
+  its clock on visibility changes. The connected room uses a monotonic round
+  clock and keeps counting while the host tab is hidden. Keep render loops and global listeners out of
   feature updates. Dispose listeners, timers and resources owned by each module,
   even after partial initialization.
 

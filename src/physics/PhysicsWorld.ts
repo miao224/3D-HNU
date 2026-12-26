@@ -13,7 +13,8 @@ interface StaticRecord {
 
 const RAPierInit: { promise?: Promise<void> } = {}
 const UP = { x: 0, y: 1, z: 0 }
-const PLAYER_HEIGHT = 1.8
+const VOID_Y = -45
+const FALLBACK = '__safety_ground'
 const PLAYER_RADIUS = 0.35
 const PLAYER_HALF_HEIGHT = 0.55
 const PLAYER_CENTER_Y = PLAYER_RADIUS + PLAYER_HALF_HEIGHT
@@ -52,9 +53,6 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.world.timestep = 1 / 60
     this.debris = new DebrisPool(this.world, RAPIER, this.debrisCapacity)
 
-    // A broad, shallow fallback plane keeps streamed worlds from becoming a void.
-    this.registerStaticBox('__safety_ground', [0, -0.1, 0], [5000, 0.1, 5000], 'safety-ground')
-
     this.playerBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(this.position[0], PLAYER_CENTER_Y, this.position[2]))
     this.playerBody.userData = { entityId: 'local-player', tag: 'player' }
@@ -70,6 +68,9 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.controller.enableSnapToGround(0.35)
     this.controller.setUp(UP)
     this.initialized = true
+    // Only used before a world supplies its first valid collider. The riverside
+    // paths and some south campus walkways are well below the square datum.
+    this.registerStaticBox(FALLBACK, [0, -.5, 0], [64, .5, 64], 'safety-ground')
   }
 
   private ensureReady(): boolean {
@@ -125,7 +126,10 @@ export class PhysicsWorld implements IPhysicsWorld {
         // Rapier rejects malformed or non-manifold meshes. Leave valid siblings registered.
       }
     }
-    if (colliders.length) this.createStaticRecord(id, colliders, body)
+    if (colliders.length) {
+      this.removeRecord(FALLBACK)
+      this.createStaticRecord(id, colliders, body)
+    }
     else if (body.isValid()) this.world.removeRigidBody(body)
     this.refreshQueries()
   }
@@ -147,13 +151,12 @@ export class PhysicsWorld implements IPhysicsWorld {
 
   removeStaticBody(id: string): void {
     if (!this.ensureReady()) return
-    if (id === '__safety_ground') return
     this.removeRecord(id)
   }
 
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState {
     if (!this.ensureReady() || !Number.isFinite(dt) || dt <= 0) {
-      return { position: [...this.position], velocity: [...this.horizontalVelocity.slice(0, 2), this.verticalVelocity] as Vec3, grounded: this.grounded }
+      return { position: [...this.position], velocity: [this.horizontalVelocity[0], this.verticalVelocity, this.horizontalVelocity[2]], grounded: this.grounded }
     }
     const clampedDt = Math.min(dt, 0.05)
     const forward = Math.max(-1, Math.min(1, Number.isFinite(input.forward) ? input.forward : 0))
@@ -164,8 +167,8 @@ export class PhysicsWorld implements IPhysicsWorld {
     const nz = len > 1 ? forward / len : forward
     const targetSpeed = input.sprint ? 9.6 : 5.8
     // Forward at yaw 0 is -Z. Normalize keyboard diagonals without slowing analog input.
-    const targetX = (Math.cos(yaw) * nx + Math.sin(yaw) * -nz) * targetSpeed * Math.min(1, len)
-    const targetZ = (-Math.sin(yaw) * nx + Math.cos(yaw) * -nz) * targetSpeed * Math.min(1, len)
+    const targetX = (Math.cos(yaw) * nx - Math.sin(yaw) * nz) * targetSpeed
+    const targetZ = (-Math.sin(yaw) * nx - Math.cos(yaw) * nz) * targetSpeed
     const response = len > 0.001 ? 18 : 24
     const blend = 1 - Math.exp(-response * clampedDt)
     this.horizontalVelocity[0] += (targetX - this.horizontalVelocity[0]) * blend
@@ -187,7 +190,9 @@ export class PhysicsWorld implements IPhysicsWorld {
 
     const desired = {
       x: this.horizontalVelocity[0] * clampedDt,
-      y: this.verticalVelocity * clampedDt,
+      // Keep a small downward probe while walking. Rapier only snaps on a
+      // downward motion, otherwise descending slopes alternate airborne frames.
+      y: this.grounded ? -0.012 : this.verticalVelocity * clampedDt,
       z: this.horizontalVelocity[2] * clampedDt,
     }
     this.controller.computeColliderMovement(this.playerCollider, desired, undefined, undefined,
@@ -205,18 +210,24 @@ export class PhysicsWorld implements IPhysicsWorld {
       Math.round((translation.y - PLAYER_CENTER_Y) * 1e6) / 1e6,
       Math.round(translation.z * 1e6) / 1e6,
     ]
-    this.grounded = this.controller.computedGrounded()
-    if (this.grounded) {
-      this.lastGroundedPosition = [...this.position]
+    // At 165 Hz the first jump step is only 4.9 cm. Rapier can still report
+    // a contact with the floor, which must not cancel the upward velocity.
+    this.grounded = this.verticalVelocity <= 0 && this.controller.computedGrounded()
+    if (this.verticalVelocity > 0 && movement.y < desired.y * .1) this.verticalVelocity = 0
+    if (this.position[1] < VOID_Y) {
+      this.teleportPlayer(this.lastGroundedPosition)
+    } else if (this.grounded) {
+      // The rounded foot can roll partway over a ledge while the controller
+      // still reports a contact. Only save points with ground under the centre.
+      const [x, y, z] = this.position
+      const [a, b, c] = this.lastGroundedPosition
+      if (Math.hypot(x - a, y - b, z - c) > .6) {
+        const support = this.raycast([x, y + .3, z], [0, -1, 0], .54)
+        if (support && support.normal[1] > .65 && support.tag !== 'debris' && support.tag !== 'destructible') {
+          this.lastGroundedPosition = [...this.position]
+        }
+      }
       if (this.verticalVelocity < 0) this.verticalVelocity = 0
-    }
-    if (this.position[1] < -25) {
-      this.position = [...this.lastGroundedPosition]
-      this.verticalVelocity = 0
-      this.playerBody.setNextKinematicTranslation({
-        x: this.position[0], y: this.position[1] + PLAYER_CENTER_Y, z: this.position[2],
-      })
-      this.world.propagateModifiedBodyPositionsToColliders()
     }
     const velocity: Vec3 = [this.horizontalVelocity[0], this.verticalVelocity, this.horizontalVelocity[2]]
     const state = { position: [...this.position] as Vec3, velocity, grounded: this.grounded }
@@ -225,7 +236,7 @@ export class PhysicsWorld implements IPhysicsWorld {
   }
 
   teleportPlayer(pos: Vec3): void {
-    if (!finiteVec3(pos) || !this.ensureReady()) return
+    if (!finiteVec3(pos) || pos[1] < VOID_Y || !this.ensureReady()) return
     this.position = [...pos]
     this.lastGroundedPosition = [...pos]
     this.verticalVelocity = 0
@@ -236,6 +247,7 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.jumpBuffer = 0
     this.grounded = false
     this.playerBody.setTranslation({ x: pos[0], y: pos[1] + PLAYER_CENTER_Y, z: pos[2] }, true)
+    this.playerBody.setNextKinematicTranslation({ x: pos[0], y: pos[1] + PLAYER_CENTER_Y, z: pos[2] })
     this.playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true)
     this.world.propagateModifiedBodyPositionsToColliders()
     this.bus.emit('physics:teleported', [...pos])
