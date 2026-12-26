@@ -90,12 +90,12 @@
 
   .glass {
     pointer-events: auto;
-    background: rgba(255, 252, 248, .82);
-    border: 1px solid #ffffffec;
+    background: rgba(255, 252, 248, .86);
+    border: 1px solid rgba(255, 255, 255, .94);
     border-radius: 18px;
     box-shadow: var(--shadow);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
   }
 
   .icon { display: inline-grid; place-items: center; flex: none; width: 1.35em; height: 1.35em; }

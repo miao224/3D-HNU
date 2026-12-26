@@ -735,6 +735,72 @@ describe('NetworkManager', () => {
     expect(manager.getSession()).toMatchObject({ isHost: true, status: 'offline', roomCode: null })
   })
 
+  it('validates and syncs Hide-and-Seek arenaId and compact 1000-tree toppledTreeIds across peers and host migration', async () => {
+    const { host, guest, code, peer } = await room()
+    const observer = await peer('c')
+    await observer.manager.joinRoom(code)
+    const actions = vi.fn()
+    host.bus.on('network:action', actions)
+
+    // Valid set-arena & start-round with arenaId are accepted and routed to host
+    guest.manager.sendAction({ type: 'set-arena', arenaId: 'yuelu-hall' })
+    guest.manager.sendAction({ type: 'start-round', arenaId: 'core-academic', hidingDurationSec: 90, seekingDurationSec: 600 })
+    expect(actions.mock.calls.map(([e]) => e)).toEqual([
+      { actorId: 'b', action: { type: 'set-arena', arenaId: 'yuelu-hall' } },
+      { actorId: 'b', action: { type: 'start-round', arenaId: 'core-academic', hidingDurationSec: 90, seekingDurationSec: 600 } },
+    ])
+
+    // Invalid arenaId is rejected in both actions and snapshots
+    host.transport.handlers!.onMessage('b', { type: 'action', action: { type: 'set-arena', arenaId: 'mars-base' } })
+    host.transport.handlers!.onMessage('b', { type: 'action', action: { type: 'start-round', arenaId: 'invalid' } })
+    expect(actions).toHaveBeenCalledTimes(2)
+
+    // Large toppledTreeIds list with duplicates and > 1000 entries is deduplicated & capped cleanly to 1000
+    const rawTrees = [
+      'tree_0', 'tree_0', 'tree_1',
+      ...Array.from({ length: 1150 }, (_, i) => 'tree_' + i),
+    ]
+    const v3State: GameplayState = {
+      ...round(),
+      hideSeek: {
+        ...round().hideSeek,
+        arenaId: 'yuelu-hall',
+        durationPreset: 'standard',
+        hidingDurationSec: 90,
+        seekingDurationSec: 600,
+      },
+      toppledTreeIds: rawTrees,
+    }
+    host.manager.publishState(v3State, 'morning')
+    const synced = guest.snapshots.at(-1)!
+    expect(synced.hideSeek.arenaId).toBe('yuelu-hall')
+    expect(synced.toppledTreeIds).toHaveLength(1000)
+    expect(new Set(synced.toppledTreeIds).size).toBe(1000)
+    expect(synced.toppledTreeIds![0]).toBe('tree_0')
+    expect(synced.toppledTreeIds![999]).toBe('tree_999')
+
+    // Untrusted snapshot with invalid arenaId or > 1000 tree IDs is rejected
+    const countBefore = guest.snapshots.length
+    guest.transport.handlers!.onMessage('z', {
+      type: 'snapshot',
+      snapshot: { ...synced, revision: synced.revision + 1, hideSeek: { ...synced.hideSeek, arenaId: 'bad-zone' } },
+    })
+    guest.transport.handlers!.onMessage('z', {
+      type: 'snapshot',
+      snapshot: { ...synced, revision: synced.revision + 2, toppledTreeIds: Array.from({ length: 1001 }, (_, i) => 't' + i) },
+    })
+    expect(guest.snapshots).toHaveLength(countBefore)
+
+    // Host migration preserves arenaId and compact toppledTreeIds intact
+    await host.manager.leaveRoom()
+    expect(guest.manager.getSession()).toMatchObject({ hostId: 'b', isHost: true })
+    const migrated = observer.snapshots.at(-1)!
+    expect(migrated.hostId).toBe('b')
+    expect(migrated.hideSeek.arenaId).toBe('yuelu-hall')
+    expect(migrated.toppledTreeIds).toHaveLength(1000)
+    expect(migrated.toppledTreeIds![0]).toBe('tree_0')
+  })
+
   it('can leave while a connection is still resolving', async () => {
     let finish!: (id: string) => void
     const pending = new Promise<string>(resolve => { finish = resolve })

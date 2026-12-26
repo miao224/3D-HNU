@@ -184,9 +184,11 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     layout()
   })
   on('app:error', ({ message }) => bus.emit('ui:toast', { level: 'error', text: message, durationMs: 5000 }))
-  on('world:ready', ({ landmarks, propCatalog }) => {
+  on('world:ready', ({ landmarks, propCatalog, minimap, hideSeekArenas }) => {
     state.landmarks = landmarks
     state.propCatalog = propCatalog
+    if (minimap !== undefined) state.minimap = minimap
+    if (hideSeekArenas !== undefined) state.hideSeekArenas = hideSeekArenas
     map.rebuild()
     mode.rebuild()
     mode.refresh()

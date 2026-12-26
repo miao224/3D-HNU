@@ -1,11 +1,12 @@
-.mode-guide-wrap { position:fixed; right:12px; top:70px; z-index:20; pointer-events:none; }
+.mode-guide-wrap { position:fixed; right:var(--right, 12px); top:calc(var(--top, 12px) + 58px); z-index:20; pointer-events:none; }
 .mode-guide, .guide-pill { pointer-events:auto; }
-.mode-guide { display:none; width:min(340px,calc(100vw - 24px)); padding:12px 14px; border-radius:14px; background:rgba(18,25,52,.82); border:1px solid rgba(137,224,255,.35); box-shadow:0 10px 30px #05081680; color:#f1f7ff; }
+.mode-guide { display:none; width:min(340px,calc(100vw - 24px)); padding:12px 14px; border-radius:16px; background:rgba(20,29,56,.88); border:1px solid rgba(255,214,224,.38); box-shadow:0 12px 32px rgba(10,16,34,.42); color:#f6f9ff; backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
 .mode-guide.visible { display:block; }
-.mode-guide p { margin:7px 0 10px; line-height:1.5; font-size:12px; }
-.mode-guide .quiet { color:#25345f; padding:6px 12px; }
+.mode-guide p { margin:7px 0 10px; line-height:1.55; font-size:12px; }
+.mode-guide .quiet { color:#25345f; padding:6px 14px; min-height:36px; }
 .hud.chatting .mode-guide-wrap, .hud[data-life="downed"] .mode-guide-wrap { display:none; }
-.guide-pill { padding-inline:12px; min-height:34px; border-radius:18px; background:#25345fcc; color:#dffaff; }
+.guide-pill { padding-inline:13px; min-height:36px; border-radius:18px; background:rgba(32,45,84,.86); border:1px solid rgba(255,224,232,.35); color:#fff5f8; box-shadow:0 4px 12px rgba(14,22,44,.25); }
+.touch .guide-pill, .touch .mode-guide .quiet { min-height:42px; }
 .touch .mode-guide-wrap { top:auto; bottom:calc(var(--bottom, 12px) + 148px); }
 .touch .mode-guide.visible { margin-bottom:50px; }
 @media (max-height:560px) {
