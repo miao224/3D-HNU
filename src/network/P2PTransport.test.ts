@@ -3,8 +3,8 @@ import { joinRoom } from '@trystero-p2p/mqtt'
 import type { Room } from '@trystero-p2p/mqtt'
 import type { RemotePlayerState, TransportHandlers } from '../types/network'
 import { P2PTransport, RELAY_URLS, RTC_CONFIG } from './P2PTransport'
-import { decodePose, encodePose } from './PoseCodec'
-import { EMOTES, isNetworkMessage, ROLES } from './Protocol'
+import { decodePose, encodePose, MAX_POSE_BYTES } from './PoseCodec'
+import { CHANNELS, EMOTES, isNetworkMessage, LIFE_STATES, ROLES } from './Protocol'
 
 vi.mock('@trystero-p2p/mqtt', () => ({ joinRoom: vi.fn() }))
 afterEach(() => vi.resetAllMocks())
@@ -44,6 +44,48 @@ describe('PoseCodec', () => {
     new DataView(bad.buffer).setFloat32(0, Infinity, true)
     expect(isNetworkMessage({ type: 'pose', player: decodePose(bad, 'peer') })).toBe(false)
   })
+
+  it('round trips every life state and channel, explicit bubble removals, sparse stats and long Unicode', () => {
+    for (const lifeState of LIFE_STATES) {
+      for (const channel of CHANNELS) {
+        const speech = { channel, text: '救我！'.repeat(80), id: '麦'.repeat(128), expiresAt: Date.now() + 5500 }
+        for (const speechBubble of [undefined, null, speech]) {
+          const pose = {
+            ...base.pose, lifeState, hp: 12.25, maxHp: 100, downedTimeLeft: 11.45, speechBubble,
+            morphedPropId: '伪'.repeat(128),
+          }
+          const bytes = encodePose({ ...base, role: 'seeker', pose })
+          expect(bytes.length).toBeLessThanOrEqual(MAX_POSE_BYTES)
+          const framed = new Uint8Array(bytes.length + 3)
+          framed.set(bytes, 3)
+          const player = decodePose(framed.subarray(3), 'peer')
+          expect(player?.pose).toEqual(pose)
+          expect(player?.role).toBe('seeker')
+          expect(isNetworkMessage({ type: 'pose', player })).toBe(true)
+        }
+      }
+    }
+    for (const fields of [{ hp: 0 }, { maxHp: 500 }, { downedTimeLeft: 0 }, { speechBubble: null }]) {
+      const pose = { ...base.pose, ...fields }
+      expect(decodePose(encodePose({ ...base, pose }), 'peer')?.pose).toEqual(pose)
+    }
+  })
+
+  it('rejects truncated extension fields, unknown channels and malformed speech lengths', () => {
+    const bytes = encodePose({
+      ...base,
+      pose: {
+        ...base.pose, lifeState: 'ghost', hp: 0, maxHp: 100, downedTimeLeft: 0,
+        speechBubble: { id: 'msg', text: '幽灵频道', expiresAt: Date.now(), channel: 'ghost' },
+      },
+    })
+    for (let end = 33; end < bytes.length; end++) expect(decodePose(bytes.subarray(0, end), 'peer')).toBeNull()
+    bytes[33] = 0xff
+    expect(decodePose(bytes, 'peer')).toBeNull()
+    bytes[33] = 0
+    expect(decodePose(bytes, 'peer')).toBeNull()
+    expect(decodePose(new Uint8Array(MAX_POSE_BYTES + 1), 'peer')).toBeNull()
+  })
 })
 
 function fakeRoom() {
@@ -69,6 +111,34 @@ function listeners(): TransportHandlers {
 }
 
 describe('P2PTransport', () => {
+  it('sends V2 pose, speech and combat fields over the bounded WebRTC channels', async () => {
+    const { channels } = fakeRoom()
+    const adapter = new P2PTransport()
+    const handlers = listeners()
+    await adapter.connect('HNU2', handlers)
+    const speechBubble = { id: 'note', text: '悄'.repeat(240), channel: 'ghost' as const, expiresAt: Date.now() + 5000 }
+    const pose = { ...base.pose, lifeState: 'ghost' as const, hp: 0, maxHp: 100, downedTimeLeft: 0, speechBubble }
+    const message = { ...speechBubble, senderId: 'peer', senderName: '同学', timestamp: Date.now(), bubble: true }
+    adapter.send({ type: 'pose', player: { ...base, pose } })
+    adapter.send({ type: 'chat', message })
+    adapter.send({ type: 'action', action: { type: 'pvp-sos', activeUntil: Date.now() + 5000 } }, 'host')
+    for (const name of ['pose', 'chat', 'action']) {
+      const channel = channels.get(name)!
+      const [payload, options] = channel.send.mock.calls[0] as unknown as [Uint8Array, { target?: string }]
+      if (name === 'pose') {
+        expect(payload.byteLength).toBeGreaterThan(545)
+        expect(channel.onReceive.mock.calls[0][0]({ byteLength: payload.byteLength })).toBe(true)
+      }
+      if (name === 'action') expect(options.target).toBe('host')
+      channel.onMessage.mock.calls[0][0](payload, { peerId: 'peer' })
+    }
+    expect(handlers.onMessage).toHaveBeenNthCalledWith(1, 'peer', expect.objectContaining({
+      type: 'pose', player: expect.objectContaining({ pose }),
+    }))
+    expect(handlers.onMessage).toHaveBeenNthCalledWith(2, 'peer', { type: 'chat', message })
+    expect(handlers.onMessage).toHaveBeenNthCalledWith(3, 'peer', { type: 'action', action: expect.objectContaining({ type: 'pvp-sos' }) })
+    await adapter.disconnect()
+  })
   it('uses the installed room API and routes targeted binary and typed data on five channels', async () => {
     const { channels } = fakeRoom()
     const handlers = listeners()

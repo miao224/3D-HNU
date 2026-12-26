@@ -164,12 +164,11 @@
 .crosshair::after { transform: rotate(90deg); }
 .toast-stack {
   position: absolute;
-  left: 50%;
   top: calc(var(--top) + 62px);
-  transform: translateX(-50%);
-  width: min(450px, 92vw);
+  right: var(--right);
+  width: min(390px, calc(100vw - var(--left) - var(--right)));
   display: grid;
-  justify-items: center;
+  justify-items: stretch;
   gap: 6px;
 }
 .toast {
@@ -215,7 +214,7 @@
   .destination { padding: 8px 10px; }
   .destination small { display: none; }
   .map-key { font-size: 12px; }
-  .toast-stack { top: calc(var(--top) + 208px); }
+  .toast-stack { top: calc(var(--top) + 84px); right: var(--right); width: min(330px, calc(100vw - var(--left) - var(--right))); }
   .toast:not(:last-child) { display: none; }
   .toast { font-size: 13px; }
 }

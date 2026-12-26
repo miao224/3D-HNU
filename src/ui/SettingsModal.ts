@@ -18,21 +18,41 @@ export function createSettingsModal(context: Context) {
     ['auto', '自动'], ['on', '开启'], ['off', '关闭'],
   ], context.touchPreference)
 
-  const sound = el('div', 'volume-row')
-  const volume = el('input')
-  label(volume, '主音量')
-  volume.type = 'range'
-  volume.min = '0'
-  volume.max = '100'
-  volume.oninput = () => bus.emit('ui:settings', { volume: Number(volume.value) / 100 })
-  const percent = el('output')
+  function slider(key: 'bgmVolume' | 'sfxVolume', title: string) {
+    const row = el('div', 'volume-row')
+    const input = el('input', key === 'bgmVolume' ? 'bgm-volume' : 'sfx-volume')
+    label(input, key === 'bgmVolume' ? '主音量' : title)
+    if (key === 'bgmVolume') row.setAttribute('aria-label', title)
+    input.type = 'range'
+    input.min = '0'
+    input.max = '100'
+    const percent = el('output')
+    function update() {
+      const value = state.settings[key] ?? state.settings.volume
+      input.value = String(Math.round(value * 100))
+      percent.textContent = input.value + '%'
+    }
+    input.oninput = () => {
+      const value = Math.max(0, Math.min(1, Number(input.value) / 100))
+      state.settings = { ...state.settings, [key]: value }
+      update()
+      bus.emit(key === 'bgmVolume' ? 'audio:bgm-volume' : 'audio:sfx-volume', value)
+      if (key === 'bgmVolume') bus.emit('ui:settings', { volume: value })
+    }
+    row.append(input, percent)
+    return { row, title, update }
+  }
+  const bgm = slider('bgmVolume', '背景音乐 (BGM)')
+  const sfx = slider('sfxVolume', '游戏音效 (SFX)')
   const mute = button('静音', 'quiet', () => bus.emit('ui:settings', { muted: !state.settings.muted }))
-  sound.append(volume, percent, mute)
+  sfx.row.append(mute)
   for (const [title, field] of [
-    ['画面质量', quality.element], ['主音量', sound], ['镜头视角', camera.element], ['移动触控', touch.element],
+    ['画面质量', quality.element], [bgm.title, bgm.row], [sfx.title, sfx.row],
+    ['镜头视角', camera.element], ['移动触控', touch.element],
   ] as const) {
     const row = el('section', 'setting')
     row.append(el('h3', '', title), field)
+    if (field === bgm.row) row.append(el('small', 'quiet-zone-note', '东方红广场自动静音保持庄重'))
     controls.append(row)
   }
 
@@ -45,7 +65,8 @@ export function createSettingsModal(context: Context) {
     el('h3', '', '操作指南'), solemn,
     el('p', '', 'WASD 移动 · Shift 奔跑 · 空格跳跃 · 1 / 2 / 3 切换武器'),
     el('p', '', '右键拖动环视 · V 切换视角 · F 主动作 · R 副动作 · E 交互'),
-    el('p', '', '左键锁定鼠标 · Esc 释放 · T 聊天 · M 设置'),
+    el('p', '', 'ESC 切换鼠标显示/隐藏 · T 气泡聊天 · M 设置 · H 玩法'),
+    el('p', '', '倒地按 F 呼救，靠近后按住 E 救援。幽灵用空格上浮、Ctrl / C 下潜。'),
     el('p', '', '触屏左侧摇杆移动，推到边缘奔跑。滑动右侧空白处转动视角。'),
   )
   const credits = el('p')
@@ -68,8 +89,8 @@ export function createSettingsModal(context: Context) {
     quality.select(current.quality)
     camera.select(current.cameraMode)
     touch.select(state.preference)
-    volume.value = String(Math.round(current.volume * 100))
-    percent.textContent = volume.value + '%'
+    bgm.update()
+    sfx.update()
     pressed(mute, current.muted)
     avatar.refresh()
   }

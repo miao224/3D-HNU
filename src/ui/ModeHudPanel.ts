@@ -1,6 +1,7 @@
 import { localFacing } from '../network/LocalFacing'
 import type { HideSeekPhase, WeaponId } from '../types/gameplay'
-import { button, el, group, isBlind, isSeeker, pressed, type Context } from './dom'
+import { createCombatHud } from './CombatHud'
+import { button, clock, el, group, isBlind, isSeeker, isSolo, life, pressed, segment, type Context } from './dom'
 import type { Icon } from './icons'
 
 const weapons: [WeaponId, string, Icon][] = [
@@ -15,6 +16,7 @@ export function createModeHudPanel(context: Context) {
   const element = el('section', 'glass mode-panel')
   element.setAttribute('aria-label', '当前模式')
   const demolition = el('div', 'demolition')
+  const combat = createCombatHud(context)
   const slots = group('武器选择', 'weapon-row')
   const items = weapons.map(([id, text, symbol]) => {
     const item = button(text, 'weapon-slot', () => bus.emit('gameplay:weapon', id), symbol)
@@ -23,8 +25,22 @@ export function createModeHudPanel(context: Context) {
     return item
   })
   const counter = el('span', 'damage-count')
-  const restore = button('一键复原校园', 'restore', () => bus.emit('room:action', { type: 'reset-damage' }), 'restore')
-  demolition.append(slots, counter, restore)
+  const restore = button('一键复原校园', 'restore', () => {
+    if (isSolo(state)) bus.emit('room:action', { type: 'reset-damage' })
+  }, 'restore')
+  const automatic = el('span', 'auto-restore', '联机中每局重开自动复原')
+  let minutes = '5'
+  const setup = group('大乱斗设置', 'brawl-setup')
+  const length = segment('大乱斗时长', [['3', '3m'], ['5', '5m'], ['8', '8m']], next => {
+    minutes = next
+    length.select(next)
+  }, 'brawl-duration')
+  length.select('5')
+  const brawl = button('开启大乱斗（PVP / 单人4AI）', 'primary brawl-start', () => {
+    bus.emit('room:action', { type: 'brawl-start', durationSec: 60 * Number(minutes), botsCount: isSolo(state) ? 4 : 0 })
+  }, 'play')
+  setup.append(length.element, brawl)
+  demolition.append(combat.stats, slots, counter, restore, automatic, setup)
 
   const game = el('div', 'hide-seek')
   const summary = el('div', 'round-summary')
@@ -75,7 +91,7 @@ export function createModeHudPanel(context: Context) {
   let currentPhase: HideSeekPhase | undefined
   function tick() {
     const left = Math.max(0, Math.ceil((phaseEnds - performance.now()) / 1000))
-    time.textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0')
+    time.textContent = clock(left)
     count.textContent = String(left).padStart(2, '0')
   }
   function stopTimer() {
@@ -104,7 +120,9 @@ export function createModeHudPanel(context: Context) {
 
   function refresh() {
     const { mode, demolitionDamage, hideSeek } = state.gameplay
-    element.hidden = mode === 'free-roam'
+    combat.refresh()
+    const local = life(state)
+    element.hidden = mode === 'free-roam' || local === 'ghost'
     demolition.hidden = mode !== 'demolition'
     game.hidden = mode !== 'hide-and-seek'
     blind.hidden = !isBlind(state)
@@ -112,9 +130,15 @@ export function createModeHudPanel(context: Context) {
       for (const item of items) pressed(item, state.weapon === item.dataset.weapon)
       const damage = Object.values(demolitionDamage)
       counter.textContent = '已破坏 ' + damage.filter(target => target.destroyed).length + ' / ' + damage.length
+      const sandbox = !state.gameplay.demolitionMatch || state.gameplay.demolitionMatch.phase === 'sandbox'
+      slots.hidden = local !== 'alive'
+      setup.hidden = !sandbox || local !== 'alive'
+      brawl.disabled = !isSolo(state) && (!state.session.hostId || state.session.status !== 'connected')
+      restore.hidden = restore.disabled = !isSolo(state) || local !== 'alive'
+      automatic.hidden = isSolo(state)
     }
 
-    const active = !game.hidden && (hideSeek.phase === 'hiding' || hideSeek.phase === 'seeking')
+    const active = !element.hidden && !game.hidden && (hideSeek.phase === 'hiding' || hideSeek.phase === 'seeking')
     if (active && (currentPhase !== hideSeek.phase || seconds !== hideSeek.timeLeft)) {
       currentPhase = hideSeek.phase
       seconds = hideSeek.timeLeft
@@ -159,5 +183,5 @@ export function createModeHudPanel(context: Context) {
 
   rebuild()
   refresh()
-  return { element, blind, refresh, rebuild }
+  return { element, blind, combat: combat.element, refresh, rebuild }
 }

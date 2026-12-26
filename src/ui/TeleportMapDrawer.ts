@@ -1,7 +1,8 @@
 import { localFacing } from '../network/LocalFacing'
+import { roundLife } from '../network/PlayerState'
 import type { RemotePlayerState } from '../types/network'
 import type { LandmarkInfo, Vec3 } from '../types/world'
-import { button, el, label, modal, type Context } from './dom'
+import { button, el, label, life, modal, type Context } from './dom'
 import { icon } from './icons'
 
 // Keep the five starting destinations discoverable while a world streams in.
@@ -79,8 +80,11 @@ export function createTeleportMapDrawer(context: Context, setPlace: (name: strin
   function drawPlayers() {
     if (state.panel !== 'map') return
     const visible = new Set<string>()
+    const viewerGhost = life(state) === 'ghost'
     for (const remote of players) {
       if (state.gameplay.mode === 'hide-and-seek' && remote.pose.morphedPropId) continue
+      const ghost = remote.pose.lifeState === 'ghost' || roundLife(state.gameplay, remote.peerId) === 'ghost'
+      if (ghost && !viewerGhost) continue
       visible.add(remote.peerId)
       let dot = dots.get(remote.peerId)
       if (!dot) {
@@ -89,6 +93,7 @@ export function createTeleportMapDrawer(context: Context, setPlace: (name: strin
         dots.set(remote.peerId, dot)
       }
       label(dot, remote.nickname)
+      dot.classList.toggle('map-ghost', ghost)
       place(dot, project(remote.pose.position))
     }
     for (const [id, dot] of dots) {

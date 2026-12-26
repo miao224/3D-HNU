@@ -1,7 +1,7 @@
-import { button, el, type Context } from './dom'
+import { button, el, holdButton, life, type Context } from './dom'
 import type { Icon } from './icons'
 
-export function createMobileTouchHud({ bus, signal }: Context, emotes: () => void) {
+export function createMobileTouchHud({ bus, signal, state }: Context, emotes: () => void) {
   const element = el('div', 'mobile-touch-hud')
   const pad = el('div', 'joystick')
   pad.setAttribute('role', 'group')
@@ -56,6 +56,7 @@ export function createMobileTouchHud({ bus, signal }: Context, emotes: () => voi
   signal.addEventListener('abort', () => release(), { once: true })
 
   const actions = el('div', 'touch-actions')
+  const ground: HTMLButtonElement[] = []
   const controls: [Icon, string, () => void][] = [
     ['jump', '跳跃', () => bus.emit('controls:jump')],
     ['primary', '主动作', () => bus.emit('controls:primary')],
@@ -74,13 +75,34 @@ export function createMobileTouchHud({ bus, signal }: Context, emotes: () => voi
       activate()
     }
     item.onclick = event => { if (event.detail === 0) activate() }
+    if (name === 'jump' || name === 'primary' || name === 'secondary') ground.push(item)
     actions.append(item)
   }
+  const flight = (label: string, code: 'Space' | 'KeyC') => {
+    const up = code === 'Space'
+    const item = button(label, 'thumb flight ' + (up ? 'fly-up' : 'fly-down'), () => {})
+    // ControlFrame.flyUp is sampled from held keys. Keep the same press and
+    // release path as desktop, including Ctrl/C descent and diagonal movement.
+    const release = holdButton(item, signal, down => {
+      window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {
+        code, key: up ? ' ' : 'c', cancelable: true, bubbles: true,
+      }))
+    })
+    actions.append(item)
+    return { item, release }
+  }
+  const flying = [flight('上浮 ↑', 'Space'), flight('下潜 ↓', 'KeyC')]
   element.append(pad, actions)
 
   function show(visible: boolean) {
     element.hidden = !visible
     if (!visible) release()
+    const mode = life(state)
+    for (const item of ground) item.hidden = mode !== 'alive'
+    for (const control of flying) {
+      control.item.hidden = mode !== 'ghost'
+      if (!visible || control.item.hidden) control.release()
+    }
   }
   return { element, show }
 }
