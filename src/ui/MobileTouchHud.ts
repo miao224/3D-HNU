@@ -1,5 +1,6 @@
-import { button, el, holdButton, life, type Context } from './dom'
-import type { Icon } from './icons'
+import type { SportsHud } from '../types/ui'
+import { button, el, holdButton, label, life, type Context } from './dom'
+import { sportIcon, type Icon } from './icons'
 
 export function createMobileTouchHud({ bus, signal, state }: Context, emotes: () => void) {
   const element = el('div', 'mobile-touch-hud')
@@ -56,27 +57,47 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
   signal.addEventListener('abort', () => release(), { once: true })
 
   const actions = el('div', 'touch-actions')
-  const ground: HTMLButtonElement[] = []
-  const controls: [Icon, string, () => void][] = [
-    ['jump', '跳跃', () => bus.emit('controls:jump')],
-    ['primary', '主动作', () => bus.emit('controls:primary')],
-    ['secondary', '副动作', () => bus.emit('controls:secondary')],
-    ['camera', '视角', () => bus.emit('controls:toggle-camera')],
-    ['face', '表情', emotes],
-  ]
-  for (const [name, text, activate] of controls) {
+  function action(name: Icon, text: string, activate: () => void) {
     const item = button(text, 'thumb thumb-' + name, activate, name)
     // Respond on contact, including a second finger while the joystick is held.
     // A keyboard or assistive click has detail 0 and still works independently.
     item.onpointerdown = event => {
-      if (event.button !== 0) return
+      if (event.button !== 0 || element.hidden || item.hidden || signal.aborted) return
       event.preventDefault()
       event.stopPropagation()
       activate()
     }
-    item.onclick = event => { if (event.detail === 0) activate() }
-    if (name === 'jump' || name === 'primary' || name === 'secondary') ground.push(item)
+    item.onclick = event => {
+      if (event.detail === 0 && !element.hidden && !item.hidden && !signal.aborted) activate()
+    }
     actions.append(item)
+    return item
+  }
+  let sportsAction = false
+  const jump = action('jump', '跳跃', () => bus.emit('controls:jump'))
+  const primary = action('primary', '主动作', () => {
+    if (sportsAction) bus.emit('sports:interact')
+    else bus.emit('controls:primary')
+  })
+  const secondary = action('secondary', '副动作', () => bus.emit('controls:secondary'))
+  const ground = [jump, primary, secondary]
+  action('camera', '视角', () => bus.emit('controls:toggle-camera'))
+  action('face', '表情', emotes)
+
+  function setSports(next: SportsHud | null) {
+    sportsAction = !!next?.prompt
+    let text = '主动作'
+    if (sportsAction) {
+      if (next?.sport === 'football') text = '射门'
+      else if (next?.sport === 'basketball') text = next.holdingBall ? '投篮' : '拾球'
+      else text = '互动'
+    }
+    if (primary.lastElementChild!.textContent === text) return
+    primary.lastElementChild!.textContent = text
+    label(primary, text)
+    primary.classList.toggle('sports-action', sportsAction)
+    if (sportsAction && next?.sport) primary.dataset.ball = sportIcon[next.sport]
+    else delete primary.dataset.ball
   }
   const flight = (label: string, control: 'fly-up' | 'fly-down') => {
     const item = button(label, 'thumb flight ' + control, () => {})
@@ -97,5 +118,5 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
       if (!visible || control.item.hidden) control.release()
     }
   }
-  return { element, show }
+  return { element, show, setSports }
 }

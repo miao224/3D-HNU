@@ -1,8 +1,9 @@
 import { buildInviteUrl } from '../network/RoomCode'
 import type { GameModeId } from '../types/gameplay'
+import type { SportsHud } from '../types/ui'
 import type { TimeOfDay } from '../types/world'
 import { button, el, label, segment, type Context, type TeleportPolicy } from './dom'
-import { icon } from './icons'
+import { icon, sportIcon } from './icons'
 
 export function createTopHudBar({ bus, state, signal, open }: Context) {
   const element = el('header', 'top-hud')
@@ -92,6 +93,28 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   const settings = button('设置与换装', 'glass hud-button settings-button', () => open('settings'), 'settings')
   element.append(location, room, modes.element, times.element, map, settings, fallback)
 
+  // This status sits above the emote bar, outside the header's responsive grid.
+  const sports = el('div', 'glass sports-hud')
+  sports.setAttribute('role', 'status')
+  sports.setAttribute('aria-atomic', 'true')
+  sports.hidden = true
+  const prompt = el('button', 'sports-prompt')
+  prompt.type = 'button'
+  prompt.onclick = () => {
+    if (!signal.aborted && !sports.hidden && !prompt.hidden) bus.emit('sports:interact')
+  }
+  const score = el('strong', 'sports-score')
+  sports.append(prompt, score)
+  function setSports(next: SportsHud | null) {
+    const sport = next?.sport
+    prompt.textContent = next?.prompt || ''
+    prompt.hidden = !prompt.textContent
+    score.textContent = sport && Number.isFinite(next.score) ? sportIcon[sport] + ' ' + next.score : ''
+    score.hidden = !score.textContent
+    sports.dataset.sport = sport ?? ''
+    sports.hidden = prompt.hidden && score.hidden
+  }
+
   function refresh() {
     const { session } = state
     const online = !!session.roomCode
@@ -116,5 +139,5 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   }
   refreshLocation()
   refresh()
-  return { element, refresh, refreshLocation, setPlace, setTeleportPolicy }
+  return { element, sports, refresh, refreshLocation, setPlace, setTeleportPolicy, setSports }
 }
