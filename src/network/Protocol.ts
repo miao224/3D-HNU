@@ -2,6 +2,7 @@ import type { AvatarPoseState, PlayerProfile, SpeechBubbleData } from '../types/
 import type { DemolitionEvent, DemolitionMatchState } from '../types/gameplay'
 import type { ChatMessage, NetworkMessage, RoomAction, RoomStateSnapshot } from '../types/network'
 import type { Vec3 } from '../types/world'
+import { POWER_UP_KINDS } from '../types/powerups'
 import type { HuntRound, HuntStanding } from './HuntRound'
 
 export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
@@ -152,10 +153,33 @@ function match(value: unknown): value is DemolitionMatchState {
     && (p.sosActiveUntil === undefined || finite(p.sosActiveUntil, 0, Number.MAX_SAFE_INTEGER)))
 }
 
+function powerUps(value: unknown): boolean {
+  if (!record(value) || !integer(value.seed, 0xffffffff) || !finite(value.elapsed, 0, 1e9)
+    || !Array.isArray(value.slots) || value.slots.length > 48 || !record(value.buffs) || !record(value.health)
+    || Object.keys(value.buffs).length > 64 || Object.keys(value.health).length > 64) return false
+  const ids = new Set<string>()
+  for (const slot of value.slots) {
+    if (!record(slot) || !validId(slot.id) || ids.has(slot.id) || !vector(slot.position)
+      || !choice(slot.kind, POWER_UP_KINDS) || typeof slot.active !== 'boolean'
+      || !finite(slot.respawnInSec, 0, 60)) return false
+    ids.add(slot.id)
+  }
+  const elapsed = value.elapsed
+  if (!Object.entries(value.buffs).every(([id, entries]) => validId(id) && Array.isArray(entries)
+    && entries.length <= POWER_UP_KINDS.length && entries.every(item => record(item)
+      && choice(item.kind, POWER_UP_KINDS) && finite(item.expiresAt, 0, elapsed + 20)
+      && (item.value === undefined || finite(item.value, 0, 100))))) return false
+  if (!Object.entries(value.health).every(([id, hp]) => validId(id) && finite(hp, 0, 100))) return false
+  return value.receipts === undefined || (record(value.receipts) && Object.keys(value.receipts).length <= 64
+    && Object.entries(value.receipts).every(([id, r]) => validId(id) && record(r)
+      && integer(r.count, 1000000) && integer(r.charges, r.count) && choice(r.kind, POWER_UP_KINDS)))
+}
+
 function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !text(value.roomCode, 4) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
+    || (value.powerUps !== undefined && !powerUps(value.powerUps))
     || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, MAX_TOPPLED_TREE_IDS))
     || hasLocalState(value) || !validHunt(value.hideSeek) || !record(value.demolitionDamage)) return false
   const targets = Object.entries(value.demolitionDamage)

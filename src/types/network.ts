@@ -4,6 +4,7 @@ import type {
   DemolitionMatchState, HideSeekRole, HideSeekState,
 } from './gameplay'
 import type { TimeOfDay } from './world'
+import type { PowerUpSnapshot } from './powerups'
 
 export type ConnectionStatus = 'offline' | 'connecting' | 'connected' | 'reconnecting'
 
@@ -36,6 +37,7 @@ export interface RoomStateSnapshot {
   hideSeek: HideSeekState
   demolitionMatch?: DemolitionMatchState
   toppledTreeIds?: string[]
+  powerUps?: PowerUpSnapshot
   /** Monotonic within a room, including after host migration. */
   revision: number
 }

@@ -25,7 +25,7 @@
     "category": "heritage",
     "position": [
       -187,
-      3.418,
+      3.54,
       -85
     ],
     "lookAt": [
@@ -45,7 +45,7 @@
     "category": "heritage",
     "position": [
       975,
-      -15.759,
+      -15.687,
       57
     ],
     "lookAt": [
@@ -65,7 +65,7 @@
     "category": "campus-life",
     "position": [
       28,
-      -0.138,
+      -0.057,
       41
     ],
     "lookAt": [
@@ -125,7 +125,7 @@
     "category": "heritage",
     "position": [
       77,
-      -0.926,
+      -0.845,
       -6
     ],
     "lookAt": [
@@ -145,7 +145,7 @@
     "category": "heritage",
     "position": [
       15,
-      0.031,
+      -0.019,
       37
     ],
     "lookAt": [
@@ -205,7 +205,7 @@
     "category": "heritage",
     "position": [
       -52,
-      2.615,
+      2.679,
       -68
     ],
     "lookAt": [
@@ -245,7 +245,7 @@
     "category": "sports-lake",
     "position": [
       734,
-      -15.218,
+      -15.175,
       -16
     ],
     "lookAt": [
@@ -265,15 +265,15 @@
     "category": "campus-life",
     "position": [
       306,
-      -4.528,
-      5
+      -4.459,
+      4.15
     ],
     "lookAt": [
       306.75,
       -2.4,
       -8.05
     ],
-    "yaw": -0.057408,
+    "yaw": -0.061398,
     "chunkId": "core_plaza",
     "subtitle": "东西干道 · 岗亭前",
     "protected": false,
@@ -285,7 +285,7 @@
     "category": "academic",
     "position": [
       46.73,
-      0.187,
+      0.145,
       -44.78
     ],
     "lookAt": [
@@ -306,7 +306,7 @@
     "category": "academic",
     "position": [
       85.541,
-      -0.494,
+      -0.538,
       125.078
     ],
     "lookAt": [
@@ -348,7 +348,7 @@
     "category": "academic",
     "position": [
       181.094,
-      -2.681,
+      -2.6,
       45.433
     ],
     "lookAt": [
@@ -390,7 +390,7 @@
     "category": "academic",
     "position": [
       167.661,
-      -3.281,
+      -3.209,
       -189.044
     ],
     "lookAt": [
@@ -411,7 +411,7 @@
     "category": "academic",
     "position": [
       130.063,
-      -3.029,
+      -3.084,
       315.37
     ],
     "lookAt": [
@@ -432,7 +432,7 @@
     "category": "academic",
     "position": [
       -20.08,
-      -0.113,
+      0.016,
       267.379
     ],
     "lookAt": [
@@ -453,7 +453,7 @@
     "category": "academic",
     "position": [
       276.126,
-      -5.107,
+      -5.167,
       218.72
     ],
     "lookAt": [
@@ -495,7 +495,7 @@
     "category": "campus-life",
     "position": [
       426.462,
-      -6.916,
+      -7.01,
       98.874
     ],
     "lookAt": [
@@ -516,7 +516,7 @@
     "category": "academic",
     "position": [
       641.787,
-      -8.195,
+      -8.282,
       -114.464
     ],
     "lookAt": [
@@ -558,7 +558,7 @@
     "category": "academic",
     "position": [
       293.39,
-      -5.155,
+      -5.1,
       147.117
     ],
     "lookAt": [
@@ -579,7 +579,7 @@
     "category": "academic",
     "position": [
       247.758,
-      -2.006,
+      -1.8,
       -226.104
     ],
     "lookAt": [
@@ -600,7 +600,7 @@
     "category": "campus-life",
     "position": [
       595.958,
-      -9.238,
+      -9.185,
       43.03
     ],
     "lookAt": [
@@ -621,7 +621,7 @@
     "category": "academic",
     "position": [
       235.284,
-      -5.084,
+      -4.933,
       350.26
     ],
     "lookAt": [
@@ -642,7 +642,7 @@
     "category": "academic",
     "position": [
       345.804,
-      -6.923,
+      -6.827,
       338.271
     ],
     "lookAt": [

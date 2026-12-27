@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { TeleportCooldown } from '../gameplay/TeleportCooldown'
 import type { HuntRound, HuntStanding } from '../network/HuntRound'
 import { localFacing } from '../network/LocalFacing'
 import type { RemotePlayerState } from '../types/network'
@@ -362,7 +363,9 @@ describe('live campus HUD', () => {
   it('interpolates one policy on both controls, preserves map previews and expires or replaces active buffs', () => {
     const { root, bus, ui, state, find, travel } = openCampus()
     bus.emit('gameplay:state', { ...state.gameplay, mode: 'demolition' })
-    ui.setTeleportPolicy({ allowed: true, cooldownTotalSec: 18, cooldownRemainingSec: 14 })
+    const clock = new TeleportCooldown(18)
+    clock.consume()
+    ui.setTeleportPolicy(clock.policy(true, undefined, 4))
     ui.setActiveBuffs([
       { id: 'speed', label: '疾风汽水', remainingSec: 6, accent: '#176b44' },
       { id: 'jump', label: '跳跃汽水', remainingSec: 10 },

@@ -162,7 +162,7 @@ function near(a: number, b: number, tolerance = .0001) {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < tolerance
 }
 
-function fromSpec(spec: InteriorZoneSpec, owner?: string): Building {
+export function buildingFromZone(spec: InteriorZoneSpec, owner?: string): Building {
   const { id, buildingId, name, chunkId, bounds, portal, width, depth, floors, floorHeight,
     doorWidth, entrancePosition: p, entranceYaw: yaw, archetype, designArchetype } = spec
   const identity = [name, id, buildingId, portal?.label].join(' ')
@@ -230,7 +230,7 @@ export class InteriorCatalog {
         if (this.zones.has(spec.id) || pending.has(spec.id) || ids.has(spec.buildingId)) {
           throw new Error('Duplicate interior ' + spec.id)
         }
-        pending.set(spec.id, fromSpec(spec, owner))
+        pending.set(spec.id, buildingFromZone(spec, owner))
         ids.add(spec.buildingId)
       }
       for (const [id, b] of pending) this.zones.set(id, b)

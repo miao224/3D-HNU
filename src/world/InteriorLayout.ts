@@ -131,7 +131,9 @@ export function planFloor(b: Building, level: number): FloorPlan {
   if (style === 'lecture') {
     const width = Math.min(15.9, span - .2)
     const x = Math.max(left + width / 2, Math.min(right - width / 2, b.offset))
-    const length = Math.min(b.depth - Math.max(4.25, level ? 0 : portalDepth(b) + .58), b.depth >= 24 ? 13.5 : 10.6)
+    // Allow the whole capsule to leave the vestibule before it turns around
+    // the acoustic screen, even in the short second-office lecture room.
+    const length = Math.min(b.depth - Math.max(4.25, level ? 0 : portalDepth(b) + .94), b.depth >= 24 ? 13.5 : 10.6)
     const stepped = level === 0 || (b.buildingId === 'fulin_hall' && level === 1)
     lectureHall(x, width, length, stepped)
     const end = back + length

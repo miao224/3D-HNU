@@ -8,9 +8,9 @@ import { createPhysicsWorld } from '../physics'
 import { BlastRules } from '../gameplay/BlastRules'
 import { PropLayout, separated } from '../gameplay/PropLayout'
 import { CampusLoader } from './CampusLoader'
-import { localPoint, stairPlan, worldPoint, type Building } from './InteriorCatalog'
+import { localPoint, stairPlan, worldPoint } from './InteriorCatalog'
 import { MAX_INTERIOR_INSTANCES } from './InteriorMeshes'
-import type { Vec3 } from '../types/world'
+import type { InteriorZoneStatus, Vec3 } from '../types/world'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -55,7 +55,7 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     await loader.loadInitialChunks(() => {})
     expect(error).not.toHaveBeenCalled()
     expect(imageSizes.length).toBeGreaterThan(0)
-    expect(Math.min(...imageSizes)).toBeGreaterThanOrEqual(0)
+    expect(Math.min(...imageSizes)).toBeGreaterThan(0)
 
     const surfaces = loader.getColliderMeshes()
     registerCampus(loader)
@@ -64,6 +64,12 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     // HD fence spans, facility uprights, monument guards and interiors
     const extraSolids = loader.getExtraSolidColliders()
     expect(extraSolids.length).toBeLessThanOrEqual(160)
+    expect(extraSolids.filter(box => box.tag === 'chain-link')).toHaveLength(98)
+    expect(extraSolids.filter(box => box.id.startsWith('fence/bridge/'))).toHaveLength(9)
+    expect((scene.getObjectByName('Court hoops · frame, rim and net') as InstancedMesh).count).toBe(12)
+    expect((scene.getObjectByName('Football goals · tubular frame and cord') as InstancedMesh).count).toBe(2)
+    const rescue = vi.fn()
+    bus.on('physics:void-rescue', rescue)
 
     const identity = new Matrix4()
     let triangles = 0
@@ -90,7 +96,8 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
       return y + .35 - hit!.timeOfImpact
     }
 
-    for (const { id, position: [x, y, z] } of loader.getLandmarks()) {
+    expect(loader.getLandmarks()).toHaveLength(32)
+    for (const { id, position: [x, y, z], lookAt } of loader.getLandmarks()) {
       const floor = ground(x, y, z)
       expect(Math.abs(y - floor), id).toBeLessThan(.25)
       // Modern entrances expose a 3.6 m doorway. Terrain landmarks may
@@ -106,6 +113,16 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
         expect(Math.hypot(state.position[0] - x, state.position[2] - z), id).toBeLessThan(.08)
       }
       expect(physics.raycast([x, y + .5, z], [0, -1, 0], 1)?.entityId, id).toMatch(/^campus\//)
+      input.yaw = Math.atan2(x - lookAt[0], z - lookAt[2])
+      input.forward = 1
+      let advance = 0
+      for (let i = 0; i < 50; i++) {
+        const { position: [u, , v] } = physics.stepPlayer(input, 1 / 60)
+        physics.step(1 / 60)
+        advance = (x - u) * Math.sin(input.yaw) + (z - v) * Math.cos(input.yaw)
+        if (advance >= 2) break
+      }
+      expect(advance, id).toBeGreaterThanOrEqual(2)
     }
 
     const targets = loader.getDestructibles()
@@ -172,28 +189,16 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     loader.setTreeVisible(destructibleTrees[0].id, false)
     loader.restoreAllTreesVisual()
 
-    // Verify curated non-destructive interiors (10-14 buildings, <=180 instances, cap<=2, ZERO facades hidden!)
+    // All 18 modern portals must actually have loaded in their owning chunks.
     const zones = loader.getInteriorZones()
     const manifest = JSON.parse(readFileSync('public/assets/campus/manifest.json', 'utf8'))
-    expect(zones.length).toBeGreaterThanOrEqual(10)
-    expect(zones.length).toBeGreaterThanOrEqual(10)
+    expect(zones).toHaveLength(18)
+    expect(zones.map(b => b.id).sort()).toEqual(loader.getLandmarks().flatMap(l => l.interiorId ?? []).sort())
     expect(manifest.interiors).toHaveLength(18)
     loader.setQuality('medium')
-    const walk = (b: Building, from: Vec3, endZ: number) => {
-      physics.teleportPlayer(from)
-      const input = { forward: 0, right: 0, yaw: b.entranceYaw, jump: false, sprint: false }
-      let feet = from
-      for (let frame = 0; frame < 210; frame++) {
-        if (frame === 15) input.forward = 1
-        feet = physics.stepPlayer(input, 1 / 60).position
-        physics.step(1 / 60)
-        if (localPoint(b, feet)[2] <= endZ) break
-      }
-      expect(Number.isFinite(localPoint(b, feet)[2]), b.id).toBe(true)
-      return feet
-    }
-
-    for (const b of zones.slice(0, 12)) {
+    const indoor: (InteriorZoneStatus | null)[] = []
+    bus.on('world:interior-zone', zone => indoor.push(zone))
+    for (const b of zones) {
       loader.follow(b.entrancePosition)
       loader.setPlayerPositionForStreaming(b.entrancePosition)
       loader.update(0)
@@ -206,30 +211,49 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
         if (obj instanceof InstancedMesh) totalInstances += obj.count
       })
       expect(totalInstances, b.id + ' instances').toBeLessThanOrEqual(MAX_INTERIOR_INSTANCES)
-      // Verify nearby real DigitalHNU building facades stay 100% visible (NEVER hidden by interiors!)
-      const campusRoot = scene.getObjectByName('Campus')!
-      campusRoot.traverse(obj => {
-        if (!obj.name.startsWith('B_')) return
-        const pos = obj.position
-        if (Math.hypot(pos.x - b.entrancePosition[0], pos.z - b.entrancePosition[2]) < 180) {
-          // Presentation culling is expected for distant repeated systems.
-        }
-      })
-      const from = worldPoint(b, b.offset, 0, b.depth / 2 + b.approach.run + 1.5)
+      // Exercise the joined outdoor and indoor collision worlds in one trip.
+      // Re-teleporting at each landing would mask a blocked turn or vestibule.
+      const front = b.depth / 2
+      const from = worldPoint(b, b.offset, 0, front + 1.62)
       const hit = physics.raycast([from[0], from[1] + 1.5, from[2]], [0, -1, 0], 6)
       expect(hit, b.id).toBeTruthy()
       from[1] = hit!.point[1] + .03
-      const inside = walk(b, from, b.depth / 2 - 2)
-      expect(loader.getInteriorAt(inside)?.id ?? b.id, b.id).toBe(b.id)
-      expect(Number.isFinite(inside[1]), b.id).toBe(true)
-      const stair = stairPlan(b)
+      const { x, start, end, well } = stairPlan(b)
+      const back = end - .87, base = start + .86, side = well.x1 - 1.04
+      const route: Vec3[] = [[b.offset, 0, front - .88], [x, 0, front - .88]]
       for (let level = 1; level < b.floors; level++) {
-        const bottom = worldPoint(b, stair.x, (level - 1) * b.floorHeight + .03, stair.start + .8)
-        const top = walk(b, bottom, stair.end - .8)
-        expect(top[1], b.id + ' floor ' + (level + 1)).toBeCloseTo(b.center[1] + level * b.floorHeight + .03, 1)
+        const y = level * b.floorHeight
+        route.push([x, y, back])
+        if (level + 1 < b.floors) route.push([side, y, back], [side, y, base], [x, y, base])
       }
+      for (let level = b.floors - 2; level >= 0; level--) {
+        const y = level * b.floorHeight
+        route.push([x, y, base])
+        if (level) route.push([side, y, base], [side, y, back], [x, y, back])
+      }
+      route.push([x, 0, front - .88], [b.offset, 0, front - .88],
+        [b.offset, from[1] - b.center[1] - .03, front + 1.62])
+      indoor.length = 0
+      physics.teleportPlayer(from)
+      let feet = from
+      for (const [tx, ty, tz] of route) {
+        let reached = false
+        for (let frame = 0; frame < 440; frame++) {
+          const [u, h, v] = localPoint(b, feet)
+          if (Math.hypot(tx - u, tz - v) < .11 && Math.abs(h - .03 - ty) < .11) { reached = true; break }
+          feet = physics.stepPlayer({ forward: (v - tz) * 1.65, right: (tx - u) * 1.65,
+            yaw: b.entranceYaw, sprint: false, jump: false }, 1 / 60).position
+          physics.step(1 / 60)
+          loader.setPlayerPositionForStreaming(feet)
+          loader.update(0)
+        }
+        expect(reached, [b.id, tx, ty, tz].join('/')).toBe(true)
+      }
+      expect(new Set(indoor.filter(z => z?.buildingId === b.id).map(z => z?.floor)).size, b.id).toBe(b.floors)
+      expect(indoor.at(-1), b.id).toBeNull()
+      expect(physics.getColliderStats().triangles).toBeLessThanOrEqual(55_000)
     }
-
+    expect(rescue).not.toHaveBeenCalled()
     loader.setPlayerPositionForStreaming([1500, 0, 0])
     loader.update(0)
     expect(loader.getExtraSolidColliders().some(box => box.tag?.startsWith('interior-'))).toBe(false)

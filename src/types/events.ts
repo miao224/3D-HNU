@@ -24,6 +24,7 @@ export interface AppEventMap {
   'world:teleport': LandmarkId
   /** Local indoor HUD state. Clear on exit, unload or teardown. */
   'world:interior-zone': InteriorZoneStatus | null
+  'world:chunks-complete': void
   /** Incremental collider changes after the initial getColliderMeshes() pass. */
   'world:collider-added': { id: string; mesh: Mesh }
   'world:solid-added': SolidBox

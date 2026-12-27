@@ -1,4 +1,5 @@
 import { Group, type Scene } from 'three'
+import type { Vec3 } from '../types/world'
 import { disposeTree } from './geometry'
 import type { PropLayout } from './PropLayout'
 import { propModel } from './PropModels'
@@ -51,7 +52,13 @@ export class RoundProps {
 
   /** Detach distant copies entirely so Three skips transforms and draw calls.
    * Never cull the logical placements used to validate another peer's scan. */
-  update(): void {
+  update(viewer?: Vec3): void {
+    if (viewer) {
+      for (const instance of this.root.children) {
+        const p = instance.position
+        instance.visible = (viewer[0] - p.x) ** 2 + (viewer[2] - p.z) ** 2 < 105 ** 2
+      }
+    }
     if (!this.isActive) return
     for (const [zone, copies] of this.indoor) {
       const active = this.isActive(zone)
@@ -76,5 +83,6 @@ export class RoundProps {
 function attachCopy(instance: Group, template: Group) {
   instance.clear()
   for (const child of template.children) instance.add(child.clone(true))
+  instance.traverse(child => { child.castShadow = false })
   instance.userData.fallback = template.userData.fallback
 }

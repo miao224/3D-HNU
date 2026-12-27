@@ -25,7 +25,12 @@ export async function decode(path) {
   const json = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12)))
   assert(json.extensionsRequired?.includes('EXT_meshopt_compression'))
   assert(json.buffers.every(b => !b.uri))
-  assert((json.images ?? []).every(i => !i.uri && i.bufferView != null))
+  for (const image of json.images ?? []) {
+    assert(!image.uri && image.bufferView != null)
+    const view = json.bufferViews[image.bufferView]
+    assert(view.byteLength > 0 && (view.byteOffset ?? 0) + view.byteLength <= json.buffers[view.buffer].byteLength,
+      path + ' invalid embedded image ' + image.name)
+  }
   const { scene } = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.length), '')
   scene.updateMatrixWorld(true)
   const meshes = []

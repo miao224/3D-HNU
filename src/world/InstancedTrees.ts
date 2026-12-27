@@ -24,6 +24,39 @@ const SPECIES_PALETTE: Record<string, { bark: number; base: number; top: number 
   willow:    { bark: 0x6b5139, base: 0x2f7a49, top: 0x66bd6a },
 }
 
+/** Tapered hanging branches baked once into the shared willow prototype.
+ * They use the same instance matrix, shadow and destruction slot as the trunk. */
+function addWillowFronds(geo: BufferGeometry): void {
+  const positions = Array.from(geo.getAttribute('position').array)
+  const colors = Array.from(geo.getAttribute('color').array)
+  const triangles = Array.from(geo.index!.array)
+  const tint = new Color()
+  for (let i = 0; i < 64; ++i) {
+    const angle = i * Math.PI / 32 + .037 * Math.sin(i * 2.1)
+    const x = Math.cos(angle), z = Math.sin(angle)
+    const length = 4.45 + Math.sin(i * 1.7) * .75 + Math.cos(i * .65) * .56
+    const reach = 2.92 + .37 * Math.sin(3 * angle) + .18 * Math.cos(i * 1.9)
+    const sway = .27 * Math.cos(i * 4.7)
+    for (let step = 0; step <= 6; ++step) {
+      const t = step / 6
+      const y = 7.1 - length * t
+      const r = 1.32 + (reach - 1.32) * (1 - (1 - t) ** 4) + .17 * Math.sin(4 * t)
+      const w = (.155 + .032 * Math.cos(i * 2)) * (1 - .98 * t)
+      const offset = sway * t + .055 * Math.sin(i + 7 * t)
+      const index = positions.length / 3
+      tint.setHex(i % 3 === 0 ? 0x83cb53 : 0x57af50).multiplyScalar(.85 + .21 * Math.sin(i * .87) + .28 * t)
+      for (const s of [offset - w, offset + w]) {
+        positions.push(x * r - z * s, y, z * r + x * s)
+        colors.push(tint.r, tint.g, tint.b)
+      }
+      if (step) triangles.push(index - 2, index - 1, index, index, index - 1, index + 1)
+    }
+  }
+  geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  geo.setIndex(triangles)
+}
+
 /**
  * Safely dequantize Meshopt/KHR_mesh_quantization Int16/Uint16 interleaved vertex buffers
  * into clean Float32 world-scale metre geometry, and paint rich bark-vs-canopy vertex colors.
@@ -78,6 +111,7 @@ function dequantizeTreeGeometry(node: Mesh, protoId: string, trunkHeight: number
   geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
   if (src.index) {
     geo.setIndex(src.index.clone())
+    if (protoId === 'willow') addWillowFronds(geo)
   }
   geo.computeVertexNormals()
   geo.computeBoundingBox()

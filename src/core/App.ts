@@ -17,11 +17,10 @@ import { createUI } from '../ui'
 import { createWorldSystem } from '../world'
 import type { AvatarPoseState, EmoteId, LifeState, PlayerProfile } from '../types/avatar'
 import type { ControlFrame } from '../types/controls'
-import type { IEventBus } from '../types/events'
 import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
-import type { IUI, UISettings, UIState } from '../types/ui'
-import type { IWorldSystem, LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
+import type { UISettings, UIState } from '../types/ui'
+import type { LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
 
 export function landmarkHeading(position: Vec3, lookAt: Vec3): { yaw: number; pitch: number } {
   const dx = position[0] - lookAt[0]
@@ -45,8 +44,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   const gameplay = createGameplaySystem(bus)
   const sound = createSoundEngine(bus)
   const network = createNetworkManager(bus)
-  const makeUI: (events: IEventBus, ready?: IWorldSystem['getChunkColliderReady']) => IUI = createUI
-  const ui = makeUI(bus, world.getChunkColliderReady?.bind(world))
+  const ui = createUI(bus, world.getChunkColliderReady?.bind(world))
   const listeners = new AbortController()
   const profile: PlayerProfile = { peerId: 'local', nickname: '湖大学子', presetId: 'hnu-sakura' }
   const settings: UISettings = {
@@ -63,7 +61,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   let lastMode: GameplayState['mode'] = 'free-roam'
   let lifeState: LifeState = 'alive'
   let spawn: LandmarkInfo | undefined
-  let arriving: ReturnType<typeof landmarkHeading> | undefined
+  let arriving: (ReturnType<typeof landmarkHeading> & { manual: boolean }) | undefined
   let sampling: ControlFrame | undefined
   let arena: ReturnType<typeof activeHuntArena>
 
@@ -138,19 +136,37 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     return view
   }
 
+  let lastPolicy = '', lastBuffs = ''
+  function syncGameplayHud(force = false) {
+    const policy = gameplay.getTeleportPolicy()
+    const buffs = gameplay.getActiveBuffs()
+    // The UI interpolates the seconds between changes. Avoid rebuilding the
+    // map and restarting all countdown timers on every animation frame.
+    const key = [policy.allowed, policy.reason, policy.cooldownTotalSec, Math.ceil(policy.cooldownRemainingSec)].join('/')
+    const buffKey = buffs.map(b => b.id + '/' + Math.ceil(b.remainingSec)).join('|')
+    if (force || key !== lastPolicy) ui.setTeleportPolicy(policy)
+    if (force || buffKey !== lastBuffs) ui.setActiveBuffs(buffs)
+    lastPolicy = key
+    lastBuffs = buffKey
+  }
+
   function permitsTravel(landmark: LandmarkInfo, at = landmark.position) {
-    if (lifeState === 'ghost' || arenaAllowsLandmark(arena, landmark, at)) return true
-    bus.emit('ui:toast', { level: 'warning', text: '只能传送到当前躲猫猫活动圈内的可用地标' })
+    const policy = gameplay.getTeleportPolicy(at)
+    const inside = lifeState === 'ghost' || arenaAllowsLandmark(arena, landmark, at)
+    if (inside && policy.allowed) return true
+    const text = !inside ? '只能传送到当前躲猫猫活动圈内的可用地标'
+      : policy.reason ?? '传送冷却中 · ' + Math.ceil(policy.cooldownRemainingSec) + ' 秒'
+    bus.emit('ui:toast', { level: 'warning', text })
     return false
   }
 
-  function teleport(landmark: LandmarkInfo) {
-    if (!permitsTravel(landmark)) return
+  function teleport(landmark: LandmarkInfo, manual = true) {
+    if (manual && !permitsTravel(landmark)) return
     physics.teleportPlayer(landmark.position, feet => {
       // An arena or role can change while another region loads. Recheck the
       // final coordinates before changing either the motor or the map heading.
-      if (!permitsTravel(landmark, feet)) return false
-      arriving = landmarkHeading(feet, landmark.lookAt)
+      if (manual && !permitsTravel(landmark, feet)) return false
+      arriving = { ...landmarkHeading(feet, landmark.lookAt), manual }
       controls.setLook(arriving.yaw, arriving.pitch)
       localFacing(bus).yaw = arriving.yaw
       return true
@@ -160,8 +176,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   function onArrival(feet: Vec3) {
     position = feet
     if (!arriving) return
-    let { yaw, pitch } = arriving
+    let { yaw, pitch, manual } = arriving
     arriving = undefined
+    if (manual) {
+      gameplay.consumeTeleportCooldown(feet)
+      syncGameplayHud()
+    }
     world.setPlayerPositionForStreaming?.(feet)
     if (lastMode === 'demolition') {
       const view = guideDemolition(gameplay.getState())
@@ -271,6 +291,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   bus.on('gameplay:state', state => {
     arena = activeHuntArena(world, state)
     lifeState = state.localLifeState ?? 'alive'
+    syncGameplayHud(state.mode !== lastMode)
     if (state.mode !== lastMode && state.mode === 'demolition') guideDemolition(state)
     lastMode = state.mode
     publishState()
@@ -384,7 +405,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     minimap: world.getMinimapConfig?.() ?? null,
     hideSeekArenas: world.getHideSeekArenas?.() ?? [],
   })
-  teleport(spawn)
+  teleport(spawn, false)
+  syncGameplayHud(true)
   if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').has('qa')) {
     ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
       engine, world, physics, gameplay, controls, avatar, bus,
@@ -398,6 +420,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     const input = controls.sample(dt)
     input.ghostMode = lifeState === 'ghost'
     input.downed = lifeState === 'downed'
+    Object.assign(input, gameplay.getMovementModifiers())
     sampling = input
     const player = physics.stepPlayer(input, dt)
     sampling = undefined
@@ -417,6 +440,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
     controls.updateCamera(pose, dt)
     gameplay.update(dt, pose, input)
+    syncGameplayHud()
     avatar.updateLocal(pose, dt)
     avatar.syncRemotePlayers(network.getRemotePlayers(), dt)
     physics.step(dt, gameplay.getDebrisMeshes())

@@ -258,7 +258,12 @@ export class Architecture {
       this.root.scale.y = .04 + .96 * (1 - (1 - t) ** 3) + .06 * Math.sin(Math.PI * t)
       this.root.position.y = this.spec.position[1] - (1 - this.root.scale.y) * this.spec.size[1] / 2
     }
-    this.bar.visible = this.root.position.distanceToSquared(camera.position) < 45 ** 2
+    const distance = this.root.position.distanceToSquared(camera.position)
+    // Keep the whole 120 m RPG range visible. Health bars and shadows
+    // have much shorter useful ranges than the intact architecture.
+    this.building.visible = distance < 185 ** 2
+    this.building.castShadow = distance < 65 ** 2
+    this.bar.visible = distance < 45 ** 2
     if (this.bar.visible) this.bar.quaternion.copy(camera.quaternion)
   }
 

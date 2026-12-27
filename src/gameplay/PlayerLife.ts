@@ -7,7 +7,7 @@ type Zone = Parameters<NonNullable<ISoundEngine['setBgmZone']>>[0]
 
 export function musicZone(ctx: GameplayContext, at: Vec3 | undefined, life: LifeState, action: boolean): Zone {
   const interior = at && ctx.world.getInteriorAt?.(at)
-  if (at && (ctx.world.isInsideDongfanghongBgmQuietZone?.(at) ?? Math.hypot(at[0], at[2]) <= 25)) {
+  if (at && (Math.hypot(at[0], at[2]) <= 55 || ctx.world.isInsideDongfanghongBgmQuietZone?.(at))) {
     return 'quiet-dongfanghong'
   }
   if (life === 'ghost') return 'ghost'

@@ -1,22 +1,5 @@
-import type { HideSeekState } from '../types/gameplay'
-
-/** Public round statistics only. Never put a pose, prop or location here. */
-export interface HuntStanding {
-  peerId: string
-  nickname: string
-  team: 'hider' | 'seeker'
-  caught: boolean
-  sightSeconds: number
-  kiteScore: number
-  kiteRate: number
-  catches: number
-}
-
-/** Additive fields on the existing host snapshot. V3 rounds omit both. */
-export interface HuntRound extends HideSeekState {
-  seekerId?: string
-  leaderboard?: HuntStanding[]
-}
+import type { HuntStanding } from '../types/gameplay'
+export type { HuntStanding, HideSeekState as HuntRound } from '../types/gameplay'
 
 export function seekerCount(total: number): number {
   if (total < 5) return 1

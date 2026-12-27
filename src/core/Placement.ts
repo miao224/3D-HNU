@@ -1,5 +1,6 @@
 import { shoulderOffset } from '../avatar/CameraRig'
 import { resolveHideSeekArenas } from '../gameplay/ArenaBoundary'
+import { canLandInArena } from '../gameplay/HideAndSeekMode'
 import type { CameraMode } from '../types/avatar'
 import type { BuildingDamageState, GameplayState } from '../types/gameplay'
 import type { RemotePlayerState } from '../types/network'
@@ -15,12 +16,9 @@ export function activeHuntArena(world: Pick<IWorldSystem, 'getHideSeekArenas'>, 
   return arenas.find(a => a.id === hunt.arenaId) ?? arenas[0]
 }
 
-/** Check both the manifest permit list and the actual landing. The old arena
- * lists include a few distant landmarks beyond the six-metre warning band. */
+/** Historical hand-edited lists both omit new pins and include distant ones. */
 export function arenaAllowsLandmark(arena: HideSeekArenaSpec | undefined, landmark: LandmarkInfo, at = landmark.position) {
-  if (!arena || arena.id === 'full-campus') return true
-  return arena.landmarkIds.includes(landmark.id) &&
-    Math.hypot(at[0] - arena.center[0], at[2] - arena.center[2]) <= arena.radius - 6
+  return canLandInArena(landmark.position, arena) && canLandInArena(at, arena)
 }
 
 /** Keep the host's exact arrival point. Only move a joining guest who would

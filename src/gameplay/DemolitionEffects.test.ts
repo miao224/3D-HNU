@@ -34,6 +34,7 @@ describe('campus demolition effects', () => {
       expect(f.scene.getObjectByName('destructible-tree-sacred')).toBeUndefined()
       f.act(rpg)
       f.advance(.13)
+      expect(f.sound.playCue.mock.calls.filter(([cue]) => cue === 'rpg-fire')).toHaveLength(1)
       expect(f.scene.getObjectByName('hairline-cracks')?.visible).toBe(true)
       const spray = f.scene.getObjectByName('wall-shatter')!.getObjectByName('tumbling-shards') as InstancedMesh
       expect(spray.count).toBe(expected)

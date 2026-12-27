@@ -17,6 +17,7 @@ import { isInsideDongfanghongBgmQuietZone } from './CampusGround'
 import { InstancedTrees } from './InstancedTrees'
 import { generateCampusTrees } from './Trees'
 import { FenceMeshes } from './FenceMeshes'
+import { campusFacilities } from './CampusFacilities'
 
 export { FALLBACK_MANIFEST, validateManifest }
 
@@ -29,6 +30,7 @@ export class CampusLoader {
   private readonly colliders = new CampusColliders()
   private readonly catalog = new InteriorCatalog()
   private readonly interiors: InteriorStreamer
+  private readonly activeRoom = (id: string) => this.interiors.isActive(id)
   private readonly instancedTrees = new InstancedTrees()
   private fenceMeshes?: FenceMeshes
   private manifest?: CampusChunkManifest
@@ -36,9 +38,9 @@ export class CampusLoader {
   private loading?: Promise<void>
   private ready = false
   private tier: QualityTier = 'medium'
-  private interiorZones: ReturnType<InteriorCatalog['build']> = []
   private interiorRuntime: ReturnType<InteriorCatalog['build']> = []
   private trees: DestructibleTreeSpec[] = []
+  private readonly hiddenTrees = new Set<string>()
 
   constructor(private readonly bus: IEventBus) {
     this.root.name = 'Campus'
@@ -83,27 +85,19 @@ export class CampusLoader {
   getInteriorZones() { return this.interiorRuntime.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
   isInteriorActive(id: string): boolean { return this.interiors.isActive(id) }
   getInteriorAt(pos: Vec3): InteriorZoneSpec | null {
-    try {
-      const active = this.interiors.getInteriorAt(pos)
-      if (active) return active
-    } catch {
-      // Manifest portal records are intentionally richer than the legacy runtime shape.
-    }
-    const direct = this.interiorZones.find(zone => {
-      const b = (zone as any).bounds
-      return b && pos[0] >= b.min[0] && pos[0] <= b.max[0] && pos[2] >= b.min[2] && pos[2] <= b.max[2]
-    })
-    if (direct) return direct
-    const nearest = this.interiorRuntime.find(zone => {
-      const c = (zone as any).center
-      return c && Math.hypot(pos[0] - c[0], pos[2] - c[2]) < Math.max((zone as any).width, (zone as any).depth) / 2
-    })
-    return nearest ?? null
+    return this.interiors.getInteriorAt(pos)
   }
   setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
-  setTreeVisible(treeId: string, visible: boolean): void { this.instancedTrees.setTreeVisible(treeId, visible) }
-  restoreAllTreesVisual(): void { this.instancedTrees.restoreAllTreesVisual() }
+  setTreeVisible(treeId: string, visible: boolean): void {
+    if (visible) this.hiddenTrees.delete(treeId)
+    else this.hiddenTrees.add(treeId)
+    this.instancedTrees.setTreeVisible(treeId, visible)
+  }
+  restoreAllTreesVisual(): void {
+    this.hiddenTrees.clear()
+    this.instancedTrees.restoreAllTreesVisual()
+  }
   getSurfaceAt(pos: Vec3): SurfaceMaterial {
     return this.colliders.ground.surfaceAt(pos, this.getInteriorAt(pos))
   }
@@ -135,6 +129,7 @@ export class CampusLoader {
   update(evening: number, dt = 0, fogFar?: number): void {
     this.presentation.update(evening, dt, fogFar)
     this.interiors.update()
+    this.presentation.clearance.update(this.interiorRuntime, this.activeRoom)
   }
 
   dispose(): void {
@@ -149,7 +144,7 @@ export class CampusLoader {
     disposeTree(this.root)
     this.manifest = undefined
     this.trees = []
-    this.interiorZones = []
+    this.hiddenTrees.clear()
   }
 
   private async stream(progress: LoadProgress): Promise<void> {
@@ -162,6 +157,7 @@ export class CampusLoader {
       const manifest = validateManifest(await response.json())
       if (signal.aborted) return
       this.manifest = manifest
+      this.trees = manifest.trees?.slice() ?? []
       this.installFences()
     } catch (error) {
       if (signal.aborted) return
@@ -192,16 +188,10 @@ export class CampusLoader {
     if (failed.size === chunks.length) this.installFallback()
     else if (failed.size) this.patchMissingAreas(failed)
     this.presentation.setQuality(this.tier)
-    this.interiorZones = this.manifest?.interiors?.length
-      ? this.manifest.interiors as ReturnType<InteriorCatalog['build']>
-      : this.catalog.build(this.colliders.ground)
-    this.interiorRuntime = this.catalog.build(this.colliders.ground)
-    this.interiors.register(this.interiorRuntime)
     this.interiors.setQuality(this.tier)
 
     // Load real DigitalHNU instanced trees from manifest (4 InstancedMesh draw calls)
     if (this.manifest?.trees?.length) {
-      this.trees = this.manifest.trees.slice()
       progress(.95, '载入校园香樟林')
       await this.instancedTrees.load(
         this.gltf,
@@ -212,10 +202,12 @@ export class CampusLoader {
       )
       if (signal.aborted) return
       this.instancedTrees.setQuality(this.tier)
+      for (const id of this.hiddenTrees) this.instancedTrees.setTreeVisible(id, false)
     } else {
       this.trees = generateCampusTrees(this.colliders.ground)
     }
     progress(1, failed.size ? '备用场景就绪' : '校园就绪')
+    this.bus.emit('world:chunks-complete')
   }
 
   private async load(entry: CampusChunkEntry, report: (fraction: number) => void): Promise<void> {
@@ -251,9 +243,9 @@ export class CampusLoader {
 
   private attach(id: string, scene: Group, collision: Object3D = scene): void {
     scene.name = 'Campus/' + id
-    this.root.add(scene)
     scene.userData.interiorZones = this.manifest?.interiors?.filter(zone => zone.chunkId === id) ?? []
     const replaced = this.catalog.inspect(scene)
+    this.root.add(scene)
     if (scene.userData.interiorZones.length) this.root.userData.interiorZones = [
       ...(this.root.userData.interiorZones ?? []), ...scene.userData.interiorZones]
 
@@ -261,17 +253,20 @@ export class CampusLoader {
     const start = this.colliders.meshes.length
     const firstSolid = this.colliders.barriers.solids.length
     this.colliders.add(collision, id, replaced)
-    if (this.ready) {
-      for (const solid of this.colliders.barriers.solids.slice(firstSolid)) {
-        this.bus.emit('world:solid-added', solid)
-      }
-      for (const mesh of this.getColliderMeshes().slice(start)) {
-        this.bus.emit('world:collider-added', { id: mesh.name, mesh })
-      }
+    this.interiorRuntime = this.catalog.build(this.colliders.ground)
+    this.interiors.register(this.interiorRuntime)
+    // A plaza spawn may already be live while the next region streams.
+    // Delivery and the initial snapshot are deduplicated by WorldPhysics.
+    for (const solid of this.colliders.barriers.solids.slice(firstSolid)) {
+      this.bus.emit('world:solid-added', solid)
+    }
+    for (const mesh of this.colliders.meshes.slice(start)) {
+      this.bus.emit('world:collider-added', { id: mesh.name, mesh })
     }
   }
 
   private installFences(): void {
+    if (this.manifest?.facilityColliders?.length) this.root.add(campusFacilities(this.manifest.facilityColliders))
     if (!this.manifest?.fenceSegments) return
     this.fenceMeshes = new FenceMeshes(this.manifest.fenceSegments)
     for (const chunk of this.manifest.chunks) {
@@ -282,6 +277,7 @@ export class CampusLoader {
 
   private installFallback(): void {
     this.manifest = structuredClone(FALLBACK_MANIFEST)
+    this.trees = []
     this.installFences()
     const spawn = this.manifest.landmarks[0]
     this.attach(spawn.chunkId, fallbackPlaza(spawn.position, spawn.lookAt, true))

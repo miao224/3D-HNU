@@ -61,6 +61,32 @@ interface ActiveDebris {
   age: number
 }
 
+/** Rapier writes its slot transforms after gameplay.update, before the
+ * scene matrix pass. Batch there so contacts and visuals share one frame. */
+class DebrisBatch extends InstancedMesh<RoundedBoxGeometry, MeshLambertMaterial> {
+  constructor(geometry: RoundedBoxGeometry, capacity: number, private readonly slots: ActiveDebris[]) {
+    super(geometry, new MeshLambertMaterial(), capacity)
+    this.name = 'architectural-debris'
+    this.frustumCulled = false
+    this.receiveShadow = true
+    this.count = 0
+  }
+
+  override updateMatrixWorld(force?: boolean) {
+    this.count = 0
+    for (const { mesh, part } of this.slots) {
+      mesh.updateMatrixWorld(force)
+      if (!mesh.visible) continue
+      this.setMatrixAt(this.count, mesh.matrixWorld)
+      this.setColorAt(this.count++, this.material.color.set(part.color))
+    }
+    this.material.color.set(0xffffff)
+    this.instanceMatrix.needsUpdate = true
+    if (this.instanceColor) this.instanceColor.needsUpdate = true
+    super.updateMatrixWorld(force)
+  }
+}
+
 /**
  * Strictly bounded visual debris pool (max 64 desktop / 36 mobile).
  * Reuses SafeShard meshes and resets Rapier's slot table cleanly before overflow
@@ -74,7 +100,7 @@ export class DebrisPool {
   private readonly fragments = new Map<string, Fragment[]>()
   private readonly materials = new Map<number, MeshLambertMaterial>()
   private readonly geometry = new RoundedBoxGeometry(1, 1, 1, 1, .062)
-  private readonly root = new Group()
+  private readonly batch: DebrisBatch
 
   constructor(
     private readonly ctx: GameplayContext,
@@ -83,8 +109,8 @@ export class DebrisPool {
     maxMeshes = isMobileViewport() ? MOBILE_DEBRIS_CAP : DESKTOP_DEBRIS_CAP,
   ) {
     this.capacity = Math.max(1, maxMeshes)
-    this.root.name = 'architectural-debris'
-    ctx.scene.add(this.root)
+    this.batch = new DebrisBatch(this.geometry, this.capacity, this.active)
+    ctx.scene.add(this.batch)
     for (const spec of specs) {
       const parts = prefracture(spec).filter(part => !rules.zone(part.position, Math.hypot(...part.size) / 2))
       for (const part of parts) this.materialFor(part.color)
@@ -136,7 +162,6 @@ export class DebrisPool {
       mesh.quaternion.identity()
       mesh.scale.set(...part.size)
       mesh.visible = true
-      this.root.add(mesh)
       this.meshes.push(mesh)
       this.active.push({ mesh, part, age: 0 })
 
@@ -173,14 +198,16 @@ export class DebrisPool {
       mesh.visible = false
       mesh.removeFromParent()
     }
-    this.root.clear()
+    this.batch.count = 0
     this.active.length = 0
     this.meshes.length = 0
   }
 
   dispose(): void {
     this.clear()
-    this.root.removeFromParent()
+    this.batch.removeFromParent()
+    this.batch.material.dispose()
+    this.batch.dispose()
     for (const material of this.materials.values()) material.dispose()
     this.geometry.dispose()
     this.fragments.clear()

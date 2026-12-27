@@ -28,7 +28,7 @@ const effects = {
   'shotgun-blast': [
     ['noise', 5200, 360, .23, .8], ['sine', 180, 34, .42, .52], ['noise', 2500, 180, .31, .42, .025],
   ],
-  'shotgun-pump': [['noise', 1700, 390, .16, .32], ['triangle', 420, 940, .15, .12, .055]],
+  'shotgun-pump': [['noise', 1700, 390, .16, .32, .32], ['triangle', 420, 940, .15, .12, .375]],
   'pellet-impact': [['noise', 3400, 850, .12, .2], ['triangle', 2100, 1600, .08, .1]],
   'pellet-impact-hider': [['sine', 720, 1440, .13, .16], ['triangle', 1800, 2600, .24, .1, .04]],
   'kite-score-tick': [['sine', 920, 1420, .09, .1], ['triangle', 2100, 2800, .12, .06, .025]],

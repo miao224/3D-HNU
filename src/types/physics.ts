@@ -12,6 +12,8 @@ export interface MoveInput {
   pitch?: number
   ghostMode?: boolean
   downed?: boolean
+  speedMultiplier?: number
+  jumpMultiplier?: number
 }
 
 export interface PlayerPhysicsState {
@@ -52,7 +54,9 @@ export interface IPhysicsWorld {
   removeStaticBody(id: string): void
   /** Integrate the character once. The rigid-body world advances separately in step(). */
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState
-  teleportPlayer(pos: Vec3): void
+  teleportPlayer(pos: Vec3, beforeCommit?: (feet: Vec3) => boolean): void
+  /** Verify support, capsule headroom and a clear route out at the requested grade. */
+  findLanding?(position: Vec3): Vec3 | undefined
   applyPlayerImpulse?(impulse: Vec3): void
   setGhostMode?(enabled: boolean): void
   setDownedMode?(enabled: boolean): void

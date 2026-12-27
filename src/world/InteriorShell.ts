@@ -95,9 +95,10 @@ function vestibule(b: Building, p: Paint) {
     p.box(x + s * .44, 1.21, -.198, .71, .045, .018, brass)
     p.box(x + s * .825, height / 2, -.18, .068, height, .072, beam)
   }
-  p.box(0, height + .27, -.12, w + 1.96, .54, .38, beam)
-  p.box(0, height + .034, -.122, w, .062, .406, light, 'glow')
-  p.label(b.portal?.label ?? b.name + ' · 可进入', 0, height + .284, .081, w + 1.69, .41)
+  // The exterior lintel projects 32 cm beyond the facade in the V4 GLBs.
+  p.box(0, height + .34, .094, w + 1.96, .68, .71, beam)
+  p.box(0, height + .034, .102, w, .062, .706, light, 'glow')
+  p.label(b.portal?.label ?? b.name + ' · 可进入', 0, height + .36, .461, w + 1.69, .525)
   p.label('出口   EXIT', -w / 2 - .51, 2.38, -.205, .71, .23, 'exit', Math.PI)
   const mat = Math.min(2.7, depth / 3.9)
   p.patch(0, .012, -mat / 2 - .08, w - .12, mat, accent)

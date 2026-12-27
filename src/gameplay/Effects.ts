@@ -134,40 +134,50 @@ export class Effects {
     })
   }
 
-  beam(start: Vec3, end: Vec3): void {
-    const a = new Vector3(...start)
-    const b = new Vector3(...end)
-    const length = Math.max(.001, a.distanceTo(b))
-    const group = new Group()
+  /** All pellets share two luminous beam passes and one batch of endpoint sparks. */
+  pelletTracers(start: Vec3, ends: Vec3[]): void {
+    if (!ends.length) return
+    const origin = new Vector3(...start), up = new Vector3(0, 1, 0)
+    const group = new Group(), part = new Object3D()
     group.name = 'scanner-beam'
-    group.position.copy(a).lerp(b, .5)
-    group.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), b.clone().sub(a).normalize())
-    for (const width of [.055, .016]) {
-      const beam = new Mesh(this.sharedBeamCylinder, ink(width > .02 ? 0x18dff7 : 0xd3ffff, width > .02 ? .4 : 1))
-      beam.scale.set(width, length, width)
-      group.add(beam)
+    const halo = new InstancedMesh(this.sharedBeamCylinder, ink(0xff8b28, .54), ends.length)
+    const core = new InstancedMesh(this.sharedBeamCylinder, ink(0xfff5bf), ends.length)
+    const dots = new InstancedMesh(this.sharedBeamSphere, ink(0xffdd7e), ends.length)
+    core.name = 'shotgun-pellet-tracers'
+    for (const [i, end] of ends.entries()) {
+      const b = new Vector3(...end)
+      const length = Math.max(.001, origin.distanceTo(b))
+      part.position.copy(b)
+      part.scale.setScalar(.55)
+      part.updateMatrix()
+      dots.setMatrixAt(i, part.matrix)
+      part.position.lerp(origin, .5)
+      part.quaternion.setFromUnitVectors(up, b.sub(origin).normalize())
+      for (const pass of [halo, core]) {
+        const width = pass === halo ? .016 : .0048
+        part.scale.set(width, length, width)
+        part.updateMatrix()
+        pass.setMatrixAt(i, part.matrix)
+      }
     }
-    const dot = new Mesh(this.sharedBeamSphere, ink(0x8effff))
-    dot.position.y = length / 2
-    group.add(dot)
-    this.animate(group, .18, t => group.scale.set(1 - t, 1, 1 - t))
+    group.add(halo, core, dots)
+    this.animate(group, .22, t => {
+      halo.material.opacity = .54 * (1 - t)
+      core.material.opacity = dots.material.opacity = 1 - t * t
+    })
   }
 
-  /** Pooled seeker shotgun presentation. Tracers reuse the scanner beam
-   * primitives so nine-pellet bursts never allocate an unbounded VFX trail. */
   shotgunMuzzle(position: Vec3, direction: Vec3): void {
     const flash = new Mesh(this.sharedStar, ink(0xfff6b0, .98))
     flash.name = 'shotgun-muzzle-flash'
     flash.position.set(...position)
     flash.lookAt(new Vector3(...position).add(new Vector3(...direction)))
     this.animate(flash, .12, t => {
-      flash.scale.setScalar((1 - t) * 1.35)
+      flash.scale.setScalar((1 - t) * .17)
       flash.material.opacity = (1 - t) ** 2
     })
-    this.burst(position, 'sparks', 1.1)
+    this.burst(position, 'sparks', .23)
   }
-
-  pelletTracer(start: Vec3, end: Vec3): void { this.beam(start, end) }
 
   shotgunImpact(position: Vec3, protectedSurface = false, hitHider = false): void {
     if (hitHider) {

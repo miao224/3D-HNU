@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  BoxGeometry, DirectionalLight, Fog, Group, HemisphereLight, InstancedMesh,
+  BoxGeometry, DirectionalLight, Fog, Group, HemisphereLight, InstancedBufferAttribute, InstancedMesh,
   Matrix4, Mesh, MeshStandardMaterial, Raycaster, Scene, ShaderMaterial, Texture, Vector3,
 } from 'three'
 import type { WebGLRenderer } from 'three'
@@ -43,7 +43,8 @@ describe('campus manifest', () => {
     expect(campus.interiors?.length).toBeGreaterThanOrEqual(10)
     expect(campus.interiors?.length).toBe(18)
     expect(campus.landmarks).toHaveLength(32)
-    expect(campus.fenceSegments).toHaveLength(98)
+    expect(campus.fenceSegments?.filter(f => f.kind === 'chain-link')).toHaveLength(98)
+    expect(campus.fenceSegments?.filter(f => f.kind === 'railing')).toHaveLength(9)
     expect(campus.facilityColliders?.length).toBeGreaterThanOrEqual(32)
     expect(campus.minimap).toEqual({
       url: 'assets/campus/minimap.webp',
@@ -133,6 +134,8 @@ describe('daylight, instanced trees, and wayfinding', () => {
     const root = new Group()
     const trees = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 3)
     trees.name = 'F_park_near_1'
+    trees.instanceColor = new InstancedBufferAttribute(
+      Uint8Array.of(21, 101, 51, 255, 23, 124, 67, 255, 45, 85, 26, 255), 4, true)
     const matrix = new Matrix4()
     for (const [i, x] of [0, 20, 980].entries()) trees.setMatrixAt(i, matrix.makeTranslation(x, 0, 0))
     root.add(trees)
@@ -145,11 +148,13 @@ describe('daylight, instanced trees, and wayfinding', () => {
     expect(trees.count).toBe(1)
     trees.getMatrixAt(0, matrix)
     expect(matrix.elements[12]).toBe(980)
+    expect(Array.from(trees.instanceColor.array.slice(0, 4))).toEqual([45, 85, 26, 255])
     presentation.follow([0, 0, 0])
     presentation.update(0, 0, 340)
     expect(trees.count).toBe(2)
     trees.getMatrixAt(0, matrix)
     expect(matrix.elements[12]).toBe(0)
+    expect(Array.from(trees.instanceColor.array.slice(0, 4))).toEqual([21, 101, 51, 255])
     presentation.dispose()
     disposeTree(root)
   })
@@ -230,8 +235,9 @@ describe('daylight, instanced trees, and wayfinding', () => {
   it('hides nearby beacons, fades them back in, and culls very distant ones', () => {
     const markers = new LandmarkMarkers()
     markers.setLandmarks(FALLBACK_MANIFEST.landmarks)
-    const beacon = markers.group.children[0]
-    const beam = beacon.children[0] as Mesh<never, ShaderMaterial>
+    expect(markers.group.children).toHaveLength(2)
+    const beacon = markers.group.children[0] as InstancedMesh
+    const brightness = () => beacon.geometry.attributes.intensity.getX(0)
     const move = (distance: number) => {
       markers.follow([distance, .024, 5])
       markers.update(0)
@@ -240,9 +246,9 @@ describe('daylight, instanced trees, and wayfinding', () => {
     expect(beacon.visible).toBe(false)
     move(13)
     expect(beacon.visible).toBe(true)
-    const faint = beam.material.uniforms.alpha.value
+    const faint = brightness()
     move(36)
-    expect(beam.material.uniforms.alpha.value).toBeGreaterThan(faint)
+    expect(brightness()).toBeGreaterThan(faint)
     move(250)
     expect(beacon.visible).toBe(false)
     markers.dispose()

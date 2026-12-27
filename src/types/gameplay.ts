@@ -2,6 +2,7 @@ import type { Mesh, PerspectiveCamera, Scene } from 'three'
 import type { AvatarPoseState, IAvatarSystem, LifeState } from './avatar'
 import type { ControlFrame } from './controls'
 import type { INetworkManager, RoomStateSnapshot } from './network'
+import type { PowerUpSnapshot } from './powerups'
 import type { IPhysicsWorld } from './physics'
 import type { HideSeekArenaId, IWorldSystem, Vec3 } from './world'
 
@@ -28,7 +29,21 @@ export interface BuildingDamageState {
 export type HideSeekPhase = 'lobby' | 'hiding' | 'seeking' | 'round-end'
 export type HideSeekRole = 'hider' | 'seeker' | 'spectator'
 
+/** Public round statistics only. Never put a pose, prop or location here. */
+export interface HuntStanding {
+  peerId: string
+  nickname: string
+  team: 'hider' | 'seeker'
+  caught: boolean
+  sightSeconds: number
+  kiteScore: number
+  kiteRate: number
+  catches: number
+}
+
 export interface HideSeekState {
+  seekerId?: string
+  leaderboard?: HuntStanding[]
   phase: HideSeekPhase
   /** Unsigned host-selected seed, present in the lobby and throughout the round. */
   layoutSeed?: number
@@ -107,6 +122,7 @@ export interface GameplayState {
   hideSeek: HideSeekState
   demolitionMatch?: DemolitionMatchState
   toppledTreeIds?: string[]
+  powerUps?: PowerUpSnapshot
   localLifeState?: LifeState
   localHp?: number
   localMaxHp?: number
@@ -159,6 +175,9 @@ export interface ISoundEngine {
   setVolume(volume: number): void
   setBgmVolume?(v: number): void
   setSfxVolume?(v: number): void
+  setMode?(mode: GameModeId, intense?: boolean): void
+  playModeStart?(mode: GameModeId): void
+  playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void
   updateListener(camera: PerspectiveCamera): void

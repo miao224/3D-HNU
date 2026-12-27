@@ -311,6 +311,7 @@ describe('Prop Hunt', () => {
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeUndefined()
     expect(f.controls).toEqual([false, true])
     for (let i = 0; i < 5; i++) {
+      if (i) f.advance(.78) // The shotgun must finish pumping after a successful hit.
       const bot = f.scene.getObjectByName(botId(i))!
       const base = campuses[0].position
       expect(bot.position.distanceTo(new Vector3(...base))).toBeLessThan(13)

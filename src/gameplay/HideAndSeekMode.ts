@@ -17,6 +17,7 @@ import { defaultProps } from './PropModels'
 import { nextLayoutSeed, PropLayout } from './PropLayout'
 import { RoundProps } from './RoundProps'
 import { cameraRay, eyeRay, scan } from './Scanner'
+import { SHOTGUN_COOLDOWN_SEC } from './Shotgun'
 import type { Aim } from './Scanner'
 import { botId, SoloPropBots } from './SoloPropBots'
 
@@ -136,6 +137,7 @@ export class HideAndSeekMode {
     private readonly bus: IEventBus,
     private readonly changed: () => void,
     scores?: Record<string, number>,
+    private readonly pumpRate: (id: string) => number = () => 1,
   ) {
     this.arenas = resolveHideSeekArenas(ctx.world)
     this.state = lobby(scores, DEFAULT_ARENA_ID)
@@ -157,6 +159,12 @@ export class HideAndSeekMode {
     return withLandmarks(this.arenas.find(a => a.id === id) ?? this.arenas[0], this.ctx.world.getLandmarks())
   }
 
+  /** Someone may start a hunt while only the plaza is resident. Rebuild
+   * the same seed once all outdoor lanes and indoor anchors are known. */
+  refreshLayout(): void {
+    if (this.state.layoutSeed !== undefined) this.setLayout(this.state.layoutSeed, true)
+  }
+
   private setLayout(seed: number, force = false): void {
     this.state.layoutSeed = seed
     const arena = this.activeArena
@@ -174,6 +182,8 @@ export class HideAndSeekMode {
 
   private get localId(): string { return this.ctx.network.getSession().localId }
   get lifeState() { return this.life.state }
+  get phase() { return this.state.phase }
+  get layoutSeed() { return this.state.layoutSeed }
   get endgame(): boolean { return this.state.phase === 'seeking' && this.state.timeLeft <= ENDGAME_WINDOW_SEC }
 
   private get playing(): boolean {
@@ -376,7 +386,7 @@ export class HideAndSeekMode {
     this.blindfold.hide()
     this.ctx.sound.play('round-start')
     if (this.getRole(this.localId) === 'seeker') {
-      this.hint(this.bots ? '找出片区内的 ' + this.bots.count + ' 件伪装道具 · 瞄准后按主动作扫描' : '开始搜寻！点击扫描 16 米内的可疑道具')
+      this.hint(this.bots ? '找出片区内的 ' + this.bots.count + ' 件伪装道具 · 瞄准后发射霰弹' : '开始搜寻！瞄准 16 米内的可疑道具发射霰弹')
     } else if (this.getRole(this.localId) === 'hider') this.hint('搜寻开始！按 R 吹哨可获得 25 点勇气值')
   }
 
@@ -539,12 +549,14 @@ export class HideAndSeekMode {
       if (this.getRole(id) === 'hider') candidates.set(id, this.pose(id))
     }
     const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog, this.layout?.decorations)
+    const pump = this.pumpRate(actorId)
     if (!targetId || (requested !== undefined && requested !== targetId)) {
-      this.scanAt.set(actorId, this.time + 1.2)
+      this.scanAt.set(actorId, this.time + 1.2 * pump)
       playCue(this.ctx.sound, 'tag-miss', aim.origin)
-      if (actorId === this.localId) this.hint('未发现目标 · 扫描冷却 1.2 秒')
+      if (actorId === this.localId) this.hint('未发现目标 · 装填 ' + (1.2 * pump).toFixed(1) + ' 秒')
       return
     }
+    this.scanAt.set(actorId, this.time + SHOTGUN_COOLDOWN_SEC * pump)
     if (!this.ctx.network.getSession().isHost) return
     this.state.caughtIds.push(targetId)
     this.points(actorId, 100)
@@ -579,6 +591,7 @@ export class HideAndSeekMode {
     if (id === this.localId) {
       this.hint('被发现了！现在化作幽灵自由飞翔观战')
     } else if (this.state.seekerIds.includes(this.localId)) {
+      this.ctx.sound.play('hitmarker')
       this.hint('发现伪装 · +100', 'success')
     }
   }
@@ -749,7 +762,7 @@ export class HideAndSeekMode {
   }
 
   update(dt: number, pose: AvatarPoseState, input?: ControlFrame): void {
-    this.props.update()
+    this.props.update(pose.position)
     const elapsed = this.backgroundTimer === undefined ? dt : this.elapsed()
     this.time += elapsed
     this.localPose = pose

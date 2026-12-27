@@ -75,7 +75,10 @@ export class AvatarSystem implements IAvatarSystem {
   private applyQuality(root: Group) {
     root.traverse(item => {
       if (!(item instanceof Mesh)) return
-      item.castShadow = this.quality !== 'low' && (root.userData.isLocal || this.quality === 'high')
+      // Inverted ink shells duplicate the silhouette. Only the underlying
+      // face, clothes and limbs need to render into the directional shadow.
+      item.castShadow = this.quality !== 'low' && !/^(ink|skirt-ink|irises)$/.test(item.name) &&
+        (root.userData.isLocal || this.quality === 'high')
       item.receiveShadow = this.quality !== 'low'
     })
   }

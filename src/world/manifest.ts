@@ -1,5 +1,5 @@
 import type {
-  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, DestructibleTreeSpec,
+  CampusChunkEntry, CampusChunkManifest, DestructibleTargetSpec, DestructibleTreeSpec, FenceSegmentSpec, SolidBox,
   HideSeekArenaSpec, InteriorZoneSpec, LandmarkInfo, MapBounds, MinimapConfig,
   PropCatalogItem, TreePrototypeSpec, Vec3,
 } from '../types/world'
@@ -133,13 +133,13 @@ export function validateManifest(data: unknown): CampusChunkManifest {
       (item.protected === undefined || typeof item.protected === 'boolean'))
 
   const fenceSegments = data.fenceSegments === undefined ? undefined
-    : list<any>(data.fenceSegments, 'fenceSegments', item =>
+    : list<FenceSegmentSpec>(data.fenceSegments, 'fenceSegments', item =>
       chunks.some(chunk => chunk.id === item.chunkId) &&
       ['railing', 'balustrade', 'handrail', 'fence', 'chain-link', 'wall'].includes(String(item.kind)) &&
       vector(item.start) && vector(item.end) && positive(item.height) && positive(item.thickness) &&
       item.thickness >= .2 && item.thickness <= .4)
   const facilityColliders = data.facilityColliders === undefined ? undefined
-    : list<any>(data.facilityColliders, 'facilityColliders', item =>
+    : list<SolidBox>(data.facilityColliders, 'facilityColliders', item =>
       vector(item.position) && sizes(item.halfExtents) && Number.isFinite(item.rotationY ?? 0))
   const hideSeekArenas = data.hideSeekArenas === undefined ? undefined
     : list<HideSeekArenaSpec>(data.hideSeekArenas, 'hideSeekArenas', item =>

@@ -249,7 +249,8 @@ export class PropLayout {
     for (const zone of zones) {
       const landmark = landmarks.find(l => l.id === zone.id)
       if (!landmark) continue
-      const quota = this.decorations.length + zone.quota + (zone.quota ? Math.floor(random() * 2) : 0)
+      const quota = Math.min(indoorCount + 38,
+        this.decorations.length + zone.quota + (zone.quota ? Math.floor(random() * 2) : 0))
       for (const lane of shuffled(zone.lanes, random)) {
         const row = slots(zone.id, landmark.position[1], lane).filter(s => insideArena(s.at, arena, 1.5))
         if (!row.length) continue

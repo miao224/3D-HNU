@@ -32,6 +32,10 @@ function axis(value = 0) {
   return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0
 }
 
+function boost(value = 1, limit: number) {
+  return Number.isFinite(value) ? Math.max(1, Math.min(limit, value)) : 1
+}
+
 /** The motor owns the simulation position. Rendering never feeds a lerped pose back to Rapier. */
 export class PlayerMotor {
   readonly collider: RAPIER.Collider
@@ -57,6 +61,7 @@ export class PlayerMotor {
   private groundGrace = 0
   private coyote = 0
   private jumpBuffer = 0
+  private jumpMultiplier = 1
   private readonly drive: Vec3 = [0, 0, 0]
   private pushX = 0
   private pushZ = 0
@@ -254,7 +259,7 @@ export class PlayerMotor {
 
   private tryJump() {
     if (this.jumpBuffer > 0 && (this.supported || this.coyote > 0)) {
-      this.drive[1] = 8.2
+      this.drive[1] = 8.2 * this.jumpMultiplier
       this.leaveGround()
     }
   }
@@ -263,6 +268,7 @@ export class PlayerMotor {
     this.stepDistance = this.landedImpact = 0
     if (input.ghostMode !== undefined) this.setGhostMode(input.ghostMode)
     if (input.downed !== undefined) this.setDownedMode(input.downed)
+    this.jumpMultiplier = this.ghost || this.downed ? 1 : boost(input.jumpMultiplier, 1.45)
     const advance = Number.isFinite(dt) && dt > 0
     const held = !!this.pending || !!this.recovery || !this.active
     if (this.pending && advance) this.updateTransfer(Math.min(dt, 1))
@@ -306,7 +312,8 @@ export class PlayerMotor {
     const x = Math.cos(yaw) * right - Math.sin(yaw) * horizontal
     const z = -Math.sin(yaw) * right - Math.cos(yaw) * horizontal
     const y = this.ghost ? Math.sin(pitch) * forward + axis(input.flyUp) : 0
-    const speed = this.ghost ? (input.sprint ? 16 : 8) : this.downed ? 1.8 : input.sprint ? 9.6 : 5.8
+    const speed = this.ghost ? (input.sprint ? 16 : 8) : this.downed ? 1.8
+      : (input.sprint ? 9.6 : 5.8) * boost(input.speedMultiplier, 1.3)
     const scale = speed / Math.max(1, Math.hypot(x, y, z))
     const blocked = this.blockedDirection
     if (blocked) {

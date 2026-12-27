@@ -199,11 +199,13 @@ export class ArenaBoundary {
       this.ctx.physics.applyPlayerImpulse?.([nx * 5.2, 0, nz * 5.2])
       if (dist > arena.radius) {
         const clamped = Math.max(1, arena.radius - 1.2)
-        this.ctx.physics.teleportPlayer([
-          cx + (dx / dist) * clamped,
-          py,
-          cz + (dz / dist) * clamped,
-        ])
+        const candidate: Vec3 = [cx - nx * clamped, py, cz - nz * clamped]
+        const { physics } = this.ctx
+        // Prefer the current storey. A gap, wall or unloaded room at the
+        // boundary falls back to a verified arena spawn, never an arbitrary Y.
+        const near = physics.findLanding?.(candidate)
+        const safe = near && isInsideArena(near, arena, .5) ? near : physics.findLanding?.(arena.spawnPosition)
+        if (safe && isInsideArena(safe, arena, .5)) physics.teleportPlayer(safe)
       }
     }
   }

@@ -48,6 +48,11 @@ const floors = testLandmarks.map(({ id, position: [x, y, z] }): SolidBox => ({
 }))
 let overrides: Partial<IWorldSystem> = {}
 const streaming = vi.fn()
+const getPolicy = vi.fn(() => ({ allowed: true, cooldownRemainingSec: 0, cooldownTotalSec: 0 }))
+const consume = vi.fn()
+const showPolicy = vi.fn()
+const showBuffs = vi.fn()
+const getBuffs = vi.fn<() => { id: string; label: string; remainingSec: number }[]>(() => [])
 const runLoop = vi.fn<(frame: (dt: number) => void) => void>()
 function start() {
   vi.stubGlobal('window', { performance, addEventListener: vi.fn(), matchMedia: () => ({ matches: false }) })
@@ -156,6 +161,10 @@ vi.mock('../gameplay', () => ({
     applySnapshot: vi.fn(),
     getState: () => defaultGameplayState,
     getRole: () => 'spectator',
+      getTeleportPolicy: getPolicy,
+      consumeTeleportCooldown: consume,
+      getActiveBuffs: getBuffs,
+      getMovementModifiers: () => ({ speedMultiplier: 1, jumpMultiplier: 1 }),
     getDebrisMeshes: () => [],
     update: vi.fn(),
     dispose: vi.fn(),
@@ -210,6 +219,8 @@ vi.mock('../ui', () => ({
     bus.on('physics:player', () => uiPlayerYawSnapshots.push(localFacing(bus).yaw))
     return {
       mount: uiMount,
+        setTeleportPolicy: showPolicy,
+        setActiveBuffs: showBuffs,
       dispose: vi.fn(),
     }
   },
@@ -218,6 +229,8 @@ vi.mock('../ui', () => ({
 afterEach(() => {
   captured.gameplayInit.mock.calls[0]?.[0].physics.dispose()
   overrides = {}
+  getPolicy.mockReset()
+  getBuffs.mockReset()
   vi.useRealTimers()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -325,6 +338,32 @@ describe('App streamed arrivals, zones and local recovery', () => {
     expect(streaming).toHaveBeenLastCalledWith(gate.position)
   })
 
+  it('charges only verified manual arrivals and rechecks live policy after streaming', async () => {
+    let ready = false
+    overrides = { getChunkColliderReady: x => x > 0 || ready }
+    await start()
+    const bus = captured.bus!
+    bus.emit('controls:enabled', true)
+    const frame = runLoop.mock.calls[0][0]
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(consume).not.toHaveBeenCalled()
+    const blocked = { allowed: false, cooldownRemainingSec: 18, cooldownTotalSec: 18 }
+    getPolicy.mockReturnValue(blocked)
+    getBuffs.mockReturnValue([{ id: 'shield', label: '护盾汽水', remainingSec: 12 }])
+    ready = true
+    frame(.1)
+    expect(consume).not.toHaveBeenCalled()
+    expect(showPolicy).toHaveBeenLastCalledWith(blocked)
+    expect(showBuffs).toHaveBeenLastCalledWith(getBuffs())
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(uiTeleportYawSnapshots).toHaveLength(1)
+    getPolicy.mockReturnValue({ ...blocked, allowed: true, cooldownRemainingSec: 0 })
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(consume).toHaveBeenCalledExactlyOnceWith(testLandmarks[1].position)
+    bus.emit('physics:teleported', testLandmarks[0].position)
+    expect(consume).toHaveBeenCalledTimes(1)
+  })
+
   it('updates the UI zone and streaming position without broadcasting a rescue or synthesizing travel', async () => {
     await start()
     const bus = captured.bus!, state = uiMount.mock.calls[0][1]
@@ -368,7 +407,7 @@ describe('App streamed arrivals, zones and local recovery', () => {
     const arena = testArenas[0], square = testLandmarks[0]
     expect(arenaAllowsLandmark(arena, square, [224, 0, 55])).toBe(true)
     expect(arenaAllowsLandmark(arena, square, [224.01, 0, 55])).toBe(false)
-    expect(arenaAllowsLandmark(arena, { ...square, id: 'unlisted' })).toBe(false)
+    expect(arenaAllowsLandmark(arena, { ...square, id: 'new-pin' })).toBe(true)
     bus.emit('gameplay:state', { ...seek, hideSeek: { ...seek.hideSeek, arenaId: 'full-campus' } })
     bus.emit('world:teleport', 'yuelu_gate')
     expect(uiTeleportYawSnapshots).toHaveLength(3)

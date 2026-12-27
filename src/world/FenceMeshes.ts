@@ -1,11 +1,9 @@
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh,
-  DataTexture, LinearMipmapLinearFilter, MeshBasicMaterial, Object3D, Quaternion, Vector3,
+  BufferGeometry, DataTexture, DoubleSide, Float32BufferAttribute, LinearFilter,
+  LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, Object3D, RepeatWrapping, Vector3,
 } from 'three'
-import type { FenceSegmentSpec, SolidBox } from '../types/world'
-
-const UP = new Vector3(0, 1, 0)
-const unit = new Object3D()
+import { Model } from '../core/Model'
+import type { FenceSegmentSpec, SolidBox, Vec3 } from '../types/world'
 
 function segmentBox(spec: FenceSegmentSpec): SolidBox {
   const a = new Vector3(...spec.start)
@@ -21,16 +19,23 @@ function segmentBox(spec: FenceSegmentSpec): SolidBox {
   }
 }
 
-function fenceGeometry(): BufferGeometry {
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute([
-    -.5, 0, -.5, .5, 0, -.5, .5, 1, -.5, -.5, 1, -.5,
-    -.5, 0, .5, .5, 0, .5, .5, 1, .5, -.5, 1, .5,
-  ], 3))
-  g.setAttribute('uv', new Float32BufferAttribute([0,0, 1,0, 1,1, 0,1, 0,0, 1,0, 1,1, 0,1], 2))
-  g.setIndex([0, 1, 2, 0, 2, 3, 4, 7, 6, 4, 6, 5, 0, 4, 5, 0, 5, 1,
-    1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3])
-  return g
+function diamondWire() {
+  // One metre per tile, independent of the length of each surveyed bay.
+  const size = 128, pixels = new Uint8Array(size * size * 4).fill(255)
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const distance = Math.min(Math.abs((x + y) % 16 - 8), Math.abs((size + x - y) % 16 - 8))
+    pixels[(y * size + x) * 4 + 3] = distance === 0 ? 226 : distance === 1 ? 43 : 0
+  }
+  const map = new DataTexture(pixels, size, size)
+  map.wrapS = map.wrapT = RepeatWrapping
+  map.minFilter = LinearMipmapLinearFilter
+  map.magFilter = LinearFilter
+  map.generateMipmaps = true
+  map.needsUpdate = true
+  return new MeshBasicMaterial({
+    color: 0x104949, map, side: DoubleSide, transparent: true,
+    forceSinglePass: true, depthWrite: false,
+  })
 }
 
 export class FenceMeshes {
@@ -48,39 +53,47 @@ export class FenceMeshes {
     if (!spans.length) return null
     const group = new Object3D()
     group.name = 'Fences_' + chunkId
-    const geometry = fenceGeometry()
-    const size = 64
-    const pixels = new Uint8Array(size * size * 4)
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const d = ((x + y) % 16 < 3) || ((x - y + 64) % 16 < 3)
-      const at = (y * size + x) * 4
-      pixels[at] = pixels[at + 1] = pixels[at + 2] = 255
-      pixels[at + 3] = d ? 220 : 0
+    const frame = new Model(), posts = new Set<string>()
+    const xyz: number[] = [], uv: number[] = [], indices: number[] = []
+    for (const spec of spans) {
+      const { start: a, end: b, height } = spec
+      const length = Math.hypot(a[0] - b[0], a[2] - b[2])
+      const wire = spec.kind === 'chain-link'
+      const color = wire ? 0x0e5954 : 0x783923
+      const cap = wire ? 0x90c2ad : 0xd68b4e
+      const point = (t: number, h: number): Vec3 => [
+        a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]) + h, a[2] + t * (b[2] - a[2]),
+      ]
+      const bays = Math.ceil(length / (wire ? 3.8 : 1.9))
+      for (let j = 0; j <= bays; j++) {
+        const t = j / bays
+        const key = point(t, 0).map(v => v.toFixed(2)).join('/')
+        if (posts.has(key)) continue
+        posts.add(key)
+        const width = wire ? .096 : .114
+        frame.box(color, point(t, height / 2), [width, height, width])
+        frame.box(cap, point(t, height), [width + .024, .051, width + .024])
+        frame.box(wire ? 0x426569 : 0x604b38, point(t, .07), [.163, .14, .163])
+      }
+      for (const h of wire ? [.075, height * .49, height - .06] : [.45, height - .064]) {
+        frame.rod(color, point(0, h), point(1, h), wire ? .029 : .054)
+      }
+      if (!wire) continue
+      const i = xyz.length / 3
+      xyz.push(...point(0, .075), ...point(1, .075), ...point(1, height - .06), ...point(0, height - .06))
+      uv.push(0, 0, length, 0, length, height - .135, 0, height - .135)
+      indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
     }
-    const map = new DataTexture(pixels, size, size)
-    map.minFilter = LinearMipmapLinearFilter
-    map.generateMipmaps = true
-    map.needsUpdate = true
-    const material = new MeshBasicMaterial({
-      color: new Color(0x303840), map, side: DoubleSide, transparent: true, alphaTest: .42,
-      depthWrite: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    })
-    const mesh = new InstancedMesh(geometry, material, spans.length)
-    const q = new Quaternion()
-    const pos = new Vector3()
-    for (let i = 0; i < spans.length; i++) {
-      const box = segmentBox(spans[i])
-      pos.set(...box.position)
-      q.setFromAxisAngle(UP, box.rotationY ?? 0)
-      unit.position.copy(pos)
-      unit.quaternion.copy(q)
-      unit.scale.set(box.halfExtents[0] * 2, spans[i].height, box.halfExtents[2] * 2)
-      unit.updateMatrix()
-      mesh.setMatrixAt(i, unit.matrix)
+    group.add(frame.build('Fence posts and rails · ' + chunkId))
+    if (indices.length) {
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', new Float32BufferAttribute(xyz, 3))
+      geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+      geometry.setIndex(indices)
+      const mesh = new Mesh(geometry, diamondWire())
+      mesh.name = 'FenceWire_' + chunkId
+      group.add(mesh)
     }
-    mesh.name = 'FenceWire_' + chunkId
-    mesh.frustumCulled = false
-    group.add(mesh)
     return group
   }
 }

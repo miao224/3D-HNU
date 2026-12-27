@@ -4,8 +4,8 @@ import type { GameplayContext } from '../types/gameplay'
 import { disposeTree, TAU } from './geometry'
 
 const tips = [
-  '准备出发！点击可疑道具进行扫描',
-  '扫描落空后，需要等待 1.2 秒',
+  '准备出发！瞄准可疑道具，点击发射九发霰弹',
+  '霰弹落空后，需要等待 1.2 秒',
   '靠近到 16 米以内，避开墙壁和遮挡',
   '听声辨位，哨声会暴露躲藏者的方向',
   '留意长椅、花盆和停在路边的自行车',

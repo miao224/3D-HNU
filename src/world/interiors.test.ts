@@ -679,7 +679,9 @@ describe('local streaming and lifetime', () => {
         const b = buildings[i % buildings.length]
         move(streamer, b.entrancePosition)
         expect(streamer.activeIds).toEqual([b.id])
-        expect(physics.getColliderStats().bodies).toBe(ids.size)
+        // The slope mesh and all room boxes occupy two shared fixed bodies.
+        expect(physics.getColliderStats()).toMatchObject({ bodies: 2, colliders: ids.size })
+        for (const id of ids) expect(physics.hasStaticBody(id), id).toBe(true)
         streamer.group.traverse(node => {
           if (!(node instanceof Mesh)) return
           track(node.geometry)

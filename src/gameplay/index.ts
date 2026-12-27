@@ -1,5 +1,4 @@
 import type { IEventBus } from '../types/events'
-import type { IGameplaySystem } from '../types/gameplay'
 import { ModeManager } from './ModeManager'
 
 export { ArenaBoundary, DEFAULT_HIDE_SEEK_ARENAS, resolveHideSeekArenas } from './ArenaBoundary'
@@ -18,6 +17,6 @@ export type { TeleportPolicy } from './TeleportCooldown'
 export { PowerUps } from './PowerUps'
 export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSnapshot, PowerUpSlotSnapshot } from './PowerUps'
 
-export function createGameplaySystem(bus: IEventBus): IGameplaySystem {
+export function createGameplaySystem(bus: IEventBus): ModeManager {
   return new ModeManager(bus)
 }

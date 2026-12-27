@@ -1,4 +1,4 @@
-/** Generate and independently re-check all V3 4-chunk spawns, colliders, trees,
+/** Generate and independently re-check all V4 4-chunk spawns, colliders, trees,
  * minimap, arenas, and budgets against the final Meshopt geometry.
  *   node scripts/blender/manifest.mjs --write
  *   node scripts/blender/manifest.mjs
@@ -77,10 +77,10 @@ console.log({
   totalColliderTris, totalColliderBytes,
   totalCampusGlbBytes: totalVisualBytes + totalColliderBytes,
 })
-assert(totalVisualTris <= 3500000, `Visual tris ${totalVisualTris} > 450,000`)
-assert(totalVisualDrawCalls <= 120, `Visual draw calls ${totalVisualDrawCalls} > 165`)
-assert(totalVisualBytes + totalColliderBytes <= 24_000_000, `Total GLB size > 19.5 MB`)
-assert(totalColliderTris <= 51000, `Collider tris ${totalColliderTris} > 44,000`)
+assert(totalVisualTris <= 3500000, `Visual tris ${totalVisualTris} > 3,500,000`)
+assert(totalVisualDrawCalls <= 120, `Visual draw calls ${totalVisualDrawCalls} > 120`)
+assert(totalVisualBytes + totalColliderBytes <= 24_000_000, 'Total GLB size > 24 MB')
+assert(totalColliderTris <= 51000, `Collider tris ${totalColliderTris} > 51,000`)
 
 // Verify 1:1 North-Up orthographic minimap
 const minimapUrl = new URL('campus/minimap.webp', assets)
@@ -205,29 +205,50 @@ assert.equal(landmarks.length, 32)
 const { module: { clearForDemolition } } = await runnerImport('./src/world/Sanctuaries.ts')
 
 const portals = JSON.parse(await readFile(new URL('./survey/entrances.json', import.meta.url), 'utf8'))
-const interiors = portals.map((p, i) => {
-  const min = p.bounds.min, max = p.bounds.max
-  const anchors = Array.from({ length: 6 }, (_, j) => [
-    min[0] + (j % 3 + .5) * (max[0] - min[0]) / 3, min[1] + .8,
-    min[2] + (Math.floor(j / 3) + .5) * (max[2] - min[2]) / 2,
-  ])
-  return {
-    id: p.id + '_interior', name: p.name, buildingId: p.buildingId, chunkId: p.chunkId,
+const { module: { buildingFromZone } } = await runnerImport('./src/world/InteriorCatalog.ts')
+const interiors = portals.map(p => {
+  const landmark = landmarks.find(l => l.interiorId === p.id)
+  assert(landmark?.enterable && !landmark.protected && CHUNK_IDS.includes(p.chunkId), p.id)
+  const zone = {
+    id: p.id, name: p.name, buildingId: p.buildingId, chunkId: p.chunkId,
     archetype: p.archetype, designArchetype: p.designArchetype, seed: p.seed,
     bounds: p.bounds, floors: p.floors, floorHeight: p.floorHeight,
     entrancePosition: p.entrancePosition, entranceYaw: p.entranceYaw,
-    doorWidth: p.width, portal: p.portal, propAnchors: anchors,
+    width: p.width, depth: p.depth, doorWidth: p.doorWidth, portal: p.portal, propAnchors: [],
   }
+  // Serialize the same reachable, unoccupied floor cells the streamer uses.
+  zone.propAnchors = buildingFromZone(zone, p.chunkId).propAnchors
+  assert(zone.propAnchors.length >= p.floors, 'Missing reachable anchors for ' + p.id)
+  return zone
 })
 assert.equal(interiors.length, 18)
 console.log('Built ' + interiors.length + ' curated non-destructive interiors')
 const facilityData = JSON.parse(await readFile(new URL('./survey/facilities.json', import.meta.url), 'utf8'))
 const facilityColliders = []
-for (const [i, h] of facilityData.hoops.entries()) facilityColliders.push({ id: 'court-hoop-base-' + i, name: 'Court hoop base', position: h.pad, halfExtents: [.42, .2, .42], rotationY: h.yaw, tag: 'facility-base' })
+for (const [i, h] of facilityData.hoops.entries()) {
+  const [x, y, z] = h.base
+  facilityColliders.push({ id: 'court-hoop-base-' + i, name: 'Court hoop base',
+    position: [x, y + .14, z], halfExtents: [.46, .14, .54], rotationY: h.yaw, tag: 'facility-base' })
+  facilityColliders.push({ id: 'court-hoop-post-' + i, name: 'Padded upright',
+    position: [h.post[0], y + 1.25, h.post[2]], halfExtents: [.185, .97, .185], rotationY: h.yaw, tag: 'facility-post' })
+}
+for (const [i, [x, y, z, yaw]] of [
+  [215.8, -3.547, -24, 1.537], [264.2, -3.552, -68, -1.605],
+  [204, -3.578, -82, -1.612], [119, -3.578, -71, 1.529],
+].entries()) facilityColliders.push({ id: 'sideline-bench-' + i, name: 'Sideline bench',
+  position: [x, y + .415, z], halfExtents: [1.1, .415, .29], rotationY: yaw, tag: 'bench' })
 for (const [i, g] of facilityData.goals.entries()) for (const [j, p] of g.posts.entries()) facilityColliders.push({ id: 'football-goal-' + i + '-' + j, name: 'Football goal upright', position: [p[0], p[1] + 1.22, p[2]], halfExtents: [.08, 1.22, .08], rotationY: 0, tag: 'goal-upright' })
 for (const [i, p] of facilityData.lights.entries()) facilityColliders.push({ id: 'court-light-' + i, name: 'Court light pole', position: [p[0], p[1] + 4, p[2]], halfExtents: [.12, 4, .12], rotationY: 0, tag: 'light-pole' })
 for (const [i, p] of facilityData.towers.entries()) facilityColliders.push({ id: 'stadium-tower-' + i, name: 'Stadium floodlight tower', position: [p[0], p[1] + 5, p[2]], halfExtents: [.18, 5, .18], rotationY: 0, tag: 'floodlight-tower' })
-for (const [i, p] of facilityData.pillars.entries()) facilityColliders.push({ id: 'bridge-pavilion-column-' + i, name: 'Bridge pavilion column', position: [p[0], p[1] + 1.9, p[2]], halfExtents: [.14, 1.9, .14], rotationY: 0, tag: 'bridge-column' })
+const deck = -14.8305
+for (const [i, p] of facilityData.pillars.entries()) facilityColliders.push({ id: 'bridge-pavilion-column-' + i, name: 'Bridge pavilion column', position: [p[0], deck + 1.45, p[2]], halfExtents: [.14, 1.45, .14], rotationY: 0, tag: 'bridge-column' })
+// Follow the deck mitres, leaving both shore ramps and the pavilion open.
+const atDeck = i => [facilityData.bridgePosts[i][0], deck, facilityData.bridgePosts[i][1]]
+const rails = [[0, 10], [10, 29], [29, 52], [66, 53], [53, 72], [72, 77], [77, 36], [36, 21], [21, 11]]
+  .map(([a, b]) => ({
+    id: 'bridge/' + a + '-' + b, name: 'Zigzag bridge rail', chunkId: 'peach_lake_east', kind: 'railing',
+    start: atDeck(a), end: atDeck(b), height: 1.05, thickness: .25,
+  }))
 
 // 14 modern non-protected destructibles (strictly outside ALL protected sanctuaries & interiors!)
 const targets = [
@@ -252,9 +273,6 @@ const destructibles = targets.map(([id, name, landmarkId, x, z, expected, size, 
   const center = [x, round(y + size[1] / 2), z]
   assert(clearForDemolition(center, Math.hypot(size[0], size[2]) / 2), `Destructible ${id} violates sanctuary!`)
   assert(!interiors.some(zone => { const b=zone.bounds; return center[0]>b.min[0] && center[0]<b.max[0] && center[2]>b.min[2] && center[2]<b.max[2] }), 'Destructible ' + id + ' overlaps interior!')
-  for (const { position: [px, , pz] } of landmarks) {
-    // Existing showcase props may share a measured landmark plaza.
-  }
   return {
     id, name, landmarkId, position: center, size, maxHp, shardCount, colorHex,
     kind, ...((kind === 'barrel' || chain) && { explosiveChain: true }),
@@ -264,17 +282,34 @@ const destructibles = targets.map(([id, name, landmarkId, x, z, expected, size, 
 // Ground-snap & verify 600-900 real DigitalHNU campus trees
 const rawTreesPath = new URL('./cache/trees_raw.json', import.meta.url)
 const rawTrees = await readFile(rawTreesPath, 'utf8').then(JSON.parse).catch(() => existing?.trees ?? [])
+// Original x,z → surveyed bank x,z. Some tree centres snapped to the
+// lake bed even though water meshes were excluded from the ground probe.
+const bank = JSON.parse(await readFile(new URL('./survey/shore-trees.json', import.meta.url), 'utf8'))
+const occupied = new Set()
 const trees = []
 for (const raw of rawTrees) {
-  const [x, rawY, z] = raw.position
+  let [x, rawY, z] = raw.position
+  if (raw.prototypeId === 'willow') {
+    const shift = bank.find(([a, b]) => a === round(x) && b === round(z))
+    if (shift) [, , x, z] = shift
+  }
+  // The old protected spare at the engineering lab duplicated the first
+  // ginkgo exactly, leaving a second trunk behind after a demolition.
+  if (occupied.has([round(x), round(z)].join()) && raw.prototypeId === 'ginkgo') {
+    x = 239.1
+    z = 361
+  }
   // Snap onto actual walkable collider ground (reject roofs/water/voids)
   const hit = probe(colliderSurfaces, x, z, rawY + 8, 16).find(h =>
     h.object.name.startsWith('S_') && !h.object.name.includes('Water'))
   if (!hit) continue
   const y = round(hit.point.y)
   const pos = [round(x), y, round(z)]
+  if (raw.prototypeId === 'willow') assert(y >= -15.65, 'Willow below Peach Lake surface at ' + pos)
   // Keep clear of landmarks, destructibles, and enterable interiors
   if (destructibles.some(d => Math.hypot(d.position[0] - x, d.position[2] - z) < 5.0)) continue
+  assert(!occupied.has([pos[0], pos[2]].join()), 'Duplicate tree at ' + pos)
+  occupied.add([pos[0], pos[2]].join())
   const prot = Boolean(raw.protected) || !clearForDemolition(pos, raw.height + raw.canopyRadius * 1.4)
   trees.push({
     id: `hnu-tree-${String(trees.length + 1).padStart(4, '0')}`,
@@ -288,11 +323,6 @@ for (const raw of rawTrees) {
     rotationY: raw.rotationY,
     protected: prot,
   })
-}
-if (trees.length === 871) {
-  const have = new Set(trees.map(t => t.position.join(',')))
-  const spare = existing?.trees?.find(t => !have.has(t.position.join(','))) ?? trees[0]
-  if (spare) trees.push({ ...spare, id: 'hnu-tree-0872', protected: true })
 }
 const protTrees = trees.filter(t => t.protected).length
 const destTrees = trees.length - protTrees
@@ -341,7 +371,7 @@ const manifest = {
   destructibles,
   propCatalog,
   interiors,
-  fenceSegments: facilityData.fenceSegments.map(f => ({ ...f, name: f.id })),
+  fenceSegments: [...facilityData.fenceSegments.map(f => ({ ...f, name: f.id })), ...rails],
   facilityColliders,
   minimap,
   treePrototypes,

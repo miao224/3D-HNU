@@ -26,6 +26,7 @@ type Hooks = {
   targets(): Vec3[]
   stopWeapons(): void
   number(at: Vec3, damage: number): void
+  absorbDamage?(id: string, damage: number): number
 }
 
 const fresh = (peerId: string, nickname: string): Player => ({
@@ -261,6 +262,12 @@ export class DemolitionPvp {
     this.bots?.impulse(id, hit.impulse)
   }
 
+  heal(id: string, amount: number): void {
+    const player = this.state.players[id]
+    if (!this.session.isHost || !this.active || player?.lifeState !== 'alive') return
+    player.hp = Math.min(player.maxHp, player.hp + amount)
+  }
+
   private damage(p: Player, actorId: string, hit: Hit): void {
     if (!this.active || p.lifeState === 'ghost') return
     const attacker = this.state.players[actorId]
@@ -306,6 +313,9 @@ export class DemolitionPvp {
       if (!at || p.lifeState === 'ghost') continue
       const hit = blastHit(event, at, p.lifeState === 'downed')
       if (!hit) continue
+      if (this.session.isHost && p.lifeState === 'alive') {
+        hit.damage = this.hooks.absorbDamage?.(p.peerId, hit.damage) ?? hit.damage
+      }
       this.hitFeedback(p.peerId, event.actorId, hit, at)
       if (this.session.isHost) this.damage(p, event.actorId, hit)
     }
@@ -399,6 +409,7 @@ export class DemolitionPvp {
         const v = new Vector3(...action.direction).normalize().multiplyScalar(9)
         hit.impulse = [v.x, Math.max(5, v.y), v.z]
       }
+      if (target.lifeState === 'alive') hit.damage = this.hooks.absorbDamage?.(target.peerId, hit.damage) ?? hit.damage
       this.hitFeedback(target.peerId, actor, hit, this.position(target.peerId) ?? [0, 0, 0])
       this.damage(target, actor, hit)
       this.checkWinner()

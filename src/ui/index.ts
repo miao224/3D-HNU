@@ -93,8 +93,10 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     if (remaining > 0) policyTimer = window.setTimeout(refreshPolicy, Math.ceil(remaining % 1000 || 1000))
   }
   function setTeleportPolicy(next: TeleportPolicy | null) {
-    policy = next
     const seconds = next?.cooldownRemainingSec ?? 0
+    // The gameplay gate closes during recharge. The map renders that case
+    // with a countdown and keeps role, life and arena restrictions explicit.
+    policy = next && !next.reason && Number.isFinite(seconds) && seconds > 0 ? { ...next, allowed: true } : next
     expires = performance.now() + (Number.isFinite(seconds) ? Math.max(0, seconds) * 1000 : 0)
     refreshPolicy()
   }

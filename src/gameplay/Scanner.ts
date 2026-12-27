@@ -41,7 +41,10 @@ export function scan(
   playCue(ctx.sound, 'shotgun-pump', aim.origin)
   const origin = new Vector3(...aim.origin)
   const direction = new Vector3(...aim.direction).normalize()
+  const ends: Vec3[] = []
+  let nearestDistance = Infinity
   let nearest: string | undefined
+  let firstImpact: Vec3 | undefined
   const roots = [...ctx.avatar.getRemoteHitTargets(), ...(bots?.targets() ?? [])]
   const candidateEntries = [...candidates.entries()]
   const rootIds = new Set(roots.map(root => root.userData.peerId).filter((id): id is string => typeof id === 'string'))
@@ -96,13 +99,28 @@ export function scan(
     for (const [id, pose] of candidateEntries) {
       if (pose && !rootIds.has(id)) testVolume(id, pose.position, pose.yaw, pose.morphedPropId)
     }
-    if (pelletTarget) nearest = pelletTarget
     const end = ray.ray.at(pelletDistance, new Vector3())
-    vfx.pelletTracer(aim.origin, end.toArray())
-    const hitPoint = wall?.point ?? end.toArray()
-    vfx.shotgunImpact(hitPoint, !canMarkSurfaceAt(hitPoint), !!pelletTarget)
+    ends.push(end.toArray())
+    if (pelletTarget && pelletDistance < nearestDistance) {
+      nearestDistance = pelletDistance
+      nearest = pelletTarget
+      firstImpact = end.toArray()
+    }
+    // Only actual contacts produce sparks. A hider hit in front of a wall
+    // must never place an effect on the wall behind them.
+    if (pelletTarget || wall) {
+      const hitPoint = end.toArray()
+      firstImpact ??= hitPoint
+      vfx.shotgunImpact(hitPoint, !canMarkSurfaceAt(hitPoint), !!pelletTarget)
+    }
   }
-  const muzzle = origin.clone().add(new Vector3(.27, -.22, 0).applyQuaternion(ctx.camera.quaternion))
+  // Aim remains authoritative at eye level. Offset only the visible muzzle
+  // so first-person players see all nine streaks converge on the reticle.
+  const right = new Vector3(-direction.z, 0, direction.x).normalize()
+  const up = right.clone().cross(direction)
+  const muzzle = origin.clone().addScaledVector(direction, .78).addScaledVector(right, .26).addScaledVector(up, -.19)
+  vfx.pelletTracers(muzzle.toArray(), ends)
   vfx.shotgunMuzzle(muzzle.toArray(), direction.toArray())
+  if (firstImpact) playCue(ctx.sound, nearest ? 'pellet-impact-hider' : 'pellet-impact', firstImpact)
   return nearest
 }

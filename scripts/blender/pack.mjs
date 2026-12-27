@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { CHUNK_IDS, assets } from './inspect.mjs'
+import { reserveRooms } from './fit-rooms.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, 'cache', 'streams')
@@ -114,11 +115,11 @@ function chunk(id, collider) {
     return index
   }
 
-  function accessor(key, { count, file }) {
+  function accessor(key, { count, file, data }) {
     let [componentType, type, byteStride] = fields[key]
-    let raw = readFileSync(join(root, file))
+    let raw = data ?? readFileSync(join(root, file))
     if (raw.length !== count * byteStride) {
-      console.error('BAD', id, collider, key, count, byteStride, raw.length, row.name, row.kind, row.mat)
+      console.error('BAD', id, collider, key, count, byteStride, raw.length, file)
       throw Error('stream size mismatch')
     }
     const elements = key === 'indices'
@@ -176,6 +177,17 @@ function chunk(id, collider) {
   for (const row of streams) {
     if (row.chunk !== id || collider !== (row.kind === 'collision')) continue
     const { name, mat, kind } = row
+    if (collider) {
+      const typed = (key, Type) => {
+        const data = readFileSync(join(root, row.fields[key].file))
+        return new Type(data.buffer, data.byteOffset, row.fields[key].count * (key === 'POSITION' ? 3 : 1))
+      }
+      const clipped = reserveRooms(id, name, typed('POSITION', Float32Array), typed('indices', Uint32Array))
+      if (clipped) {
+        row.fields.POSITION = { count: clipped.POSITION.length / 3, data: Buffer.from(clipped.POSITION.buffer) }
+        row.fields.indices = { count: clipped.indices.length, data: Buffer.from(clipped.indices.buffer) }
+      }
+    }
     const attributes = {}, trs = {}, sizes = {}
     const prim = { attributes }
     for (const [key, info] of Object.entries(row.fields)) {

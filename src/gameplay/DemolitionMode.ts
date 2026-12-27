@@ -58,6 +58,7 @@ export class DemolitionMode {
     private readonly ctx: GameplayContext,
     private readonly bus: IEventBus,
     private readonly changed: () => void,
+    absorbDamage?: (id: string, damage: number) => number,
   ) {
     const raw = ctx.world.getDestructibleSpecs()
     this.rules = new BlastRules(ctx.world.getLandmarks(), raw)
@@ -75,6 +76,7 @@ export class DemolitionMode {
       fire: (actor, aim) => this.weapons.fire({ type: 'fire', weapon: 'shock-grenade', ...aim }, actor),
       targets: () => Array.from(this.targets.values()).filter(t => t.hp > 0).map(t => t.spec.position),
       number: (at, damage) => this.vfx.number(at, damage),
+      absorbDamage,
       stopWeapons: () => this.cancelPending(),
     })
     this.offCollider = bus.on('world:collider-added', ({ id, mesh }) => {
@@ -164,7 +166,8 @@ export class DemolitionMode {
     const power = chain ? 185 : blast[weapon].power
     const id = (chain ? 'chain-' : '') + timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
     const event: DemolitionEvent = { id, timestamp, origin, weapon, actorId, radius, power }
-    playCue(this.ctx.sound, weapon === 'firework-rpg' ? 'rpg-fire' : weapon === 'c4' ? 'c4-beep' : 'grenade-throw', origin)
+    // Weapons owns the launch cue. ExplosionVfx plays the impact once.
+    if (weapon === 'c4') playCue(this.ctx.sound, 'c4-beep', origin)
     this.remember(id)
     let destroyed = 0, totalDamage = 0, stagger = 0
     for (const target of this.targets.values()) {

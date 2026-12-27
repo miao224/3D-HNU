@@ -551,6 +551,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const toppledTreeIds = compactTreeIds(rawTreeIds)
     this.snapshot = structuredClone({
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
+      ...(state.powerUps && { powerUps: state.powerUps }),
       ...(demolitionMatch && { demolitionMatch }),
       ...(toppledTreeIds && { toppledTreeIds }),
       revision: (this.snapshot?.revision ?? 0) + 1,

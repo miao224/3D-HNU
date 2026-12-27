@@ -12,12 +12,12 @@ import type { NetworkSession, RoomAction, RoomStateSnapshot } from '../types/net
 import { DemolitionMode } from './DemolitionMode'
 import { Footsteps } from '../audio/Footsteps'
 import { FreeRoam } from './FreeRoam'
-import { HideAndSeekMode, lobby, participants } from './HideAndSeekMode'
+import { canLandInArena, HideAndSeekMode, lobby, participants } from './HideAndSeekMode'
 import { musicZone } from './PlayerLife'
 import { cameraRay, eyeRay } from './Scanner'
-import { isInsideArena } from './ArenaBoundary'
 import { TeleportCooldown, teleportPolicyFor, type TeleportPolicy } from './TeleportCooldown'
 import { PowerUps, type ActiveBuff, type MovementModifiers, type PowerUpSnapshot } from './PowerUps'
+import { nextLayoutSeed } from './PropLayout'
 
 function copyDamage(damage: Record<string, BuildingDamageState>) {
   return Object.fromEntries(Object.entries(damage).map(([id, state]) => [id, { ...state }]))
@@ -50,7 +50,8 @@ export class ModeManager implements IGameplaySystem {
   private fallen: string[] = []
   private readonly teleport = new TeleportCooldown(18)
   private powerups?: PowerUps
-  private powerUpArenaId?: string
+  private pickupRound?: number
+  private pickupArena?: string
 
   constructor(private readonly bus: IEventBus) {}
 
@@ -68,7 +69,14 @@ export class ModeManager implements IGameplaySystem {
         this.weapon = weapon
       }),
       this.bus.on('physics:player', state => this.footsteps?.physics(state)),
-      this.bus.on('physics:teleported', () => this.footsteps?.reset()),
+      this.bus.on('physics:teleported', ([x, , z]) => {
+        this.footsteps?.reset()
+        if (Math.hypot(x, z) <= 55) {
+          this.bgmZone = 'quiet-dongfanghong'
+          context.sound.setBgmZone?.(this.bgmZone)
+        }
+      }),
+      this.bus.on('world:chunks-complete', () => this.hunt?.refreshLayout()),
       this.bus.on('gameplay:pvp-start', config => {
         if (this.demolition && context.network.getSession().isHost) this.bus.emit('room:action', { type: 'brawl-start', ...config })
       }),
@@ -99,6 +107,7 @@ export class ModeManager implements IGameplaySystem {
       this.bus.on('room:action', action => this.previewGuestAction(action)),
       this.bus.on('network:session', session => this.sessionChanged(session)),
       this.bus.on('network:peer-left', id => {
+        this.powerups?.removePeer(id)
         this.demolition?.removeActor(id)
         this.hunt?.removeActor(id)
       }),
@@ -128,14 +137,16 @@ export class ModeManager implements IGameplaySystem {
     }
     if (this.mode === 'demolition') {
       this.teleport.setCooldown(18)
-      this.demolition = new DemolitionMode(this.context, this.bus, this.publish)
+      this.demolition = new DemolitionMode(this.context, this.bus, this.publish,
+        (id, damage) => this.absorbDamage(id, damage))
       this.demolition.hydrateBuildingDamage(this.damage, true)
       this.demolition.hydrateTrees(this.fallen)
       if (this.nickname) this.demolition.pvp.setNickname(this.nickname)
       if (this.pose) this.demolition.pvp.setPose(this.pose)
     } else if (this.mode === 'hide-and-seek') {
       this.teleport.setCooldown(22)
-      this.hunt = new HideAndSeekMode(this.context, this.bus, this.publish, this.scores)
+      this.hunt = new HideAndSeekMode(this.context, this.bus, this.publish, this.scores,
+        id => this.getShotgunCooldownMultiplier(id))
       if (this.pose) this.hunt.update(0, this.pose)
     } else {
       this.teleport.setCooldown(0)
@@ -143,16 +154,11 @@ export class ModeManager implements IGameplaySystem {
     }
     if (this.mode !== 'free-roam') {
       this.powerups = new PowerUps(this.context, this.mode, this.hunt?.activeArena)
-      this.powerups.spawn()
-      this.powerUpArenaId = this.hunt?.activeArena.id
+      if (this.demolition && this.context.network.getSession().isHost) this.powerups.spawn(nextLayoutSeed())
       this.powerups.registerTeleportCooldown(this.context.network.getSession().localId, this.teleport)
     }
-    const sound = this.context.sound as typeof this.context.sound & {
-      setMode?: (mode: GameModeId, intense?: boolean) => void
-      playModeStart?: (mode: GameModeId) => void
-    }
-    sound.setMode?.(this.mode)
-    sound.playModeStart?.(this.mode)
+    this.context.sound.setMode?.(this.mode)
+    this.context.sound.playModeStart?.(this.mode)
   }
 
   private leave(): void {
@@ -166,7 +172,9 @@ export class ModeManager implements IGameplaySystem {
     this.bgmZone = undefined
     this.powerups?.dispose()
     this.powerups = undefined
-    this.powerUpArenaId = undefined
+    this.pickupRound = undefined
+    this.pickupArena = undefined
+    this.teleport.reset()
     if (this.hunt) this.scores = this.hunt.getState().scores
     this.demolition?.dispose()
     this.hunt?.dispose()
@@ -215,6 +223,10 @@ export class ModeManager implements IGameplaySystem {
     }
     if (!session.isHost || !participants(ctx, session).has(actorId)) return
     if (action.type === 'brawl-start' && session.isHost) {
+      if (actorId === session.localId && this.demolition && !this.demolition.pvp.active) {
+        this.powerups?.spawn(nextLayoutSeed(this.pickupRound))
+        this.teleport.reset()
+      }
       this.demolition?.handleAction(action, actorId)
       return
     }
@@ -236,6 +248,8 @@ export class ModeManager implements IGameplaySystem {
       // Never turn client-only predicted shots into authoritative hits after
       // promotion. The shared snapshots contain persistent damage, not fuses.
       this.demolition?.cancelPending()
+      if (this.previousLocal && this.previousLocal !== session.localId) this.powerups?.removePeer(this.previousLocal)
+      this.powerups?.registerTeleportCooldown(session.localId, this.teleport)
       this.previousHost = session.hostId
       this.previousLocal = session.localId
     }
@@ -246,6 +260,12 @@ export class ModeManager implements IGameplaySystem {
     }
     this.demolition?.pvp.sessionChanged(session, differentRoom)
     this.hunt?.sessionChanged(session)
+    if (session.isHost && this.hunt && this.powerups) {
+      for (const id of participants(this.context!, session)) {
+        const remaining = this.powerups.remaining(id, 'utility-charge')
+        if (remaining > 0) this.hunt.setKiteScoreMultiplier(id, 1.5, remaining)
+      }
+    }
   }
 
   applySnapshot(snapshot: RoomStateSnapshot): void {
@@ -266,6 +286,14 @@ export class ModeManager implements IGameplaySystem {
       this.demolition?.applySnapshot(snapshot, true)
     } else this.demolition?.applySnapshot(snapshot, false)
     this.hunt?.applyState(snapshot.hideSeek)
+    this.syncRoundPickups()
+    if (snapshot.powerUps) {
+      if (this.demolition && this.pickupRound !== snapshot.powerUps.seed) {
+        this.teleport.reset()
+        this.pickupRound = snapshot.powerUps.seed
+      }
+      this.applyPowerUpSnapshot(snapshot.powerUps)
+    }
     this.publish()
   }
 
@@ -274,7 +302,18 @@ export class ModeManager implements IGameplaySystem {
   }
 
   private readonly publish = (): void => {
+    this.syncRoundPickups()
     this.bus.emit('gameplay:state', this.getState())
+  }
+
+  private syncRoundPickups() {
+    if (!this.hunt || !this.powerups || this.hunt.layoutSeed === undefined) return
+    const arena = this.hunt.activeArena
+    if (this.pickupRound === this.hunt.layoutSeed && this.pickupArena === arena.id) return
+    this.pickupRound = this.hunt.layoutSeed
+    this.pickupArena = arena.id
+    this.teleport.reset()
+    this.powerups.setMode('hide-and-seek', arena, this.pickupRound)
   }
 
   getState(): GameplayState {
@@ -283,6 +322,7 @@ export class ModeManager implements IGameplaySystem {
       mode: this.mode,
       demolitionDamage: this.demolition?.getDamage() ?? copyDamage(this.damage),
       toppledTreeIds: this.demolition?.toppledTreeIds ?? [...this.fallen],
+      ...(this.powerups && { powerUps: this.powerups.getSnapshot() }),
       localLifeState: life,
       localHp: life === 'alive' ? 100 : 0,
       localMaxHp: 100,
@@ -297,13 +337,11 @@ export class ModeManager implements IGameplaySystem {
   getTeleportPolicy(destination?: Vec3): TeleportPolicy {
     const session = this.context?.network.getSession()
     const role = session && this.hunt ? this.hunt.getRole(session.localId) : undefined
-    const phase = this.hunt?.getState().phase
+    const phase = this.hunt?.phase
     const life = (this.demolition?.pvp.lifeState ?? this.hunt?.lifeState ?? 'alive') as 'alive' | 'downed' | 'ghost'
     const policy = teleportPolicyFor(this.mode, role, phase, life, this.teleport)
-    if (destination && this.mode === 'hide-and-seek' && role === 'seeker' && phase === 'seeking' && this.hunt) {
-      if (!isInsideArena(destination, this.hunt.activeArena, 6)) {
-        return { ...policy, allowed: false, reason: '传送范围不能超过模式区域' }
-      }
+    if (destination && this.hunt && life !== 'ghost' && !canLandInArena(destination, this.hunt.activeArena)) {
+      return { ...policy, allowed: false, reason: '只能传送到当前躲猫猫活动圈内的可用地标' }
     }
     return policy
   }
@@ -311,8 +349,8 @@ export class ModeManager implements IGameplaySystem {
   canTeleportNow(destination?: Vec3): boolean { return this.getTeleportPolicy(destination).allowed }
 
   consumeTeleportCooldown(destination?: Vec3): boolean {
-    if (!this.canTeleportNow(destination)) return false
-    return this.teleport.consume()
+    const policy = this.getTeleportPolicy(destination)
+    return policy.allowed && (!policy.cooldownTotalSec || this.teleport.consume())
   }
 
   getActiveBuffs(peerId?: string): ActiveBuff[] {
@@ -338,15 +376,35 @@ export class ModeManager implements IGameplaySystem {
 
   getDebrisMeshes(): Mesh[] { return this.demolition?.getDebrisMeshes() ?? this.empty }
 
+  private updatePickups(dt: number, pose: AvatarPoseState) {
+    const ctx = this.context, items = this.powerups
+    if (!ctx || !items) return
+    let changed = items.update(dt)
+    const session = ctx.network.getSession()
+    if (!session.isHost) return
+    // Only the host awards pickups, using the last accepted live poses.
+    // No client-supplied pickup claims, cooldowns or score bonuses.
+    const visit = (id: string, at: AvatarPoseState) => {
+      if ((at.lifeState ?? 'alive') !== 'alive') return
+      const role = this.hunt?.getRole(id) ?? 'spectator'
+      if (this.hunt && (role === 'spectator' || (role === 'seeker' && this.hunt.phase !== 'seeking'))) return
+      if (this.demolition && !this.demolition.pvp.canFire(id)) return
+      const kind = items.tryPickup(id, at.position, role)
+      if (!kind) return
+      changed = true
+      if (kind === 'medkit') this.demolition?.pvp.heal(id, 30)
+      if (kind === 'utility-charge' && role === 'hider') this.hunt?.setKiteScoreMultiplier(id, 1.5, 15)
+    }
+    visit(session.localId, pose)
+    for (const player of ctx.network.getRemotePlayers()) visit(player.peerId, player.pose)
+    if (changed) this.publish()
+  }
+
   update(dt: number, localPose: AvatarPoseState, input?: ControlFrame): void {
     if (!this.context || !Number.isFinite(dt) || dt < 0) return
     this.pose = localPose
     this.teleport.advance(dt)
-    this.powerups?.update(dt)
-    if (this.powerups && this.hunt && this.powerUpArenaId !== this.hunt.activeArena.id) {
-      this.powerUpArenaId = this.hunt.activeArena.id
-      this.powerups.setMode('hide-and-seek', this.hunt.activeArena)
-    }
+    this.updatePickups(dt, localPose)
     if (input && this.demolition?.pvp.active) {
       this.demolition.pvp.interact(!!input.interactHold)
       if (input.sosPressed && this.demolition.pvp.lifeState === 'downed') {
@@ -357,18 +415,13 @@ export class ModeManager implements IGameplaySystem {
     this.demolition?.update(dt, localPose, this.weapon)
     this.hunt?.update(dt, localPose, input)
     this.footsteps?.update(localPose, input?.sprint)
-    const zone = Math.hypot(localPose.position[0], localPose.position[2]) <= 55
-      ? 'quiet-dongfanghong' as const
-      : musicZone(this.context, localPose.position, localPose.lifeState ?? 'alive',
-        !!this.demolition?.pvp.active || !!this.hunt?.endgame)
+    const zone = musicZone(this.context, localPose.position, localPose.lifeState ?? 'alive',
+      !!this.demolition?.pvp.active || !!this.hunt?.endgame)
     if (zone !== this.bgmZone) {
       this.context.sound.setBgmZone?.(zone)
       this.bgmZone = zone
     }
-    const sound = this.context.sound as typeof this.context.sound & {
-      setMode?: (mode: GameModeId, intense?: boolean) => void
-    }
-    sound.setMode?.(this.mode, !!this.hunt?.endgame)
+    this.context.sound.setMode?.(this.mode, !!this.demolition?.pvp.active || !!this.hunt?.endgame)
     this.context.sound.update?.(dt)
   }
 

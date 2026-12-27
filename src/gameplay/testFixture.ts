@@ -55,6 +55,7 @@ export async function fixture(
   const scenery = new Map<string, Box3>()
   if (landmarks.length) scenery.set(hall.id, new Box3().setFromCenterAndSize(new Vector3(...hall.position), new Vector3(...hall.size)))
   const physics = {
+    findLanding: vi.fn<NonNullable<IPhysicsWorld['findLanding']>>(position => [...position]),
     init: vi.fn(), registerStaticTrimesh: vi.fn(), stepPlayer: vi.fn(), teleportPlayer: vi.fn(), step: vi.fn(), dispose: vi.fn(),
     applyPlayerImpulse: vi.fn(), setDownedMode: vi.fn(), setGhostMode: vi.fn(),
     registerStaticBox: vi.fn<IPhysicsWorld['registerStaticBox']>((id, centre, half) => {
@@ -82,7 +83,7 @@ export async function fixture(
   let mode: CameraMode = 'third-person'
   const sound = {
     unlock: vi.fn(), setMuted: vi.fn(), setVolume: vi.fn(), play: vi.fn(), playCue: vi.fn(),
-    updateListener: vi.fn(), setBgmZone: vi.fn(), dispose: vi.fn(),
+    updateListener: vi.fn(), setBgmZone: vi.fn(), setMode: vi.fn(), playPickupChime: vi.fn(), dispose: vi.fn(),
   }
 
   const context = {
