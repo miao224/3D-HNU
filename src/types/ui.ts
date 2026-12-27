@@ -1,7 +1,7 @@
 import type { CameraMode, PlayerProfile } from './avatar'
 import type { GameplayState, WeaponId } from './gameplay'
 import type { NetworkSession } from './network'
-import type { HideSeekArenaSpec, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, TimeOfDay, Vec3 } from './world'
+import type { HideSeekArenaSpec, InteriorZoneStatus, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, TimeOfDay, Vec3 } from './world'
 
 export interface UISettings {
   quality: QualityTier
@@ -22,6 +22,7 @@ export interface UIState {
   weapon: WeaponId
   landmarks: LandmarkInfo[]
   propCatalog: PropCatalogItem[]
+  interiorZone?: InteriorZoneStatus | null
   minimap?: MinimapConfig | null
   hideSeekArenas?: HideSeekArenaSpec[]
 }

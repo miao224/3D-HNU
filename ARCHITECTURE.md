@@ -1,5 +1,114 @@
 # 3D-HNU · Integration guide
 
+## V4 · Wave 6.1 ownership and contracts
+
+This section governs Wave 6.1 and supersedes the V3 ownership, loading and
+performance guidance below. Keep the existing factories, event bus, plain
+Three.js, TypeScript and Vite. Run `npm ci` in each new worktree and run
+`npm run typecheck`, `npm test` and `npm run build` before integration.
+
+| Sole writer | Paths for Wave 6.1 | Responsibility |
+| --- | --- | --- |
+| `wt-v4-hd-campus-colliders` | `scripts/blender/**`, `public/assets/**` and the non-interior world files enumerated below | Own all exports, manifest generation and validation, outdoor visuals, accurate ground, exterior collision, fences, facilities, entrance cuts and signs, landmarks and chunk streaming. |
+| `wt-v4-rich-interiors` | `src/world/Interior*.ts` and `src/world/interiors.test.ts` | Own the interior catalog, room design, furnishings, indoor collision, streaming, floor/room events and interior unit tests. |
+| `wt-v4-physics-walkability-voidguard` | `src/physics/**`, `src/controls/**`, `src/core/**`, `src/avatar/**` | Own Rapier registration, movement, readiness checks, recovery, teleport validation, camera and avatar motion including skirt clearance. |
+| `wt-v4-teleport-map-ui` | `src/ui/**`, `src/styles/**`, `src/gameplay/HideAndSeekMode.ts`, `src/gameplay/PropLayout.ts`, `src/network/**` | Own the categorized map, HUD, rescue toast and only the gameplay or network integration needed for these features. |
+
+The world split is case-insensitive. Reserve every `src/world/Interior*` path
+for rich interiors. The campus worktree owns all other `src/world/` files.
+
+- Campus owns `AnimeAtmosphere.ts`, `CampusGround.ts`, `CampusLoader.ts`,
+  `InstancedTrees.ts`, `LandmarkMarkers.ts`, `Sanctuaries.ts`, `Trees.ts`,
+  `assets.test.ts`, `barriers.ts`, `colliders.ts`, `fallback.ts`, `index.ts`,
+  `lampGlow.ts`, `manifest.ts`, `presentation.ts`, `sky.ts` and `world.test.ts`.
+  New `CampusWorld.ts`, `CampusPresentation.ts`, `CampusChunks.ts` and
+  `Landmarks.ts`, if introduced, also belong here.
+- Interiors owns `InteriorCatalog.ts`, `InteriorGenerator.ts`, `InteriorMeshes.ts`,
+  `InteriorFurnishings.ts`, `InteriorStreamer.ts`, `interiors.test.ts`, new
+  `InteriorColliders.ts` and `Interior*.test.ts`. Campus alone updates the
+  serialized interior data and the asset integration test.
+- The coordinator retains everything else, including `src/types/**`,
+  `src/main.ts`, `tests/**`, other gameplay files and tests, audio, root files,
+  docs and build configuration. At `9e23fbc`, a case-insensitive check of all
+  209 tracked paths assigned 59, 6, 37 and 43 files respectively to the four
+  rows, with 64 retained by the coordinator and zero shared paths.
+
+### Data exchanged at the boundaries
+
+- `LandmarkSpec` aliases `LandmarkInfo`. Keep existing IDs and derive yaw with
+  `atan2(x - lookAt.x, z - lookAt.z)` in radians. Supply 28–32 ground-tested
+  destinations across `heritage`, `academic`, `sports-lake` and `campus-life`.
+  `enterable` requires a matching `interiorId` and an unobstructed, unprotected
+  entrance. `protected` always takes precedence. Missing metadata preserves V3
+  behavior. Derive arena lists from usable positions inside each radius.
+- Campus generates one `InteriorZoneSpec` per approved modern building. The
+  manifest is authoritative. Each V4 zone names the single `chunkId` that owns
+  its facade, even across seams. Pass the loaded chunk's validated zones in
+  `scene.userData.interiorZones` before the existing `InteriorCatalog.inspect(scene)`
+  call, including in the export verifier. Interiors consumes that array and
+  retains its legacy catalog for older assets. An empty array means no zones.
+  Keep `archetype` as the existing seeded prop pool. Use
+  `designArchetype ?? archetype` for layout. Lecture and gymnasium use `academic`,
+  canteen uses `cafe-club`, and library, lab and dorm retain their own pools.
+  Keep the 6–18 validated prop anchors per zone available to all peers even
+  when the local room is unloaded.
+- Use the same `portal` in Blender, exterior collision and the interior plan.
+  `position` equals `entrancePosition` at finished floor height, `width` equals
+  `doorWidth`, and the outward normal is local +Z rotated by `entranceYaw`.
+  Zone `width` and `depth` are local plan dimensions. The plan centre is the
+  XZ midpoint of `bounds` at `bounds.min[1]`. Measure the door offset along
+  local +X. Clip the oriented opening through every facade layer inside
+  `cutoutBounds`. Target 3.6 × 3.2 m clear. Campus retains the exterior frame,
+  mat and readable sign at 40 m even when the interior has streamed out.
+  Interiors aligns the threshold, stairs, room floors and indoor side rails.
+- Campus creates one `FenceSegmentSpec` per uninterrupted panel and builds
+  the visible span and collision from the same endpoints. Split at gates,
+  grade changes and turns. Preserve true heights and use 0.25–0.35 m full
+  thickness for rails and wire mesh. Use oriented boxes for level spans and
+  fitted prisms for slopes. `facilityColliders` contains only solid parts such
+  as poles, posts or seats. Campus must validate and return both new manifest
+  arrays in `src/world/manifest.ts`. The V3 parser drops unknown top-level fields.
+  Include the chunk in each facility ID. Deliver boxes once via `getExtraSolidColliders`
+  or `world:solid-added`, and meshes via the existing collider APIs. Core
+  registers by stable ID and removes by the same ID. Never fill a gate,
+  courtyard, goal mouth or court with a convex hull.
+- Load the core plaza and confirm Rapier support before starting play. Stream
+  the other three chunks in the background. `getChunkColliderReady` reports
+  world delivery and `getGroundHeightAt(x, z, ceiling?)` samples exterior
+  support, returning null when absent. Core verifies the actual registered
+  floor, slope and capsule clearance before releasing gravity or accepting
+  a spawn. Keep the last validated support until the destination is ready.
+  Preserve legitimate negative elevations, upper floors and ghost flight.
+- Interiors emits `world:interior-zone` on local building, one-based floor or
+  room changes and null on exit or unload. UI displays `UIState.interiorZone`
+  and listens for updates. Physics emits `physics:void-rescue` once after a
+  successful recovery. UI announces it once. Both events stay local.
+
+### Release constraints
+
+Preserve close-up detail on every tier. Use 1°–2° planar dissolve on eligible
+flat faces, preserve UV and material seams, sharp edges, windows, eaves and
+inscriptions, and reject changed silhouettes or missing panels. Never use
+global collapse or largest-face truncation to meet a size target. Use Meshopt,
+1024 px WebP hero maps, material batching, instancing and distant LOD. Prefer
+14–20 MB for the four visual and collision pairs, with a 24 MB ceiling.
+Keep dedicated, watertight collision within 55,000 Rapier triangles including
+active interiors. Target 15–20 draws for repeated outdoor facilities and trees,
+at most 12 draws and 20,000 triangles per interior, at most two active interiors
+and at most 220 total draws. Profile desktop at 60 FPS and reduce mobile DPR,
+shadows and distant detail first. Verify door openings, seams, ramps, tracks,
+gates and teleports with the shipped capsule. Test all skirted presets through
+full movement and emote cycles, then check side and three-quarter views.
+
+Keep every protected site and exclusion below intact. No cuts, replacement,
+demolition or prop intrusion at protected buildings. Preserve the statue's
+dignity, 16 m sanctuary and 55 m Dongfanghong BGM silence, first-visit 15 s
+unskippable notice, lobby-only nickname editing, ghost isolation and the
+multiplayer ban on manual restoration. Preserve MITNC-1.0 notices and exclusions.
+Keep source models and video references read-only.
+
+## V3 baseline and shared integration reference
+
 The browser runs one Three.js scene, one WebGL 2 renderer and one animation loop.
 The lobby becomes interactive after the three campus chunks, physics and player
 systems are ready. The simulation starts when the player enters the campus.

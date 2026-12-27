@@ -6,6 +6,9 @@ export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'night'
 export type QualityTier = 'low' | 'medium' | 'high'
 export type SurfaceMaterial = 'stone' | 'grass' | 'wood' | 'tile' | 'road'
 export type InteriorArchetype = 'academic' | 'library' | 'lab' | 'cafe-club' | 'dorm' | 'shop'
+/** Visual layout. Keep the six existing archetypes as deterministic prop pools. */
+export type InteriorDesignArchetype = InteriorArchetype | 'lecture' | 'gymnasium' | 'canteen'
+export type LandmarkCategory = 'heritage' | 'academic' | 'sports-lake' | 'campus-life'
 export type HideSeekArenaId = 'core-academic' | 'yuelu-hall' | 'full-campus'
 
 export interface MapBounds {
@@ -55,7 +58,14 @@ export interface LandmarkInfo {
   position: Vec3
   lookAt: Vec3
   chunkId: string
+  category?: LandmarkCategory
+  enterable?: boolean
+  protected?: boolean
+  /** References InteriorZoneSpec.id. Protected destinations never have an interior. */
+  interiorId?: string
 }
+
+export type LandmarkSpec = LandmarkInfo
 
 export interface CampusChunkEntry {
   id: string
@@ -87,10 +97,26 @@ export interface DestructibleTargetSpec {
   interiorBuildingId?: string
 }
 
+/** One opening shared by the exported facade, collision shell and streamed lobby. */
+export interface InteriorDoorPortalSpec {
+  /** World-space centre of the finished threshold at floor level. */
+  position: Vec3
+  /** Horizontal outward unit vector [sin(entranceYaw), 0, cos(entranceYaw)]. */
+  normal: Vec3
+  /** Clear dimensions in metres after fitting the frame. */
+  width: number
+  height: number
+  label: string
+  /** World AABB enclosing the cut through all facade layers, including the reveal. */
+  cutoutBounds: { min: Vec3; max: Vec3 }
+}
+
 export interface InteriorZoneSpec {
   id: string
   name: string
   buildingId: string
+  /** Single owning chunk for a building that may straddle a stream boundary. */
+  chunkId?: string
   archetype: InteriorArchetype
   seed: number
   bounds: { min: Vec3; max: Vec3 }
@@ -99,7 +125,20 @@ export interface InteriorZoneSpec {
   entrancePosition: Vec3
   entranceYaw: number
   doorWidth?: number
+  designArchetype?: InteriorDesignArchetype
+  portal?: InteriorDoorPortalSpec
+  /** Local plan dimensions along the facade and inward, before rotation. */
+  width?: number
+  depth?: number
   propAnchors: Vec3[]
+}
+
+export interface InteriorZoneStatus {
+  buildingId: string
+  buildingName: string
+  /** One-based storey number. */
+  floor: number
+  roomLabel: string
 }
 
 export interface DestructibleTreeSpec {
@@ -124,6 +163,20 @@ export interface SolidBox {
   tag?: string
 }
 
+/** One uninterrupted visible span. A gate is a gap between spans. */
+export interface FenceSegmentSpec {
+  id: string
+  chunkId: string
+  kind: 'railing' | 'balustrade' | 'handrail' | 'fence' | 'chain-link' | 'wall'
+  /** World-space bottom centreline endpoints, following the grade. */
+  start: Vec3
+  end: Vec3
+  /** Vertical rise from each endpoint to the visible top, in metres. */
+  height: number
+  /** Full collision thickness in metres, measured perpendicular to the span. */
+  thickness: number
+}
+
 export interface PropCatalogItem {
   id: string
   name: string
@@ -145,6 +198,9 @@ export interface CampusChunkManifest {
   destructibles: DestructibleTargetSpec[]
   propCatalog: PropCatalogItem[]
   interiors?: InteriorZoneSpec[]
+  fenceSegments?: FenceSegmentSpec[]
+  /** Individual solid parts of fixed facilities, excluding fence spans. */
+  facilityColliders?: SolidBox[]
   minimap?: MinimapConfig
   treePrototypes?: TreePrototypeSpec[]
   trees?: DestructibleTreeSpec[]
@@ -171,6 +227,10 @@ export interface IWorldSystem {
   getSurfaceAt?(pos: Vec3): SurfaceMaterial
   isInsideDongfanghongBgmQuietZone?(pos: Vec3): boolean
   getExtraSolidColliders?(): SolidBox[]
+  /** True once the world has supplied collision geometry for this coordinate. */
+  getChunkColliderReady?(x: number, z: number): boolean
+  /** Highest walkable outdoor surface at or below ceiling, or null if unavailable. */
+  getGroundHeightAt?(x: number, z: number, ceiling?: number): number | null
   getMinimapConfig?(): MinimapConfig | null
   getHideSeekArenas?(): HideSeekArenaSpec[]
   setTreeVisible?(treeId: string, visible: boolean): void

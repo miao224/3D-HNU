@@ -4,7 +4,7 @@ import type { DemolitionEvent, GameplayState, SoundId, WeaponId } from './gamepl
 import type { ChatMessage, NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from './network'
 import type { PlayerPhysicsState } from './physics'
 import type { ToastMessage, UISettings } from './ui'
-import type { HideSeekArenaSpec, LandmarkId, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
+import type { HideSeekArenaSpec, InteriorZoneStatus, LandmarkId, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
 
 /**
  * Local, synchronous event protocol. Only NetworkMessage crosses a transport.
@@ -22,12 +22,20 @@ export interface AppEventMap {
   'world:ready': { landmarks: LandmarkInfo[]; propCatalog: PropCatalogItem[]; minimap?: MinimapConfig | null; hideSeekArenas?: HideSeekArenaSpec[] }
   'world:time': TimeOfDay
   'world:teleport': LandmarkId
+  /** Local indoor HUD state. Clear on exit, unload or teardown. */
+  'world:interior-zone': InteriorZoneStatus | null
   /** Incremental collider changes after the initial getColliderMeshes() pass. */
   'world:collider-added': { id: string; mesh: Mesh }
   'world:solid-added': SolidBox
   'world:collider-removed': string
   'physics:player': PlayerPhysicsState
   'physics:teleported': Vec3
+  /** Local notification after a validated recovery. Never a teleport request. */
+  'physics:void-rescue': {
+    from: Vec3
+    to: Vec3
+    reason: 'void' | 'out-of-bounds' | 'unloaded' | 'unsafe-teleport'
+  }
 
   'controls:enabled': boolean
   'controls:primary': void
