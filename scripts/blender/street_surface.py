@@ -87,5 +87,38 @@ def drape(data):
     return result
 
 
+def trim_covered(data):
+    """Remove only sidewalk fragments buried by the restored stonework."""
+    def planes(key):
+        t = np.asarray(data[key]).reshape(-1, 3, 3)
+        n = np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0])
+        valid = np.abs(n[:, 1]) > 1e-7
+        t, n = t[valid], n[valid]
+        eq = np.column_stack((-n[:, 0], -n[:, 2], (n*t[:, 0]).sum(1))) / n[:, 1, None]
+        return np.flatnonzero(valid), t[:, :, [0, 2]], eq
+
+    ids, walks, grade = planes("walks")
+    _, steps, top = planes("steps")
+    polygons = sh.polygons(walks)
+    tree = sh.STRtree(sh.polygons(steps))
+    changes = {}
+    for i, j in tree.query(polygons, predicate="intersects").T:
+        cut = higher(steps[j], grade[i], top[j], False)
+        if cut is None or polygons[i].intersection(cut).area < 1e-8:
+            continue
+        changes[i] = changes.get(i, polygons[i]).difference(cut)
+    result = {}
+    for i, area in changes.items():
+        pieces = sh.constrained_delaunay_triangles(area)
+        pts = sh.get_coordinates(pieces).reshape(-1, 4, 2)[:, :3]
+        y = pts @ grade[i, :2] + grade[i, 2]
+        xyz = np.stack((pts[:, :, 0], y, pts[:, :, 1]), axis=2)
+        up = np.cross(xyz[:, 1]-xyz[:, 0], xyz[:, 2]-xyz[:, 0])[:, 1]
+        xyz[up < 0] = xyz[up < 0, ::-1]
+        result[int(ids[i])] = xyz[np.abs(up) > 1e-6].reshape(-1, 3).tolist()
+    return result
+
+
 if __name__ == "__main__":
-    json.dump(drape(json.load(sys.stdin)), sys.stdout)
+    process = trim_covered if "--trim" in sys.argv else drape
+    json.dump(process(json.load(sys.stdin)), sys.stdout)
