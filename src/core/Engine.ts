@@ -1,5 +1,7 @@
 import {
-  ACESFilmicToneMapping, Color, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer,
+  ACESFilmicToneMapping, BoxGeometry, Color, DoubleSide, Group, InstancedMesh, Mesh,
+  FrontSide, MeshBasicMaterial, MeshLambertMaterial, OctahedronGeometry, PCFShadowMap, PerspectiveCamera,
+  RingGeometry, Scene, SRGBColorSpace, WebGLRenderer,
 } from 'three'
 import type { IEventBus } from '../types/events'
 import type { QualityTier } from '../types/world'
@@ -94,6 +96,33 @@ export class Engine {
     const renderer = this.renderer as WebGLRenderer & {
       compileAsync?: (scene: Scene, camera: PerspectiveCamera) => Promise<void>
     }
+    // ExplosionVfx creates these bounded primitive/material variants lazily on
+    // the first blast. Keep one temporary representative in the real scene so
+    // compileAsync also warms the three shader programs that otherwise caused
+    // a first-blast GPU hitch. The group is removed and every temporary GPU
+    // resource is disposed immediately after compilation.
+    const warm = new Group()
+    warm.name = '__v5-prewarm-effects'
+    warm.frustumCulled = false
+    const geometries = [new OctahedronGeometry(1), new RingGeometry(.9, 1, 16), new BoxGeometry(1, 1, 1)]
+    const materials = [
+      new MeshBasicMaterial({ color: 0xffbc46, transparent: true, opacity: .8, toneMapped: false, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+      new MeshLambertMaterial({ color: 0xb48c69, vertexColors: true }),
+      new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .46, toneMapped: false, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+      new MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: .89, toneMapped: false, depthWrite: false, side: FrontSide, forceSinglePass: true }),
+      new MeshLambertMaterial({ color: 0xb48c69 }),
+    ]
+    const basic = new Mesh(geometries[0], materials[0]); basic.frustumCulled = false
+    const rubble = new Mesh(geometries[2], materials[1]); rubble.frustumCulled = false
+    rubble.receiveShadow = true
+    const sparks = new InstancedMesh(geometries[0], materials[2], 2); sparks.frustumCulled = false
+    const smoke = new InstancedMesh(geometries[0], materials[3], 2); smoke.frustumCulled = false
+    const debris = new InstancedMesh(geometries[2], materials[4], 2); debris.frustumCulled = false; debris.receiveShadow = true
+    sparks.setColorAt(0, new Color(0xff8c35)); sparks.setColorAt(1, new Color(0xffffad))
+    smoke.setColorAt(0, new Color(0xd7baaa)); smoke.setColorAt(1, new Color(0x84788a))
+    debris.setColorAt(0, new Color(0xb48c69)); debris.setColorAt(1, new Color(0x5f5660))
+    warm.add(basic, rubble, sparks, smoke, debris)
+    scene.add(warm)
     try {
       if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
       else renderer.compile(scene, camera)
@@ -103,6 +132,10 @@ export class Engine {
       // methods are unavailable on a test or legacy renderer.
       try { renderer.compile(scene, camera) } catch { /* graceful fallback */ }
       if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+    } finally {
+      warm.removeFromParent()
+      for (const geometry of geometries) geometry.dispose()
+      for (const material of materials) material.dispose()
     }
   }
 

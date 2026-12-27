@@ -99,3 +99,11 @@ npm test
 - 18 栋现代建筑具有 3.6m × 3.2m 真正开口、玻璃门厅、发光门垫和可读「· 可进入」门牌。图书馆、阶梯教室、体育馆、实验室、食堂与宿舍均为多层室内，最多同时保留 2 栋，按材质合批。
 - 32 个传送点按地标历史、教学院系、运动与湖区、生活与入口分类，带搜索、缩放、平移、室内与文保标签。Demolition 传送冷却为 18 秒，躲猫猫搜寻者为 22 秒，躲藏者不能传送。躲猫猫搜寻者使用九发霰弹，文保区域只产生空中火花而不造成伤害或焦痕。
 - 躲猫猫拾取物同步速度、跳跃、护盾、医疗、传送充能、彩烟和风铃效果，临时效果固定在拾取地点，避免泄露躲藏者位置。结算显示「最强溜鬼王」与公开排行榜。
+## V5 Wave 7 Integration
+
+- Spatial campus bins keep the full close-up meshes while avoiding million-instance repacks. Startup shader prewarm covers campus materials, streamed interiors, explosions, the Seeker shotgun, pickup labels, and sports balls.
+- Rendering stability uses light-space texel-snapped directional shadows, depth-writing alpha-tested wire fences, and grounded lamp assemblies. The runtime census contains zero detached `#4516` lamp heads.
+- Outdoor fixtures are source-indexed into chunk-level fixed Rapier compound bodies. The inventory covers 608 bicycles, benches, lamps, planters, bins, lockers, sports fixtures, 872 toggleable tree-trunk cylinders, and indoor furniture solids while retaining doorway, goal-mouth, gate, and bike-aisle clearance.
+- Hide-and-Seek Seekers receive a crafted 3D shotgun in first person and on the third-person right-hand socket. Recoil, pump slide, muzzle flash, and nine-pellet tracers are gated to the Seeker seeking phase.
+- South Campus footballs and the six outdoor plus South Gym basketball courts use pooled dynamic Rapier spheres, kick or pickup input, goal and swish scoring, celebration audio, confetti, HUD score events, and out-of-bounds reset.
+- Settings exposes persisted look sensitivity from `0.2×` through `3.0×` in `0.05` steps for both pointer-lock mouse and mobile touch look. Every map power-up has a cached Chinese billboard nameplate with distance fade and no per-spawn texture allocation.

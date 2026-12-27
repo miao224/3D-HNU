@@ -1,6 +1,6 @@
 import {
   BufferGeometry, DataTexture, DoubleSide, Float32BufferAttribute, LinearFilter,
-  LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, Object3D, RepeatWrapping, Vector3,
+  Mesh, MeshBasicMaterial, Object3D, RepeatWrapping, Vector3,
 } from 'three'
 import { Model } from '../core/Model'
 import type { FenceSegmentSpec, SolidBox, Vec3 } from '../types/world'
@@ -29,14 +29,19 @@ function diamondWire() {
   }
   const map = new DataTexture(pixels, size, size)
   map.wrapS = map.wrapT = RepeatWrapping
-  map.minFilter = LinearMipmapLinearFilter
+  // Mipmapped alpha coverage lets the chain-link pattern switch coverage at
+  // sub-pixel distances, which produces high-frequency temporal shimmer while
+  // the camera moves. Keep linear filtering for smooth strands but sample the
+  // authored 256 px tile directly. The alpha test remains the single depth
+  // owner, so there is no transparent overdraw or z-fighting layer.
+  map.minFilter = LinearFilter
   map.magFilter = LinearFilter
-  map.generateMipmaps = true
+  map.generateMipmaps = false
   map.anisotropy = 8
   map.needsUpdate = true
   return new MeshBasicMaterial({
     color: 0x104949, map, side: DoubleSide, transparent: false,
-    alphaTest: .45, alphaToCoverage: true, forceSinglePass: true, depthWrite: true,
+    alphaTest: .45, alphaToCoverage: false, forceSinglePass: true, depthWrite: true,
   })
 }
 

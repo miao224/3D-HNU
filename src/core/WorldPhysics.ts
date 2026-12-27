@@ -29,7 +29,12 @@ export function connectWorldPhysics(bus: IEventBus, physics: FixturePhysics) {
     const { id, position, halfExtents, rotationY = 0, tag } = value
     if (!id || registered.has(id)) return
     const candidate = value as CylinderSolid
-    const cylinder = candidate.shape === 'cylinder' || id.includes('/cylinder/')
+    // Fixture exports use both the explicit `/cylinder/` namespace and the
+    // source-indexed `campus/<chunk>/tree/<treeId>` namespace. Tree trunks are
+    // intentionally represented by tight vertical cylinders so their canopy
+    // never becomes an invisible wall. Keep the tag check for callers that
+    // provide a tree id without the canonical path.
+    const cylinder = candidate.shape === 'cylinder' || id.includes('/cylinder/') || id.includes('/tree/') || tag === 'tree-trunk'
     const dimensions = candidate.cylinder
     const radius = candidate.radius ?? dimensions?.radius ?? Math.max(halfExtents[0], halfExtents[2])
     const halfHeight = candidate.halfHeight ?? dimensions?.halfHeight ?? halfExtents[1]
