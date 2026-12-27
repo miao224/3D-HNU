@@ -1,5 +1,6 @@
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type { IUI, UIState } from '../types/ui'
+import type { IWorldSystem } from '../types/world'
 import { localFacing } from '../network/LocalFacing'
 import { createChatAndEmotePanel } from './ChatAndEmotePanel'
 import { createGhostHud } from './GhostHud'
@@ -8,15 +9,21 @@ import { createModeGuide } from './ModeGuide'
 import { createLoadingOverlay } from './LoadingOverlay'
 import { createLobbyModal } from './LobbyModal'
 import { createMobileTouchHud } from './MobileTouchHud'
-import { createModeHudPanel } from './ModeHudPanel'
+import { createModeHudPanel, type ActiveBuff } from './ModeHudPanel'
 import { createSettingsModal } from './SettingsModal'
 import { createTeleportMapDrawer } from './TeleportMapDrawer'
-import { createToastAndCrosshair } from './ToastAndCrosshair'
+import { createToastAndCrosshair, RESCUE_TEXT } from './ToastAndCrosshair'
 import { createTopHudBar } from './TopHudBar'
 import { createVictoryModal } from './VictoryModal'
-import { el, isBlind, life, readPreference, savePreference, type Context, type Panel, type ViewState } from './dom'
+import { el, isBlind, isSeeker, life, readPreference, savePreference, type Context, type Panel, type TeleportPolicy, type ViewState } from './dom'
 
-function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
+export type { ActiveBuff, TeleportPolicy }
+export interface CampusUI extends IUI {
+  setTeleportPolicy(policy: TeleportPolicy | null): void
+  setActiveBuffs(buffs: readonly ActiveBuff[]): void
+}
+
+function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, colliderReady?: IWorldSystem['getChunkColliderReady']) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const subscriptions: Unsubscribe[] = []
@@ -47,7 +54,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   const loading = createLoadingOverlay(context)
   const lobby = createLobbyModal(context)
   const top = createTopHudBar(context)
-  const map = createTeleportMapDrawer(context, top.setPlace)
+  const map = createTeleportMapDrawer(context, top.setPlace, colliderReady)
   const mode = createModeHudPanel(context)
   const ghost = createGhostHud(context)
   const victory = createVictoryModal(context)
@@ -62,6 +69,37 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   veil.append(panels.settings, panels.room, panels.map, panels.victory)
   surface.append(hud, veil, mode.blind, lobby.element, loading, solemn.element, feedback.element)
   root.append(surface)
+
+  // Core owns successful teleports and the timer. Interpolate a single update
+  // locally so both controls tick together even when the simulation is paused.
+  let policy: TeleportPolicy | null = null
+  let expires = 0
+  let policyTimer: number | undefined
+  function refreshPolicy() {
+    window.clearTimeout(policyTimer)
+    const { mode, hideSeek } = state.gameplay
+    const hunt = mode === 'hide-and-seek' && life(state) !== 'ghost'
+      && (hideSeek.phase === 'hiding' || hideSeek.phase === 'seeking')
+    const blocked = hunt && (isBlind(state) || !isSeeker(state))
+    const remaining = Math.max(0, expires - performance.now())
+    const next: TeleportPolicy = {
+      allowed: !blocked && (policy?.allowed ?? true),
+      cooldownRemainingSec: Math.ceil(remaining / 1000),
+      cooldownTotalSec: policy?.cooldownTotalSec ?? 0,
+      reason: blocked ? (isBlind(state) ? '倒计时结束后解锁传送' : '躲藏者本局无法传送') : policy?.reason,
+    }
+    top.setTeleportPolicy(next)
+    map.setTeleportPolicy(next)
+    if (remaining > 0) policyTimer = window.setTimeout(refreshPolicy, Math.ceil(remaining % 1000 || 1000))
+  }
+  function setTeleportPolicy(next: TeleportPolicy | null) {
+    policy = next
+    const seconds = next?.cooldownRemainingSec ?? 0
+    expires = performance.now() + (Number.isFinite(seconds) ? Math.max(0, seconds) * 1000 : 0)
+    refreshPolicy()
+  }
+  signal.addEventListener('abort', () => window.clearTimeout(policyTimer), { once: true })
+  refreshPolicy()
 
   // Mobile keyboards can resize only the visual viewport. Keep the canvas
   // stable and fit text entry into the part of the page above the keyboard.
@@ -117,6 +155,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     veil.classList.toggle('celebrating', state.panel === 'victory')
     for (const [name, panel] of Object.entries(panels)) panel.hidden = !state.ready || state.panel !== name
     if (state.panel === 'map') map.refresh()
+    else map.pause()
     updateTouch()
     refreshHud()
     const enabled = !hud.hidden && !state.chatOpen
@@ -150,11 +189,12 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
 
   function refreshGame() {
     top.refresh()
+    refreshPolicy()
     guide.refresh()
-    victory.refresh()
-    if (state.panel === 'map') map.refresh()
     if (blind !== (state.ready && state.panel !== 'lobby' && isBlind(state))) layout()
     else refreshHud()
+    victory.refresh()
+    if (state.panel === 'map') map.refresh()
   }
 
   // Prevent keyboard focus passing through the notice to the lobby or settings.
@@ -184,6 +224,17 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     layout()
   })
   on('app:error', ({ message }) => bus.emit('ui:toast', { level: 'error', text: message, durationMs: 5000 }))
+  on('world:interior-zone', zone => {
+    state.interiorZone = zone
+    top.refreshLocation()
+  })
+  let lastRescue = -Infinity
+  on('physics:void-rescue', () => {
+    const now = performance.now()
+    if (now - lastRescue < 3500) return
+    lastRescue = now
+    bus.emit('ui:toast', { level: 'info', text: RESCUE_TEXT, durationMs: 2600 })
+  })
   on('world:ready', ({ landmarks, propCatalog, minimap, hideSeekArenas }) => {
     state.landmarks = landmarks
     state.propCatalog = propCatalog
@@ -209,7 +260,12 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   on('gameplay:state', gameplay => {
     const modeChanged = gameplay.mode !== state.gameplay.mode
     state.gameplay = gameplay
-    if (modeChanged) feedback.clearTransient()
+    if (modeChanged) {
+      feedback.clearTransient()
+      mode.setActiveBuffs([])
+      policy = null
+      expires = 0
+    }
     refreshGame()
   })
   on('avatar:life-state', ({ peerId, state: next }) => {
@@ -261,7 +317,8 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     }
     if (event.key !== 'Tab' || !state.panel) return
     const panel = panels[state.panel]
-    const fields = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled:not([hidden]),a[href]')]
+    const fields = [...panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,a[href],[tabindex="0"]')]
+      .filter(field => !field.closest('[hidden]'))
     if (!fields.length) return
     const first = fields[0]
     const last = fields[fields.length - 1]
@@ -274,7 +331,9 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
   }, { signal, capture: true })
   layout()
 
-  return () => {
+  function dispose() {
+    state.interiorZone = null
+    top.refreshLocation()
     solemn.dispose()
     lifetime.abort()
     subscriptions.forEach(off => off())
@@ -282,18 +341,25 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState) {
     surface.remove()
     if (controlsEnabled === false) bus.emit('controls:enabled', true)
   }
+  return { dispose, setTeleportPolicy, setActiveBuffs: mode.setActiveBuffs }
 }
 
-export function createUI(bus: IEventBus): IUI {
-  let remove: (() => void) | undefined
+export function createUI(bus: IEventBus, colliderReady?: IWorldSystem['getChunkColliderReady']): CampusUI {
+  let mounted: ReturnType<typeof mountCampus> | undefined
   return {
     mount(root, initialState) {
-      remove?.()
-      remove = mountCampus(bus, root, initialState)
+      mounted?.dispose()
+      mounted = mountCampus(bus, root, initialState, colliderReady)
+    },
+    setTeleportPolicy(policy) {
+      mounted?.setTeleportPolicy(policy)
+    },
+    setActiveBuffs(buffs) {
+      mounted?.setActiveBuffs(buffs)
     },
     dispose() {
-      remove?.()
-      remove = undefined
+      mounted?.dispose()
+      mounted = undefined
     },
   }
 }

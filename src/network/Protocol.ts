@@ -1,7 +1,8 @@
 import type { AvatarPoseState, PlayerProfile, SpeechBubbleData } from '../types/avatar'
-import type { DemolitionEvent, DemolitionMatchState, HideSeekState } from '../types/gameplay'
+import type { DemolitionEvent, DemolitionMatchState } from '../types/gameplay'
 import type { ChatMessage, NetworkMessage, RoomAction, RoomStateSnapshot } from '../types/network'
 import type { Vec3 } from '../types/world'
+import type { HuntRound, HuntStanding } from './HuntRound'
 
 export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
 export const ROLES = ['spectator', 'hider', 'seeker'] as const
@@ -91,12 +92,41 @@ function roundTiming(value: Record<string, unknown>) {
     && (value.seekingDurationSec === undefined || finite(value.seekingDurationSec, 0, 86400))
 }
 
-function hideSeek(value: unknown): value is HideSeekState {
-  return record(value) && choice(value.phase, PHASES) && finite(value.timeLeft, 0, 86400)
+function hasLocalState(value: Record<string, unknown>): boolean {
+  return 'interiorZone' in value || 'voidRescue' in value || 'world:interior-zone' in value || 'physics:void-rescue' in value
+}
+
+const standingFields = new Set<keyof HuntStanding>([
+  'peerId', 'nickname', 'team', 'caught', 'sightSeconds', 'kiteScore', 'kiteRate', 'catches',
+])
+
+function validStandings(rows: unknown, seekers: Set<string>, caught: Set<string>, phase: string): boolean {
+  if (rows === undefined) return true
+  if (!Array.isArray(rows) || rows.length > 512) return false
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (!record(row) || !validId(row.peerId) || seen.has(row.peerId) || !text(row.nickname, 32)
+      || Object.keys(row).some(key => !standingFields.has(key as keyof HuntStanding))
+      || row.team !== (seekers.has(row.peerId) ? 'seeker' : 'hider') || row.caught !== caught.has(row.peerId)
+      || !finite(row.sightSeconds, 0, 86400) || !finite(row.kiteScore, 0, 86400 * 22.5)
+      || !integer(row.catches, 512) || (row.kiteRate !== 0 && !finite(row.kiteRate, 10, 22.5))
+      || (row.kiteRate && (phase !== 'seeking' || row.team !== 'hider' || row.caught))) return false
+    seen.add(row.peerId)
+  }
+  return true
+}
+
+export function validHunt(value: unknown): value is HuntRound {
+  if (!record(value) || hasLocalState(value) || !idList(value.seekerIds) || !idList(value.caughtIds)) return false
+  const seekers = new Set(value.seekerIds), caught = new Set(value.caughtIds)
+  return choice(value.phase, PHASES) && finite(value.timeLeft, 0, 86400)
     && roundTiming(value) && (value.durationPreset === undefined || choice(value.durationPreset, DURATIONS))
     && (value.arenaId === undefined || choice(value.arenaId, ARENAS))
     && (value.layoutSeed === undefined || integer(value.layoutSeed, 0xffffffff))
-    && idList(value.seekerIds) && idList(value.caughtIds) && integer(value.soloBotsCount, 128)
+    && seekers.size === value.seekerIds.length && caught.size === value.caughtIds.length
+    && value.seekerIds.every(id => !caught.has(id))
+    && (value.seekerId === undefined || value.seekerId === value.seekerIds[0])
+    && validStandings(value.leaderboard, seekers, caught, value.phase) && integer(value.soloBotsCount, 128)
     && (value.winner === undefined || value.winner === 'hiders' || value.winner === 'seekers')
     && record(value.scores) && Object.keys(value.scores).length <= 1024
     && Object.entries(value.scores).every(([id, score]) => validId(id) && finite(score, -1e9, 1e9))
@@ -127,7 +157,7 @@ function snapshot(value: unknown): value is RoomStateSnapshot {
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
     || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, MAX_TOPPLED_TREE_IDS))
-    || !hideSeek(value.hideSeek) || !record(value.demolitionDamage)) return false
+    || hasLocalState(value) || !validHunt(value.hideSeek) || !record(value.demolitionDamage)) return false
   const targets = Object.entries(value.demolitionDamage)
   return targets.length <= 4096 && targets.every(([id, damage]) =>
     validId(id) && record(damage) && damage.targetId === id && finite(damage.maxHp, 0, 1e9)
@@ -142,7 +172,8 @@ function demolition(value: unknown): value is DemolitionEvent {
 
 /** These are requests. Gameplay still resolves hits, timing, range and scores on the host. */
 export function validAction(value: unknown): value is RoomAction {
-  if (!record(value) || 'actorId' in value || 'senderId' in value) return false
+  if (!record(value) || 'actorId' in value || 'senderId' in value || hasLocalState(value)
+    || 'leaderboard' in value || 'seekerIds' in value || 'seekerId' in value) return false
   switch (value.type) {
     case 'set-mode': return choice(value.mode, MODES)
     case 'set-time': return choice(value.timeOfDay, TIMES)

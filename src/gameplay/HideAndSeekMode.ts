@@ -1,12 +1,15 @@
 import { inSanctuary } from '../core/Monuments'
+import { drawSeekers, rankHunt, seekerCount, type HuntRound, type HuntStanding } from '../network/HuntRound'
+import type { NetworkManager } from '../network/NetworkManager'
 import type { AvatarPoseState } from '../types/avatar'
 import type { ControlFrame } from '../types/controls'
 import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, HideSeekRole, HideSeekState } from '../types/gameplay'
 import type { NetworkSession } from '../types/network'
-import type { HideSeekArenaId, HideSeekArenaSpec, Vec3 } from '../types/world'
+import type { IPhysicsWorld } from '../types/physics'
+import type { HideSeekArenaId, HideSeekArenaSpec, LandmarkInfo, Vec3 } from '../types/world'
 import { playCue } from '../audio/cues'
-import { ArenaBoundary, isInsideArena, isValidArenaId, resolveHideSeekArenas } from './ArenaBoundary'
+import { ArenaBoundary, isValidArenaId, resolveHideSeekArenas } from './ArenaBoundary'
 import { Blindfold } from './Blindfold'
 import { Effects } from './Effects'
 import { PlayerLife } from './PlayerLife'
@@ -18,17 +21,51 @@ import type { Aim } from './Scanner'
 import { botId, SoloPropBots } from './SoloPropBots'
 
 export const HIDE_SEEK_PRESETS = {
-  quick: { hidingDurationSec: 60, seekingDurationSec: 360 },
-  standard: { hidingDurationSec: 90, seekingDurationSec: 600 },
-  long: { hidingDurationSec: 120, seekingDurationSec: 900 },
+  quick: { hidingDurationSec: 60, seekingDurationSec: 720 },
+  standard: { hidingDurationSec: 90, seekingDurationSec: 1200 },
+  long: { hidingDurationSec: 120, seekingDurationSec: 1800 },
 } as const
 
 export const DEFAULT_ARENA_ID: HideSeekArenaId = 'core-academic'
+// Keep destinations inside the warning band used by ArenaBoundary. Old
+// manifests listed the stadium in Core and the square in Yuelu.
+export function canLandInArena(position: Vec3, arena?: HideSeekArenaSpec): boolean {
+  return position.every(Number.isFinite) && (!arena || arena.id === 'full-campus'
+    || Math.hypot(position[0] - arena.center[0], position[2] - arena.center[2]) <= arena.radius - 6)
+}
+
+function withLandmarks(arena: HideSeekArenaSpec, landmarks: LandmarkInfo[]): HideSeekArenaSpec {
+  const eligible = landmarks.filter(place => canLandInArena(place.position, arena))
+  const spawn = canLandInArena(arena.spawnPosition, arena) ? arena.spawnPosition
+    : (eligible.find(place => !inSanctuary(place.position)) ?? eligible[0])?.position
+  return { ...arena, spawnPosition: spawn ?? arena.spawnPosition, landmarkIds: eligible.map(place => place.id) }
+}
+
 const ENDGAME_WINDOW_SEC = 90
 const ENDGAME_PULSE_INTERVAL_SEC = 15
 const HIDER_HIDING_BOOST = 0.15
 const SEEKER_PATROL_BOOST = 0.12
 const GROUND_DRAG_K = 6.2
+const SIGHT_COSINE = Math.cos(52 * Math.PI / 180)
+
+/** Sight runs from the seeker's eyes to the visible body or disguise, never
+ * from an orbit camera that may already be around the corner. */
+export function kiteRate(
+  physics: Pick<IPhysicsWorld, 'raycast'>, seekers: readonly Aim[], target: Vec3, moving: boolean,
+): HuntStanding['kiteRate'] {
+  let rate: HuntStanding['kiteRate'] = 0
+  for (const { origin, direction } of seekers) {
+    const x = target[0] - origin[0], y = target[1] - origin[1], z = target[2] - origin[2]
+    const distance = Math.hypot(x, y, z)
+    if (distance > 38 || distance < .001 || (rate && distance > 20)) continue
+    if (x * direction[0] + y * direction[1] + z * direction[2] < SIGHT_COSINE * distance) continue
+    if (physics.raycast(origin, [x / distance, y / distance, z / distance], distance - .001)) continue
+    if (moving && distance <= 20) return 15
+    rate = 10
+    if (!moving) break
+  }
+  return rate
+}
 
 export function lobby(
   scores: Record<string, number> = {},
@@ -48,12 +85,14 @@ export function lobby(
   }
 }
 
-function copyState(state: HideSeekState): HideSeekState {
+function copyState(state: HuntRound): HuntRound {
   return {
     ...state,
+    seekerId: state.seekerIds[0],
     seekerIds: [...state.seekerIds],
     caughtIds: [...state.caughtIds],
     scores: { ...state.scores },
+    leaderboard: state.leaderboard?.map(row => ({ ...row })).sort(rankHunt),
   }
 }
 
@@ -62,7 +101,7 @@ export function participants(ctx: GameplayContext, session = ctx.network.getSess
 }
 
 export class HideAndSeekMode {
-  private state: HideSeekState
+  private state: HuntRound
   private readonly arenas: HideSeekArenaSpec[]
   private readonly boundary: ArenaBoundary
   private readonly blindfold: Blindfold
@@ -80,6 +119,10 @@ export class HideAndSeekMode {
   private readonly whistleAt = new Map<string, number>()
   private readonly scanAt = new Map<string, number>()
   private readonly remoteMorph = new Map<string, string | null>()
+  private readonly botPositions = new Map<string, Vec3>()
+  private readonly kiteBoosts = new Map<string, { multiplier: number; expires: number }>()
+  private lastBoardUpdate = 0
+  private boardChanged = false
   private localPose?: AvatarPoseState
   private propId: string | null = null
   private lockedYaw?: number
@@ -111,7 +154,7 @@ export class HideAndSeekMode {
 
   get activeArena(): HideSeekArenaSpec {
     const id = this.state.arenaId ?? DEFAULT_ARENA_ID
-    return this.arenas.find(a => a.id === id) ?? this.arenas[0]
+    return withLandmarks(this.arenas.find(a => a.id === id) ?? this.arenas[0], this.ctx.world.getLandmarks())
   }
 
   private setLayout(seed: number, force = false): void {
@@ -120,7 +163,7 @@ export class HideAndSeekMode {
     if (!force && this.layout?.seed === seed && this.layout.arena?.id === arena.id) return
     this.layout = new PropLayout(
       this.ctx.physics,
-      this.ctx.world.getLandmarks(),
+      this.ctx.world.getLandmarks().filter(place => arena.landmarkIds.includes(place.id)),
       this.catalog,
       seed,
       this.ctx.world.getInteriorZones?.() ?? [],
@@ -137,7 +180,7 @@ export class HideAndSeekMode {
     return this.state.phase === 'hiding' || this.state.phase === 'seeking'
   }
 
-  getState(): HideSeekState { return copyState(this.state) }
+  getState(): HuntRound { return copyState(this.state) }
 
   getRole(id: string): HideSeekRole {
     if (!this.playing || this.state.caughtIds.includes(id)) return 'spectator'
@@ -221,7 +264,7 @@ export class HideAndSeekMode {
       return
     }
     if (action.type === 'start-round' && session.isHost && !this.playing) {
-      this.startRound(actorId, action)
+      this.startRound(action)
       return
     }
     if (!this.playing) return
@@ -239,11 +282,10 @@ export class HideAndSeekMode {
     }
   }
 
-  private startRound(actorId: string, config?: Extract<GameplayAction, { type: 'start-round' }>): void {
+  private startRound(config?: Extract<GameplayAction, { type: 'start-round' }>): void {
     const players = [...participants(this.ctx)]
     const solo = players.length === 1
-    const previous = players.indexOf(this.state.seekerIds[0])
-    const seeker = previous < 0 ? actorId : players[(previous + 1) % players.length]
+    const seekerIds = drawSeekers(players, this.state.seekerIds)
     const scores = { ...this.state.scores }
     for (const id of players) if (!Object.hasOwn(scores, id)) scores[id] = 0
 
@@ -269,7 +311,7 @@ export class HideAndSeekMode {
       seekingDurationSec,
       durationPreset: this.state.durationPreset ?? 'standard',
       arenaId,
-      seekerIds: [seeker],
+      seekerIds,
       soloBotsCount: solo ? (config?.soloBotsCount && config.soloBotsCount > 0 ? Math.min(8, Math.floor(config.soloBotsCount)) : 5) : 0,
     }
     this.setLayout(layoutSeed, true)
@@ -279,9 +321,11 @@ export class HideAndSeekMode {
 
   private ensurePlayerInsideArena(arena: HideSeekArenaSpec): AvatarPoseState | undefined {
     const pose = this.localPose
-    const outside = !pose || !isInsideArena(pose.position, arena, 4) || inSanctuary(pose.position)
+    if (this.state.caughtIds.includes(this.localId)) return pose
+    const outside = !pose || !canLandInArena(pose.position, arena) || inSanctuary(pose.position)
     if (this.arenaExplicitlyChosen || outside) {
       this.arenaExplicitlyChosen = false
+      if (!canLandInArena(arena.spawnPosition, arena)) return pose
       this.ctx.physics.teleportPlayer([...arena.spawnPosition])
       if (pose) {
         return { ...pose, position: [...arena.spawnPosition] }
@@ -320,6 +364,7 @@ export class HideAndSeekMode {
       this.bots.sync(this.state.caughtIds)
     }
     for (const peer of this.state.caughtIds) this.ghost(peer)
+    if (this.ctx.network.getSession().isHost) this.syncStandings()
     this.ctx.sound.play('round-start')
     if (this.getRole(this.localId) === 'hider') {
       this.hint((this.state.hidingDurationSec ?? HIDE_SEEK_PRESETS.standard.hidingDurationSec) + ' 秒躲藏（' + arena.name + '）· 点击切换伪装，交互键锁定朝向')
@@ -391,6 +436,86 @@ export class HideAndSeekMode {
     this.state.scores = { ...this.state.scores, [id]: current + delta }
   }
 
+  /** The round board is independent of the cross-round whistle/catch scores. */
+  private syncStandings(): void {
+    const network = this.ctx.network as Partial<Pick<NetworkManager, 'nicknameFor'>>
+    const old = new Map(this.state.leaderboard?.map(row => [row.peerId, row]))
+    const names = new Map(this.ctx.network.getRemotePlayers().map(p => [p.peerId, p.nickname]))
+    this.state.leaderboard = [...this.roster].map(peerId => {
+      const previous = old.get(peerId)
+      const seeker = this.state.seekerIds.includes(peerId)
+      const caught = this.state.caughtIds.includes(peerId)
+      const bot = this.bots && peerId !== this.localId
+      const nickname = bot ? '校园 AI ' + (Number(peerId.slice(4)) + 1)
+        : network.nicknameFor?.(peerId) ?? names.get(peerId) ?? previous?.nickname ?? '湖大学子'
+      return {
+        peerId, nickname, caught, team: seeker ? 'seeker' : 'hider',
+        sightSeconds: previous?.sightSeconds ?? 0, kiteScore: previous?.kiteScore ?? 0,
+        kiteRate: seeker || caught ? 0 : previous?.kiteRate ?? 0, catches: previous?.catches ?? 0,
+      }
+    })
+  }
+
+  /** Called only by the host's pickup system. Repeated pickups replace the
+   * current bonus rather than stacking it. */
+  setKiteScoreMultiplier(peerId: string, multiplier: number, durationSec: number): void {
+    if (!this.ctx.network.getSession().isHost || this.getRole(peerId) !== 'hider') return
+    if (!Number.isFinite(multiplier) || !Number.isFinite(durationSec) || multiplier <= 1 || durationSec <= 0) {
+      this.kiteBoosts.delete(peerId)
+      return
+    }
+    this.kiteBoosts.set(peerId, { multiplier: Math.min(multiplier, 1.5), expires: this.time + durationSec })
+  }
+
+  // The host may be far away from two remote players. A ray through an
+  // unloaded room is not evidence that a seeker can see through its walls.
+  private sightReady(at: Vec3): boolean {
+    const { world } = this.ctx
+    if (world.getChunkColliderReady?.(at[0], at[2]) === false) return false
+    if (!world.isInteriorActive) return true
+    const room = world.getInteriorAt?.(at)
+    return !room || world.isInteriorActive(room.id)
+  }
+
+  private scoreSight(seconds: number, endTime: number): void {
+    if (seconds <= 0) return
+    if (!this.state.leaderboard) this.syncStandings()
+    const poses = new Map(this.ctx.network.getRemotePlayers().map(p => [p.peerId, p.pose]))
+    if (this.localPose) poses.set(this.localId, this.localPose)
+    const seekers: Aim[] = []
+    for (const id of this.state.seekerIds) {
+      const pose = poses.get(id)
+      if (pose && this.roster.has(id) && (pose.lifeState ?? 'alive') === 'alive' && this.sightReady(pose.position)) {
+        seekers.push(eyeRay(pose))
+      }
+    }
+    const bots = this.bots?.targets()
+    for (const row of this.state.leaderboard!) {
+      if (row.team !== 'hider' || row.caught) continue
+      const pose = poses.get(row.peerId)
+      const bot = bots?.find(root => root.userData.peerId === row.peerId)
+      const at = pose?.position ?? bot?.position.toArray()
+      if (row.kiteRate) this.boardChanged = true
+      row.kiteRate = 0
+      if (!at || !seekers.length || (pose?.lifeState ?? 'alive') !== 'alive' || !this.sightReady(at)) continue
+      const prop = pose?.morphedPropId ?? bot?.userData.morphPropId
+      const item = prop && this.catalog.find(p => p.id === prop)
+      const target: Vec3 = [at[0], at[1] + (item ? item.colliderSize[1] * .6 : 1.51), at[2]]
+      const last = this.botPositions.get(row.peerId)
+      const moving = pose ? pose.speed > .1 : !!last && Math.hypot(at[0] - last[0], at[2] - last[2]) > .001
+      if (bot) this.botPositions.set(row.peerId, at)
+      const rate = kiteRate(this.ctx.physics, seekers, target, moving)
+      const boost = this.kiteBoosts.get(row.peerId)
+      const bonusSeconds = boost ? Math.max(0, Math.min(seconds, boost.expires - endTime + seconds)) : 0
+      if (boost && boost.expires <= endTime) this.kiteBoosts.delete(row.peerId)
+      if (!rate) continue
+      this.boardChanged = true
+      row.kiteRate = rate * (this.kiteBoosts.get(row.peerId)?.multiplier ?? 1)
+      row.sightSeconds += seconds
+      row.kiteScore += rate * (seconds + bonusSeconds * ((boost?.multiplier ?? 1) - 1))
+    }
+  }
+
   private whistle(actorId: string): void {
     if (this.state.phase !== 'seeking' || (this.whistleAt.get(actorId) ?? 0) > this.time + 1e-6) return
     this.whistleAt.set(actorId, this.time + 6)
@@ -423,6 +548,13 @@ export class HideAndSeekMode {
     if (!this.ctx.network.getSession().isHost) return
     this.state.caughtIds.push(targetId)
     this.points(actorId, 100)
+    const seeker = this.state.leaderboard?.find(row => row.peerId === actorId)
+    if (seeker) seeker.catches++
+    const caught = this.state.leaderboard?.find(row => row.peerId === targetId)
+    if (caught) {
+      caught.caught = true
+      caught.kiteRate = 0
+    }
     this.catchEffect(targetId)
     if (this.hidersRemain()) this.changed()
     else this.finish()
@@ -458,6 +590,8 @@ export class HideAndSeekMode {
 
   private finish(): void {
     this.state.winner = this.hidersRemain() ? 'hiders' : 'seekers'
+    this.syncStandings()
+    for (const row of this.state.leaderboard!) row.kiteRate = 0
     this.state.phase = 'round-end'
     this.state.timeLeft = 0
     this.announceWinner()
@@ -476,7 +610,7 @@ export class HideAndSeekMode {
     this.hint((this.state.winner === 'hiders' ? '躲藏者' : '搜寻者') + '获胜！按交互键再来一局', 'success')
   }
 
-  applyState(next: HideSeekState): void {
+  applyState(next: HuntRound): void {
     this.lastTick = performance.now()
     const old = this.state
     const wasPlaying = this.playing
@@ -497,7 +631,6 @@ export class HideAndSeekMode {
     if (this.playing && !this.bots) {
       this.roster = participants(this.ctx)
       if (next.seekerIds.includes(this.localId)) this.morph(null)
-      this.boundary.show(this.activeArena)
     }
     if (wasPlaying) {
       for (const id of next.caughtIds) if (!old.caughtIds.includes(id)) this.catchEffect(id)
@@ -517,6 +650,7 @@ export class HideAndSeekMode {
   }
 
   removeActor(id: string): void {
+    this.kiteBoosts.delete(id)
     this.whistleAt.delete(id)
     this.scanAt.delete(id)
     this.remoteMorph.delete(id)
@@ -525,16 +659,22 @@ export class HideAndSeekMode {
     // The peer-left callback can precede election. The new authority must
     // still replace a departed seeker after its local roster dropped the ID.
     if (this.state.seekerIds.includes(id)) {
-      const remaining = [...this.roster].filter(peer => this.getRole(peer) === 'hider')
-      if (remaining.length < 2 || this.bots) {
+      const retained = this.state.seekerIds.filter(peer => this.roster.has(peer))
+      const remaining = [...this.roster].filter(peer => this.getRole(peer) === 'hider').sort()
+      const need = Math.max(0, seekerCount(this.roster.size) - retained.length)
+      this.state.seekerIds = retained.concat(remaining.slice(0, Math.min(need, Math.max(0, remaining.length - 1))))
+      if (!this.state.seekerIds.length || !remaining.length || this.bots) {
         this.finish()
         return
       }
-      this.state.seekerIds = [remaining.sort()[0]]
-      if (this.state.seekerIds[0] === this.localId) this.morph(null)
+      this.syncStandings()
+      if (this.state.seekerIds.includes(this.localId)) this.morph(null)
       this.updateBlindfold()
       this.changed()
-    } else if (wasPresent && !this.hidersRemain()) this.finish()
+    } else if (wasPresent) {
+      if (!this.hidersRemain()) this.finish()
+      else this.syncStandings()
+    }
   }
 
   sessionChanged(session: NetworkSession): void {
@@ -565,6 +705,7 @@ export class HideAndSeekMode {
     if (session.isHost) {
       for (const id of this.state.seekerIds) if (!peers.has(id)) this.removeActor(id)
       if (this.playing && !this.hidersRemain()) this.finish()
+      else if (this.playing) this.syncStandings()
     }
   }
 
@@ -670,6 +811,7 @@ export class HideAndSeekMode {
   }
 
   private advanceClock(dt: number): void {
+    const elapsed = Math.min(dt, this.state.timeLeft)
     const remaining = this.state.timeLeft - dt
     const lastSecond = Math.ceil(this.state.timeLeft)
     this.state.timeLeft = Math.max(0, remaining)
@@ -677,6 +819,7 @@ export class HideAndSeekMode {
       this.updateBlindfold()
       return
     }
+    if (this.state.phase === 'seeking') this.scoreSight(elapsed, this.time - dt + elapsed)
     let phaseChanged = false
     if (this.state.phase === 'hiding' && remaining <= 1e-6) {
       this.state.phase = 'seeking'
@@ -685,6 +828,8 @@ export class HideAndSeekMode {
         (this.state.seekingDurationSec ?? HIDE_SEEK_PRESETS.standard.seekingDurationSec) + Math.min(0, remaining),
       )
       this.beginSeeking()
+      const overflow = Math.min(-remaining, this.state.seekingDurationSec ?? HIDE_SEEK_PRESETS.standard.seekingDurationSec)
+      this.scoreSight(overflow, this.time + remaining + overflow)
       phaseChanged = true
     }
     if (this.state.phase === 'seeking' && this.state.timeLeft <= 1e-6) {
@@ -692,7 +837,13 @@ export class HideAndSeekMode {
       return
     }
     this.updateBlindfold()
-    if (phaseChanged || lastSecond !== Math.ceil(this.state.timeLeft)) this.changed()
+    const clockChanged = lastSecond !== Math.ceil(this.state.timeLeft)
+    if (clockChanged) this.syncStandings()
+    if (phaseChanged || clockChanged || (this.boardChanged && this.time - this.lastBoardUpdate >= .25)) {
+      this.lastBoardUpdate = this.time
+      this.boardChanged = false
+      this.changed()
+    }
   }
 
   private clearRound(): void {
@@ -716,6 +867,9 @@ export class HideAndSeekMode {
     this.whistleAt.clear()
     this.scanAt.clear()
     this.remoteMorph.clear()
+    this.botPositions.clear()
+    this.kiteBoosts.clear()
+    this.boardChanged = false
   }
 
   dispose(): void {

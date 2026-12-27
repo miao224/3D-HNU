@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import type { HuntRound, HuntStanding } from '../network/HuntRound'
 import { localFacing } from '../network/LocalFacing'
 import type { RemotePlayerState } from '../types/network'
 import type { UIState } from '../types/ui'
 import { createUI } from './index'
+import { southCampus } from './landmarkFixture'
+import { moveView } from './MapViewport'
 import { projection } from './TeleportMapDrawer'
 
 // The repository runs Vitest in Node. This small stateful fixture exercises real
@@ -37,7 +40,11 @@ class ElementStub extends EventTarget {
   value = ''
   hidden = false
   disabled = false
+  clientWidth = 640
+  clientHeight = 400
+  getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight } }
   onclick?: (event: { detail: number }) => void
+  onkeydown?: (event: { key: string; preventDefault(): void }) => void
   oninput?: () => void
   onsubmit?: (event: { preventDefault(): void }) => void
   ondrop?: (event: { preventDefault(): void; dataTransfer: { files: File[] } }) => void
@@ -56,6 +63,7 @@ class ElementStub extends EventTarget {
   removeAttribute(name: string) { this.attributes.delete(name) }
   get childElementCount() { return this.children.length }
   get firstElementChild() { return this.children[0] }
+  get lastElementChild() { return this.children.at(-1) }
   get shown(): boolean { return !this.hidden && (!this.parent || this.parent.shown) }
   get text(): string { return this.textContent + this.children.map(child => child.text).join('') }
   focus() {}
@@ -63,6 +71,7 @@ class ElementStub extends EventTarget {
   click() { if (this.shown && !this.disabled) this.onclick?.({ detail: 0 }) }
   submit() { this.onsubmit?.({ preventDefault() {} }) }
   all(): ElementStub[] { return [this, ...this.children.flatMap(node => node.all())] }
+  visible(name: string) { return this.all().filter(el => el.shown && el.classList.contains(name)) }
   find(name: string): ElementStub {
     const match = this.all().find(element => element.classList.contains(name)
       || element.attributes.get('aria-label') === name || element.dataset.value === name)
@@ -84,10 +93,10 @@ function initial(): UIState {
   }
 }
 
-function render() {
+function render(colliderReady?: (x: number, z: number) => boolean) {
   const root = new ElementStub()
   const bus = new EventBus()
-  const ui = createUI(bus)
+  const ui = createUI(bus, colliderReady)
   const state = initial()
   const mount = () => ui.mount(root as unknown as HTMLElement, state)
   const enabled = vi.fn()
@@ -117,6 +126,330 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+const bounds = { minX: -420, minZ: -470, maxX: 1010, maxZ: 440 }
+function openCampus(colliderReady?: (x: number, z: number) => boolean) {
+  localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+  const f = render(colliderReady)
+  f.play()
+  f.bus.emit('world:ready', {
+    landmarks: southCampus, propCatalog: [], minimap: { url: 'assets/campus/minimap.webp', bounds, northUp: true },
+  })
+  f.bus.emit('physics:teleported', southCampus[0].position)
+  f.root.find('map-button').click()
+  const travel = vi.fn()
+  f.bus.on('world:teleport', travel)
+  const find = (name: string, id: string) => f.root.find('map-drawer').all()
+    .find(el => el.classList.contains(name) && el.dataset.landmark === id)!
+  const search = (query: string) => {
+    const input = f.root.find('map-search')
+    input.value = query
+    input.oninput?.()
+  }
+  return { ...f, travel, find, search }
+}
+
+describe('South Campus map', () => {
+  it('combines all four categories with name, subtitle, access and streaming filters', () => {
+    let ready = false
+    const { root, bus, search, find, travel, ui } = openCampus(x => ready || x < 500)
+    expect(root.visible('destination')).toHaveLength(32)
+    expect(root.find('map-pins').children).toHaveLength(32)
+    expect(root.visible('enterable')).toHaveLength(18)
+    expect(root.visible('protected')).toHaveLength(8)
+    for (const [name, count] of [['地标历史', 8], ['教学院系', 15], ['运动与湖区', 5], ['生活与入口', 4]] as const) {
+      root.find(name).click()
+      expect(root.visible('destination')).toHaveLength(count)
+      expect(root.find(name).attributes.get('aria-pressed')).toBe('true')
+    }
+    root.find('map-indoor-filter').click()
+    expect(root.visible('destination').map(row => row.dataset.landmark)).toEqual(['fifth_canteen', 'dorm_14'])
+    root.find('全部').click()
+    expect(root.visible('destination')).toHaveLength(18)
+    search(' 复临舍 ')
+    expect(root.visible('destination')).toEqual([find('destination', 'fulin_hall')])
+    expect(root.find('map-tooltip').text).toContain('可进室内')
+    search('千年学府')
+    expect(root.find('map-empty').shown).toBe(true)
+    root.find('map-indoor-filter').click()
+    expect(root.visible('destination')).toEqual([find('destination', 'yuelu_gate')])
+    expect(root.find('map-tooltip').text).toContain('文保保护')
+    search('湘江畔')
+    const arch = find('destination', 'school_arch')
+    expect(arch.find('map-loading').shown).toBe(true)
+    expect(arch.find('destination-dist').text).toMatch(/^距离 \d+m$/)
+    expect(root.find('map-tooltip').text).toContain('加载中')
+    ready = true
+    bus.emit('physics:teleported', southCampus.find(l => l.id === 'school_arch')!.position)
+    expect(arch.find('map-loading').shown).toBe(false)
+    expect(arch.find('destination-dist').text).toBe('距离 0m')
+    expect(root.find('map-tooltip').text).not.toContain('加载中')
+    root.find('map-search').onkeydown?.({ key: 'Enter', preventDefault() {} })
+    expect(travel).toHaveBeenCalledExactlyOnceWith('school_arch')
+    expect(root.find('map-drawer').shown).toBe(false)
+    ui.dispose()
+  })
+
+  it('keeps the image, all 32 exact anchors, arena and players together through expansion, wheel, pinch, pan and Fit', () => {
+    const { root, bus, state, find, ui } = openCampus()
+    const viewport = root.find('map-viewport')
+    const chart = root.find('map-chart')
+    expect(chart.style.backgroundImage).toContain('minimap.webp')
+    for (const name of ['map-pins', 'map-player', 'map-others', 'map-clusters', 'map-arena-layer']) {
+      expect(chart.children).toContain(root.find(name))
+    }
+    expect(projection(southCampus, bounds)([-420, 0, 440])).toEqual([0, 100])
+    const exact = () => {
+      for (const { id, position: [x, , z] } of southCampus) {
+        const pin = find('map-pin', id)
+        expect(parseFloat(pin.style.left)).toBeCloseTo((x + 420) * 100 / 1430, 12)
+        expect(parseFloat(pin.style.top)).toBeCloseTo((z + 470) * 100 / 910, 12)
+      }
+      const local = find('map-pin', 'dongfanghong_square')
+      expect(root.find('map-player').style.left).toBe(local.style.left)
+      expect(root.find('map-player').style.top).toBe(local.style.top)
+    }
+    exact()
+    expect(root.visible('map-pin').length).toBeLessThan(32)
+    expect(root.find('map-cluster').text).toMatch(/^\+[2-9]/)
+    root.find('map-cluster').click()
+    expect(viewport.dataset.zoom).toBe('3')
+    expect(root.visible('map-pin')).toHaveLength(32)
+    expect(root.visible('map-cluster')).toHaveLength(0)
+    exact()
+    const gesture = (name: string, data: object) => viewport.dispatchEvent(Object.assign(new Event(name), data))
+    const finger = (name: string, pointerId: number, clientX: number, clientY: number) =>
+      gesture(name, { pointerId, clientX, clientY, button: 0 })
+    root.find('map-fit').click()
+    expect(viewport.dataset.zoom).toBe('1')
+    gesture('wheel', { deltaY: -Math.log(2) / .0025, deltaMode: 0, clientX: 160, clientY: 300 })
+    expect(chart.style.transform).toBe('translate(-25%, -75%) scale(2)')
+    exact()
+    finger('pointerdown', 1, 100, 100)
+    finger('pointerdown', 2, 200, 100)
+    finger('pointermove', 2, 500, 100)
+    expect(viewport.dataset.zoom).toBe('4')
+    expect(root.find('map-zoom-in').disabled).toBe(true)
+    finger('pointerup', 2, 500, 100)
+    finger('pointermove', 1, -3000, -3000)
+    expect(chart.style.transform).toBe('translate(-300%, -300%) scale(4)')
+    finger('pointermove', 1, 3000, 3000)
+    finger('pointerup', 1, 3000, 3000)
+    expect(chart.style.transform).toBe('translate(0%, 0%) scale(4)')
+    exact()
+    root.find('map-zoom-out').click()
+    expect(viewport.dataset.zoom).toBe('3.5')
+    gesture('keydown', { key: 'Home' })
+    expect(root.find('map-zoom-out').disabled).toBe(true)
+    root.find('map-zoom-in').click()
+    expect(viewport.dataset.zoom).toBe('1.5')
+    bus.emit('gameplay:state', { ...state.gameplay, mode: 'hide-and-seek' })
+    root.find('定位复临舍').click()
+    expect(viewport.dataset.zoom).toBe('4')
+    expect(root.find('map-tooltip').text).toContain('复临舍')
+    expect(root.find('map-arena-ring').shown).toBe(true)
+    exact()
+    expect(moveView({ zoom: 4, left: -300, top: -80 }, .1, [100, 0])).toEqual({ zoom: 1, left: 0, top: 0 })
+    document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
+    expect(root.find('map-drawer').shown).toBe(false)
+    ui.dispose()
+  })
+
+  it('rejects stale pin and list clicks outside both compact warning margins, including after role changes', () => {
+    const { root, bus, state, find, travel, ui } = openCampus()
+    const hunt = { ...state.gameplay.hideSeek, phase: 'seeking' as const, seekerIds: ['friend', 'local'] }
+    const game = { ...state.gameplay, mode: 'hide-and-seek' as const }
+    for (const [arenaId, blocked, count] of [['core-academic', 'south_stadium', 8], ['yuelu-hall', 'dongfanghong_square', 3]] as const) {
+      bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, arenaId } })
+      expect(root.visible('destination').filter(n => !n.disabled)).toHaveLength(count)
+      for (const name of ['map-pin', 'destination']) {
+        const node = find(name, blocked)
+        expect(node.disabled).toBe(true)
+        node.onclick?.({ detail: 0 })
+      }
+      expect(find('destination', blocked).find('destination-go').text).toBe('区域外')
+      expect(travel).not.toHaveBeenCalled()
+    }
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, seekerIds: ['friend'] } })
+    expect(root.find('map-policy').text).toBe('躲藏者本局无法传送')
+    expect(root.visible('destination').every(n => n.disabled)).toBe(true)
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, arenaId: 'full-campus' } })
+    expect(root.visible('destination').every(n => !n.disabled)).toBe(true)
+    find('destination', 'school_arch').click()
+    expect(travel).toHaveBeenCalledExactlyOnceWith('school_arch')
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, phase: 'hiding' } })
+    expect(root.find('blindfold').shown).toBe(true)
+    expect(root.find('blindfold').text).toContain('倒计时结束后解锁传送')
+    expect(root.find('map-policy').text).toBe('倒计时结束后解锁传送')
+    ui.dispose()
+  })
+
+  it('shows public living peers, hides ghosts from the living and never reveals hiders to either seeker', () => {
+    const { root, bus, state, ui } = openCampus()
+    const peers = ['二号抓捕者', '躲藏者', '幽灵'].map((nickname, i): RemotePlayerState => ({
+      peerId: String(i), nickname, presetId: 'tech-hoodie', updatedAt: 0,
+      pose: { position: [600 + i, 0, 0], yaw: 0, pitch: 0, speed: 0, grounded: true, emote: 'none',
+        morphedPropId: null, lifeState: i === 2 ? 'ghost' : 'alive' },
+    }))
+    bus.emit('network:players', peers)
+    const dots = () => root.visible('map-peer').map(n => n.attributes.get('aria-label')).sort()
+    for (const mode of ['free-roam', 'demolition'] as const) {
+      bus.emit('gameplay:state', { ...state.gameplay, mode })
+      expect(dots()).toEqual(['二号抓捕者', '躲藏者'])
+      bus.emit('gameplay:state', { ...state.gameplay, mode, localLifeState: 'ghost' })
+      expect(dots()).toContain('幽灵')
+    }
+    const hunt = { ...state.gameplay.hideSeek, phase: 'seeking' as const, seekerIds: ['0', 'local'] }
+    const game = { ...state.gameplay, mode: 'hide-and-seek' as const, hideSeek: hunt }
+    bus.emit('gameplay:state', game)
+    expect(dots()).toEqual(['二号抓捕者'])
+    const dot = root.find('map-peer')
+    expect(parseFloat(dot.style.left)).toBeCloseTo((600 + 420) * 100 / 1430)
+    peers[0].pose.position[0] = -40
+    bus.emit('network:players', peers)
+    expect(parseFloat(dot.style.left)).toBeCloseTo((-40 + 420) * 100 / 1430)
+    bus.emit('gameplay:state', { ...game, hideSeek: { ...hunt, seekerIds: ['0'] } })
+    expect(dots()).toEqual(['躲藏者'])
+    ui.dispose()
+  })
+})
+
+describe('live campus HUD', () => {
+  it('tracks indoor floors and exit, throttles repeated rescues and clears transient mode notices', () => {
+    const { root, bus, ui, state, play } = render()
+    play()
+    const zone = { buildingName: '复临舍', buildingId: 'fulin_hall', roomLabel: '阶梯教室' }
+    const indoor = root.find('indoor-location')
+    expect(indoor.shown).toBe(false)
+    for (const floor of [1, 2, 3]) {
+      bus.emit('world:interior-zone', { ...zone, floor })
+      expect(indoor.shown).toBe(true)
+      expect(indoor.text).toContain('室内 · 复临舍')
+      expect(indoor.text).toContain(floor + 'F阶梯教室')
+      expect(root.find('outdoor-place').shown).toBe(false)
+    }
+    bus.emit('world:interior-zone', null)
+    expect(indoor.shown).toBe(false)
+    expect(indoor.text).toBe('')
+    expect(root.find('outdoor-place').shown).toBe(true)
+    const toast = vi.fn()
+    bus.on('ui:toast', toast)
+    const rescue = () => bus.emit('physics:void-rescue', { from: [3, -50, 5], to: [3, 0, 5], reason: 'void' })
+    rescue()
+    vi.advanceTimersByTime(250)
+    rescue()
+    expect(toast).toHaveBeenCalledOnce()
+    expect(root.visible('toast-rescue')).toHaveLength(1)
+    expect(root.find('toast-stack').text).toBe('已自动返回安全地面')
+    vi.advanceTimersByTime(3500)
+    expect(root.find('toast-stack').childElementCount).toBe(0)
+    rescue()
+    expect(toast).toHaveBeenCalledTimes(2)
+    bus.emit('gameplay:state', { ...state.gameplay, mode: 'hide-and-seek' })
+    bus.emit('ui:toast', { level: 'success', text: '哨声嘹亮 · 勇气值 +25' })
+    bus.emit('gameplay:state', state.gameplay)
+    expect(root.find('toast-stack').text).toBe('')
+    bus.emit('world:interior-zone', { ...zone, floor: 1 })
+    ui.dispose()
+    vi.advanceTimersByTime(4000)
+    rescue()
+    expect(indoor.text).toBe('')
+    expect(toast).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('interpolates one policy on both controls, preserves map previews and expires or replaces active buffs', () => {
+    const { root, bus, ui, state, find, travel } = openCampus()
+    bus.emit('gameplay:state', { ...state.gameplay, mode: 'demolition' })
+    ui.setTeleportPolicy({ allowed: true, cooldownTotalSec: 18, cooldownRemainingSec: 14 })
+    ui.setActiveBuffs([
+      { id: 'speed', label: '疾风汽水', remainingSec: 6, accent: '#176b44' },
+      { id: 'jump', label: '跳跃汽水', remainingSec: 10 },
+    ])
+    expect(root.find('hud-teleport-status').text).toBe('传送 14s')
+    expect(root.find('map-policy').text).toBe('传送冷却中 · 14s')
+    expect(root.find('buff-tray').text).toBe('疾风汽水6s跳跃汽水10s')
+    const arch = find('destination', 'school_arch')
+    expect(arch.disabled).toBe(true)
+    arch.onclick?.({ detail: 0 })
+    root.find('定位书院牌坊').click()
+    expect(travel).not.toHaveBeenCalled()
+    expect(root.find('map-tooltip').text).toContain('传送冷却中')
+    vi.advanceTimersByTime(6000)
+    expect(root.find('buff-tray').text).toBe('跳跃汽水4s')
+    expect(root.find('hud-teleport-status').text).toBe('传送 8s')
+    expect(root.find('map-policy').text).toBe('传送冷却中 · 8s')
+    vi.advanceTimersByTime(8000)
+    expect(root.find('buff-tray').hidden).toBe(true)
+    expect(root.find('hud-teleport-status').hidden).toBe(true)
+    expect(root.find('map-policy').hidden).toBe(true)
+    expect(arch.disabled).toBe(false)
+    ui.setTeleportPolicy({ allowed: false, cooldownTotalSec: 0, cooldownRemainingSec: 0, reason: '仅可查看地图' })
+    expect(root.find('map-policy').text).toBe('仅可查看地图')
+    expect(arch.disabled).toBe(true)
+    ui.setTeleportPolicy(null)
+    arch.click()
+    expect(travel).toHaveBeenCalledExactlyOnceWith('school_arch')
+    bus.emit('gameplay:state', { ...state.gameplay, mode: 'hide-and-seek' })
+    ui.setActiveBuffs([{ id: 'kite', label: '溜鬼加成', remainingSec: 12 }])
+    expect(root.find('buff-tray').shown).toBe(true)
+    ui.setActiveBuffs([{ id: 'kite', label: '溜鬼加成', remainingSec: 5 }])
+    expect(root.visible('buff-pill')).toHaveLength(1)
+    expect(root.find('buff-tray').text).toBe('溜鬼加成5s')
+    bus.emit('gameplay:state', state.gameplay)
+    expect(root.find('buff-tray').childElementCount).toBe(0)
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['seekers', 'hiders'] as const)('ranks public kiting, highlights an exposed hider and settles a %s victory once', winner => {
+    const { root, bus, state, play, ui } = render()
+    const actions = vi.fn()
+    bus.on('room:action', actions)
+    play()
+    const hider: HuntStanding = { team: 'hider', peerId: 'local', nickname: '白鹿', sightSeconds: 24.5,
+      kiteScore: 280, kiteRate: 15, catches: 0, caught: false }
+    const round: HuntRound = {
+      ...state.gameplay.hideSeek, phase: 'seeking', timeLeft: 70, seekerIds: ['z'], caughtIds: ['y'],
+      leaderboard: [
+        { ...hider, peerId: 'z', nickname: '山风', team: 'seeker', sightSeconds: 0, kiteScore: 0, kiteRate: 0, catches: 1 },
+        { ...hider, peerId: 'y', nickname: '小溪', sightSeconds: 3, kiteScore: 35, kiteRate: 0, caught: true },
+        hider,
+        { ...hider, peerId: 'x', nickname: '麓山', sightSeconds: 21, kiteScore: 300, kiteRate: 0 },
+      ],
+    }
+    const game = { ...state.gameplay, mode: 'hide-and-seek' as const, hideSeek: round }
+    bus.emit('gameplay:state', game)
+    expect(root.find('kite-board').text).toContain('实时溜鬼排行榜')
+    expect(root.find('kite-pulse').text).toBe('被盯上了！溜鬼加分中 +15/s')
+    expect(root.visible('kite-name').map(n => n.text)).toEqual(['麓山', '白鹿', '小溪'])
+    expect(root.find('kite-board').text).toContain('溜鬼 24.5s280分存活')
+    expect(root.find('kite-board').text).toContain('已淘汰')
+    hider.kiteRate = 0
+    bus.emit('gameplay:state', game)
+    expect(root.find('kite-pulse').shown).toBe(false)
+    const end: HuntRound = { ...round, phase: 'round-end', timeLeft: 0, winner }
+    if (winner === 'seekers') {
+      end.caughtIds = ['local', 'x', 'y']
+      for (const row of end.leaderboard!) row.caught = row.team === 'hider'
+    }
+    bus.emit('gameplay:state', { ...game, hideSeek: end })
+    expect(root.visible('hunt-settlement')).toHaveLength(1)
+    expect(root.find('victory-badge').text).toBe('躲猫猫对局结算')
+    expect(root.find('victory-winner').text).toBe(winner === 'hiders' ? '躲藏者大获全胜！' : '抓捕者全员捕获！')
+    expect(root.find('kite-mvp').text).toBe('最强溜鬼王白鹿24.5s · 280分')
+    const board = root.find('victory-ranking')
+    expect(board.children[1].children).toHaveLength(4)
+    expect(board.text).toContain('抓捕视野时长(s)溜鬼积分')
+    expect(board.text).toContain('山风抓捕者——抓到 1')
+    root.find(winner === 'seekers' ? 'rematch' : 'return-explore').click()
+    expect(actions).toHaveBeenCalledWith(winner === 'seekers' ? { type: 'start-round' } : { type: 'set-mode', mode: 'free-roam' })
+    bus.emit('gameplay:state', { ...game, hideSeek: end })
+    expect(root.find('victory-modal').shown).toBe(false)
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
 
 describe('campus UI lifecycle', () => {
@@ -616,7 +949,7 @@ describe('campus UI lifecycle', () => {
     ui.dispose()
   })
 
-  it('renders Hide-and-Seek arena zone chips and 6m/10m/15m presets, emits exact actions, and smoothly fades loading', () => {
+  it('renders Hide-and-Seek arena zone chips and 12m/20m/30m presets, emits exact actions, and smoothly fades loading', () => {
     const { root, bus, state, ui } = render()
     const loading = root.find('loading')
     expect(loading.text).toContain('正在加载东方红广场与核心教学区')
@@ -641,7 +974,7 @@ describe('campus UI lifecycle', () => {
 
     const durationGroup = root.find('duration-presets')
     expect(durationGroup.children.map(c => c.dataset.preset)).toEqual(['quick', 'standard', 'long'])
-    expect(durationGroup.children.map(c => c.text)).toEqual(['快局 60s/6分', '标准 90s/10分(默认)', '持久 120s/15分'])
+    expect(durationGroup.children.map(c => c.text)).toEqual(['快局 藏60s/搜12分', '标准 藏90s/搜20分(默认)', '持久 藏120s/搜30分'])
     expect(durationGroup.children[1].attributes.get('aria-pressed')).toBe('true')
 
     arenaGroup.children[1].click()
@@ -655,7 +988,7 @@ describe('campus UI lifecycle', () => {
       { type: 'set-duration', preset: 'long' },
     ])
     expect(root.find('mode-guide').text).toContain('90 秒')
-    expect(root.find('mode-guide').text).toContain('10 分钟')
+    expect(root.find('mode-guide').text).toContain('20 分钟')
     expect(root.find('mode-guide').text).toContain('14 种')
     ui.dispose()
     expect(vi.getTimerCount()).toBe(0)

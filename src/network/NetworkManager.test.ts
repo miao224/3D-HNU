@@ -5,10 +5,13 @@ import { fixture as gameFixture, pose as at } from '../gameplay/testFixture'
 import type { AvatarPoseState } from '../types/avatar'
 import type { DemolitionEvent, DemolitionMatchState, GameplayState, PlayerCombatState } from '../types/gameplay'
 import type { ChatMessage, ITransport, NetworkMessage, RoomAction, RoomStateSnapshot, TransportHandlers } from '../types/network'
+import { southCampus } from '../ui/landmarkFixture'
 import { MIGRATION_NOTICE } from './HostElection'
+import type { HuntRound, HuntStanding } from './HuntRound'
 import { createNetworkManager } from './index'
 import { localFacing } from './LocalFacing'
 import { NetworkManager } from './NetworkManager'
+import { validAction, validHunt, validId } from './Protocol'
 
 class MeshTransport implements ITransport {
   handlers?: TransportHandlers
@@ -124,6 +127,97 @@ afterEach(() => {
 })
 
 describe('NetworkManager', () => {
+  it('keeps all 32 teleport intents, interior updates and rescue feedback local, including pose extensions', async () => {
+    const { host, guest } = await room()
+    const actions = vi.fn()
+    host.bus.on('network:action', actions)
+    const before = guest.transport.sent.length
+    expect(southCampus).toHaveLength(32)
+    for (const landmark of southCampus) {
+      expect(validId(landmark.id)).toBe(true)
+      guest.bus.emit('world:teleport', landmark.id)
+      expect(validAction({ type: 'world:teleport', id: landmark.id })).toBe(false)
+    }
+    const interiorZone = { buildingId: 'fulin_hall', buildingName: '复临舍', floor: 2, roomLabel: '阶梯教室' }
+    guest.bus.emit('world:interior-zone', interiorZone)
+    guest.bus.emit('physics:void-rescue', { from: [0, -80, 0], to: [10, 0, 10], reason: 'unloaded' })
+    guest.bus.emit('world:interior-zone', null)
+    for (const key of ['interiorZone', 'voidRescue', 'physics:void-rescue', 'world:interior-zone']) {
+      const action = { type: 'start-round' as const, [key]: interiorZone }
+      guest.manager.sendAction(action)
+      host.transport.handlers!.onMessage('b', { type: 'action', action })
+    }
+    expect(actions).not.toHaveBeenCalled()
+    expect(guest.transport.sent).toHaveLength(before)
+    const localPose = { ...pose(), interiorZone, voidRescue: true }
+    guest.manager.sendPose(localPose)
+    const received = host.manager.getRemotePlayers()[0].pose
+    expect(received).toMatchObject(pose())
+    expect(received).not.toHaveProperty('interiorZone')
+    expect(received).not.toHaveProperty('voidRescue')
+    const state = { ...round(), interiorZone, voidRescue: true }
+    host.manager.publishState(state, 'noon')
+    expect(guest.snapshots.at(-1)).not.toHaveProperty('interiorZone')
+    expect(guest.snapshots.at(-1)).not.toHaveProperty('voidRescue')
+  })
+
+  it('accepts only authoritative public standings, preserves multiple seekers, scores and seed on migration', async () => {
+    const { host, guest, code, peer } = await room()
+    const other = await peer('c')
+    await other.manager.joinRoom(code)
+    const player: HuntStanding = {
+      peerId: 'b', nickname: '同学b', team: 'hider', caught: false,
+      sightSeconds: 24.5, kiteScore: 280, kiteRate: 15, catches: 0,
+    }
+    const seeker = { ...player, team: 'seeker' as const, kiteRate: 0, kiteScore: 0, sightSeconds: 0 }
+    const hunt: HuntRound = {
+      ...round().hideSeek, seekerId: 'z', seekerIds: ['z', 'c'], caughtIds: ['y'],
+      arenaId: 'core-academic', hidingDurationSec: 180, seekingDurationSec: 1200,
+      leaderboard: [player, { ...player, peerId: 'y', caught: true, kiteRate: 0 }, { ...player, peerId: 'x' },
+        { ...seeker, peerId: 'z', nickname: '同学z', catches: 1 }, { ...seeker, peerId: 'c', nickname: '同学c' }],
+    }
+    expect(host.manager.nicknameFor('b')).toBe('同学b')
+    expect(guest.manager.nicknameFor('b')).toBe('同学b')
+    expect(validHunt(hunt)).toBe(true)
+    const state = { ...round(), hideSeek: hunt }
+    host.manager.publishState(state, 'morning')
+    const first = other.snapshots.at(-1)!
+    expect(first.hideSeek).toEqual(hunt)
+    const count = other.snapshots.length
+    const actions = vi.fn()
+    host.bus.on('network:action', actions)
+    for (const extra of [{ leaderboard: [player] }, { seekerIds: ['b'] }, { seekerId: 'b' }]) {
+      const action = { type: 'start-round' as const, ...extra }
+      guest.manager.sendAction(action)
+      host.transport.handlers!.onMessage('b', { type: 'action', action })
+    }
+    expect(actions).not.toHaveBeenCalled()
+    const forged = { ...hunt, leaderboard: [{ ...player, kiteScore: 9999 }] }
+    guest.manager.publishState({ ...state, hideSeek: forged }, 'night')
+    guest.transport.send({ type: 'snapshot', snapshot: { ...first, hideSeek: forged, revision: 90 } })
+    for (const changes of [
+      { seekerId: 'b' }, { seekerIds: ['z', 'z'] }, { caughtIds: ['z'] }, { leaderboard: [player, player] },
+      { interiorZone: {} }, { leaderboard: [{ ...player, position: [2, 4, 6] }] },
+      { leaderboard: [{ ...player, morphedPropId: 'bench' }] }, { leaderboard: [{ ...player, kiteRate: 23 }] },
+      { leaderboard: [{ ...player, kiteScore: Infinity }] }, { leaderboard: [{ ...player, sightSeconds: -1 }] },
+      { leaderboard: [{ ...player, team: 'seeker' }] }, { leaderboard: [{ ...player, caught: true }] },
+      { phase: 'round-end' },
+    ]) {
+      const invalid = { ...hunt, ...changes }
+      expect(validHunt(invalid)).toBe(false)
+      other.transport.handlers!.onMessage('z', { type: 'snapshot', snapshot: { ...first, revision: 91, hideSeek: invalid } })
+    }
+    expect(other.snapshots).toHaveLength(count)
+    ;(guest.snapshots.at(-1)!.hideSeek as HuntRound).leaderboard![0].kiteScore = 0
+    await host.manager.leaveRoom()
+    expect(guest.manager.getSession().isHost).toBe(true)
+    expect(other.snapshots.at(-1)).toMatchObject({ hostId: 'b', revision: first.revision + 1, hideSeek: hunt })
+    const settlement: HuntRound = { ...hunt, phase: 'round-end', timeLeft: 0, winner: 'hiders',
+      leaderboard: hunt.leaderboard!.map(row => ({ ...row, kiteRate: 0 })) }
+    guest.manager.publishState({ ...state, hideSeek: settlement }, 'night')
+    expect(other.snapshots.at(-1)?.hideSeek).toEqual(settlement)
+  })
+
   it('shares sanitized lobby names with peers and chat and locks identity when changing outfits', async () => {
     const { peer } = fixture()
     const host = await peer('a'), guest = await peer('b')

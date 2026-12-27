@@ -1,5 +1,7 @@
 // Small, local outline icons keep the controls legible without an icon font.
 const strokes = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
+  door: 'M3 21h18M5 21V4l10-2v19M15 5h4v16m-8-9h.01',
   close: 'M6 6l12 12M6 18L18 6',
   arrow: 'M4 12h15m-6-6 6 6-6 6',
   next: 'm9 5 7 7-7 7',
