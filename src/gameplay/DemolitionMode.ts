@@ -164,6 +164,7 @@ export class DemolitionMode {
     const power = chain ? 185 : blast[weapon].power
     const id = (chain ? 'chain-' : '') + timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
     const event: DemolitionEvent = { id, timestamp, origin, weapon, actorId, radius, power }
+    playCue(this.ctx.sound, weapon === 'firework-rpg' ? 'rpg-fire' : weapon === 'c4' ? 'c4-beep' : 'grenade-throw', origin)
     this.remember(id)
     let destroyed = 0, totalDamage = 0, stagger = 0
     for (const target of this.targets.values()) {
@@ -185,6 +186,7 @@ export class DemolitionMode {
     const trees = this.trees.blast(event)
     this.vfx.spawn(event, chain)
     if (totalDamage > 0) this.ctx.sound.play('debris-shatter', origin)
+    if (totalDamage > 0) playCue(this.ctx.sound, 'hitmarker', origin)
     this.bus.emit('gameplay:demolition', event)
     this.pvp.blast(event, destroyed, trees, chain)
     if (totalDamage > 0) this.vfx.number(origin, totalDamage, this.pvp.combo)

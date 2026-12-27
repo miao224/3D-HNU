@@ -1,6 +1,7 @@
 import type { ISoundEngine } from '../types/gameplay'
 
 export type BgmZone = Parameters<NonNullable<ISoundEngine['setBgmZone']>>[0]
+export type BgmMode = 'free-roam' | 'demolition' | 'hide-and-seek'
 type Voice = { osc: OscillatorNode; envelope: GainNode }
 
 // An original eight-bar electric piano progression in F. Keep the bass out
@@ -18,6 +19,11 @@ const chimes = [
   [0, 0, 0, 69, 72, 0, 79, 0], [77, 0, 0, 74, 0, 0, 69, 0],
   [0, 0, 67, 0, 65, 0, 0, 69], [0, 67, 0, 0, 72, 0, 0, 0],
 ]
+const modeLead: Record<BgmMode, number[]> = {
+  'free-roam': [72, 74, 69, 76, 74, 72, 69, 67],
+  demolition: [76, 79, 84, 81, 79, 83, 86, 84],
+  'hide-and-seek': [84, 81, 79, 86, 83, 79, 88, 86],
+}
 const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const clamp = (v: number) => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0
 
@@ -42,6 +48,8 @@ export class BgmSynthesizer {
   private volume = .35
   private zone: BgmZone = 'campus'
   private muted = false
+  private mode: BgmMode = 'free-roam'
+  private intense = false
   private ownsContext = false
   private readonly voices = new Set<Voice>()
   private tick = 0
@@ -107,6 +115,15 @@ export class BgmSynthesizer {
     this.sync()
   }
 
+  setMode(mode: BgmMode, intense = false): void {
+    if (mode === this.mode && intense === this.intense) return
+    this.mode = mode
+    this.intense = !!intense
+    this.tick = 0
+    this.next = 0
+    this.sync()
+  }
+
   private sync(): void {
     if (!this.output || !this.filter || !this.context) return
     const now = this.context.currentTime
@@ -155,7 +172,7 @@ export class BgmSynthesizer {
       }
       return
     }
-    const action = this.zone === 'action'
+    const action = this.zone === 'action' || this.mode === 'demolition'
     if (eighth === 0 || eighth === 5) {
       const accent = eighth === 0
       if (accent) this.note(time, chord[0], .096, step * 8, .045)
@@ -172,6 +189,11 @@ export class BgmSynthesizer {
       this.note(time, bell + 24, .009, .71, .01, 'sine', 1.004)
       if (this.zone !== 'interior') this.note(time + step * .74, bell + 12, .0085, 1.05, .03)
     }
+    if (this.mode !== 'free-roam' && (eighth % (this.intense ? 1 : 2) === 0)) {
+      const lead = modeLead[this.mode][(bar + eighth) % modeLead[this.mode].length]
+      this.note(time + (this.mode === 'hide-and-seek' ? step * .12 : 0), lead,
+        this.mode === 'demolition' ? .055 : .042, step * 1.25, .012, 'triangle')
+    }
     if (action && !(eighth % 2)) {
       this.note(time, chord[0] + (eighth === 6 ? 12 : 0), .092, .33, .012)
       this.note(time + step * .57, chord[2], .026, .19, .012, 'triangle')
@@ -187,7 +209,10 @@ export class BgmSynthesizer {
       this.next = now + .015
       this.tick -= this.tick % 8
     }
-    const step = 30 / (this.zone === 'action' ? 102 : this.zone === 'ghost' ? 64 : 82)
+    const bpm = this.mode === 'demolition' || this.zone === 'action' ? 112
+      : this.mode === 'hide-and-seek' ? (this.intense ? 122 : 104)
+        : this.zone === 'ghost' ? 64 : 82
+    const step = 30 / bpm
     try {
       while (this.next < now + .14) {
         this.phrase(this.next, step)

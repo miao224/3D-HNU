@@ -1,5 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three'
-import { BgmSynthesizer, type BgmZone } from './BgmSynthesizer'
+import { BgmSynthesizer, type BgmMode, type BgmZone } from './BgmSynthesizer'
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type { ISoundEngine, SoundId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
@@ -25,6 +25,18 @@ const effects = {
   'tag-miss': [['sawtooth', 149, 84, .17, .06], ['sine', 205, 116, .19, .135]],
   'round-win': [['triangle', 410, 820, .32, .14], ['sine', 1230, 1230, .59, .14, .095], ['sine', 1640, 1640, .78, .092, .15]],
   restore: [['noise', 440, 3900, .53, .28, 0, .2], ['sine', 490, 980, .42, .14], ['sine', 1960, 1962, .91, .085, .14], ['sine', 1470, 1470, .86, .11, .17]],
+  'shotgun-blast': [
+    ['noise', 5200, 360, .23, .8], ['sine', 180, 34, .42, .52], ['noise', 2500, 180, .31, .42, .025],
+  ],
+  'shotgun-pump': [['noise', 1700, 390, .16, .32], ['triangle', 420, 940, .15, .12, .055]],
+  'pellet-impact': [['noise', 3400, 850, .12, .2], ['triangle', 2100, 1600, .08, .1]],
+  'pellet-impact-hider': [['sine', 720, 1440, .13, .16], ['triangle', 1800, 2600, .24, .1, .04]],
+  'kite-score-tick': [['sine', 920, 1420, .09, .1], ['triangle', 2100, 2800, .12, .06, .025]],
+  'teleport-whoosh': [['noise', 480, 2600, .34, .25], ['sine', 180, 740, .3, .13]],
+  'cooldown-denied': [['sawtooth', 180, 120, .12, .07], ['triangle', 540, 350, .14, .08, .025]],
+  'settlement-victory': [['triangle', 392, 784, .25, .14], ['sine', 988, 988, .58, .11, .16], ['sine', 1318, 1318, .82, .08, .28]],
+  'mode-start': [['sine', 520, 1040, .2, .12], ['triangle', 780, 1560, .3, .08, .09]],
+  'pickup-chime': [['sine', 760, 1220, .13, .1], ['triangle', 1520, 2120, .2, .07, .045]],
 } satisfies Partial<Record<SoundCue, Layer[]>>
 
 const sounds: Record<SoundId, Layer[]> = {
@@ -188,6 +200,28 @@ export class SoundEngine implements ISoundEngine {
   setBgmZone(zone: BgmZone): void {
     this.bgm.setBgmZone(zone)
   }
+
+  setMode(mode: BgmMode, intense = false): void { this.bgm.setMode(mode, intense) }
+
+  playShotgunBlast(at?: Vec3): void { this.playCue('shotgun-blast', at) }
+  playShotgunPump(at?: Vec3): void { this.playCue('shotgun-pump', at) }
+  playPelletImpact(hitHider = false, at?: Vec3): void {
+    this.playCue(hitHider ? 'pellet-impact-hider' : 'pellet-impact', at)
+  }
+  playKiteScoreTick(combo = 1, at?: Vec3): void {
+    this.playCue('kite-score-tick', at)
+    if (combo >= 5) this.playCue('tag-hit', at)
+  }
+  playTeleportWhoosh(at?: Vec3): void { this.playCue('teleport-whoosh', at) }
+  playCooldownDenied(at?: Vec3): void { this.playCue('cooldown-denied', at) }
+  playSettlementFanfare(win: boolean, at?: Vec3): void {
+    this.playCue(win ? 'settlement-victory' : 'tag-miss', at)
+  }
+  playModeStart(mode: BgmMode, at?: Vec3): void {
+    this.setMode(mode)
+    this.playCue('mode-start', at)
+  }
+  playPickupChime(_kind: string, at?: Vec3): void { this.playCue('pickup-chime', at) }
 
   update(dt = 0): void { this.bgm.update(dt) }
 
