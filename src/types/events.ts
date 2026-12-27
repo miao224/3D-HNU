@@ -86,6 +86,7 @@ export interface AppEventMap {
   'room:action': RoomAction
   'room:create': void
   'room:join': string
+  'room:retry': void
   'room:leave': void
   'chat:send': string
   'chat:message': ChatMessage

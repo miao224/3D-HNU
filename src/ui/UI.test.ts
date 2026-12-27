@@ -864,6 +864,58 @@ describe('campus UI lifecycle', () => {
     ui.dispose()
   })
 
+  it.each(['lobby', 'room-modal'])('validates pasted links without silently joining HTTP in %s', panel => {
+    const { root, bus, play, ui } = render()
+    const join = vi.fn()
+    bus.on('room:join', join)
+    if (panel === 'lobby') bus.emit('app:ready')
+    else {
+      play()
+      root.find('room-enter').click()
+    }
+    const dialog = root.find(panel)
+    const field = dialog.find('room-code')
+    const form = dialog.find('join-form')
+    field.value = 'https://miao224.github.io/3D-HNU/?room=HNU6666'
+    field.oninput?.()
+    form.submit()
+    expect(field.attributes.get('aria-invalid')).toBe('true')
+    expect(join).not.toHaveBeenCalled()
+    expect(dialog.shown).toBe(true)
+    field.value = ' https://miao224.github.io/3D-HNU/?room=hnu%2066 '
+    field.oninput?.()
+    expect(field.value).toBe('HNU66')
+    form.submit()
+    expect(join).toHaveBeenCalledExactlyOnceWith('HNU66')
+    expect(dialog.shown).toBe(false)
+    expect(root.find('room-pill').shown).toBe(true)
+    ui.dispose()
+  })
+
+  it('distinguishes signaling, retry, discovery and a joined room while keeping the invite available', () => {
+    const { root, bus, state, play, ui } = render()
+    const retry = vi.fn()
+    bus.on('room:retry', retry)
+    play()
+    const roomCode = 'HNU66'
+    const guest = { ...state.session, roomCode, isHost: false }
+    bus.emit('network:session', { ...guest, status: 'connecting' })
+    expect(root.find('room-phase').text).toContain('正在连接信令')
+    expect(root.find('population').shown).toBe(false)
+    bus.emit('network:session', { ...state.session, retry: { roomCode, creating: false } })
+    expect(root.find('room-phase').text).toBe('连接失败')
+    root.find('invite').click()
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://campus.example/3D-HNU/?room=HNU66')
+    root.find('room-retry').click()
+    expect(retry).toHaveBeenCalledOnce()
+    bus.emit('network:session', { ...guest, status: 'connected' })
+    expect(root.find('room-phase').text).toContain('寻找房主')
+    expect(root.find('room-retry').shown).toBe(false)
+    bus.emit('network:session', { ...guest, status: 'connected', hostId: 'other', peerIds: ['other'] })
+    expect(root.find('room-summary').text).toContain('已联机 · 2人在线')
+    ui.dispose()
+  })
+
   it('uses the correct dialog, renders session changes and copies a nested invitation', async () => {
     const { root, bus, state, play, ui } = render()
     const create = vi.fn()
@@ -880,7 +932,7 @@ describe('campus UI lifecycle', () => {
       ...state.session, status: 'connected', roomCode: 'AB2Z', hostId: 'local', peerIds: ['a'],
     })
     expect(root.find('host-badge').shown).toBe(true)
-    expect(root.find('population').text).toBe('2人')
+    expect(root.find('population').text).toBe('2人在线')
     root.find('invite').click()
     await Promise.resolve()
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://campus.example/3D-HNU/?room=AB2Z')

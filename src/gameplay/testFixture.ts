@@ -111,7 +111,8 @@ export async function fixture(
       setLocalLifeState: vi.fn(), setLocalViewerGhost: vi.fn(), showSpeechBubble: vi.fn(), dispose: vi.fn(),
     },
     network: {
-      init: vi.fn(), setProfile: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), leaveRoom: vi.fn(), update: vi.fn(), dispose: vi.fn(),
+      init: vi.fn(), setProfile: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), retryRoom: vi.fn(),
+      leaveRoom: vi.fn(), update: vi.fn(), dispose: vi.fn(),
       sendChat: vi.fn(), sendPose: vi.fn(), sendAction: vi.fn(), broadcastDemolition: vi.fn(), publishState: vi.fn(),
       getSession: () => session, getRemotePlayers: () => players,
     },

@@ -29,12 +29,17 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   }
 
   const room = el('div', 'glass room-pill')
+  const summary = el('div', 'room-summary')
+  summary.setAttribute('role', 'status')
+  summary.setAttribute('aria-atomic', 'true')
   const status = el('strong', 'room-status')
+  const phase = el('span', 'room-phase')
   const people = el('span', 'population')
   const count = el('span')
-  people.append(icon('people'), count)
+  people.append(count)
   const crown = el('span', 'host-badge', '👑')
   label(crown, '房主')
+  summary.append(status, crown, phase, people)
   const fallback = el('div', 'glass copy-fallback')
   const manual = el('input', 'manual-invite')
   manual.readOnly = true
@@ -50,17 +55,18 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   }, { signal })
   fallback.append(manual, button('关闭手动复制', 'icon-only', hideFallback, 'close'))
   hideFallback()
+  const inviteCode = () => state.session.roomCode ?? state.session.retry?.roomCode
   const invite = button('复制邀请链接', 'icon-only invite', async () => {
-    const { roomCode } = state.session
+    const roomCode = inviteCode()
     if (!roomCode) return
     const url = buildInviteUrl(roomCode)
     try {
       await navigator.clipboard.writeText(url)
-      if (!signal.aborted && roomCode === state.session.roomCode) {
+      if (!signal.aborted && roomCode === inviteCode()) {
         bus.emit('ui:toast', { level: 'success', text: '邀请链接已复制，发给同学一起玩吧！' })
       }
     } catch {
-      if (signal.aborted || roomCode !== state.session.roomCode) return
+      if (signal.aborted || roomCode !== inviteCode()) return
       manual.value = url
       fallback.hidden = false
       element.classList.add('copying')
@@ -70,8 +76,9 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
     }
   }, 'copy')
   const enter = button('建房 / 进房', 'room-enter', () => open('room'))
+  const retry = button('重试', 'room-retry', () => bus.emit('room:retry'))
   const leave = button('退房', 'room-leave', () => bus.emit('room:leave'), 'exit')
-  room.append(status, people, crown, invite, enter, leave)
+  room.append(summary, retry, invite, enter, leave)
 
   const modes = segment<GameModeId>('游戏模式', [
     ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'],
@@ -117,17 +124,23 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
 
   function refresh() {
     const { session } = state
-    const online = !!session.roomCode
-    status.textContent = session.status === 'connecting' ? '连接中'
-      : session.status === 'reconnecting' ? '重连中' : session.roomCode || '离线'
-    status.classList.toggle('online', online && !!session.hostId)
-    status.title = online && !session.hostId ? '正在寻找房主' : status.textContent
-    count.textContent = (session.peerIds.length + 1) + '人'
+    const code = inviteCode()
+    const online = session.status === 'connected' && !!session.hostId
+    status.textContent = code || '离线'
+    status.classList.toggle('online', online)
+    phase.hidden = !code
+    phase.textContent = !code ? '' : session.status === 'offline' ? '连接失败'
+      : session.status === 'connecting' ? '正在连接信令…'
+      : session.status === 'reconnecting' ? '重连中…'
+      : !session.hostId ? '寻找房主…' : session.isHost ? '房主 · ' : '已联机 · '
+    people.hidden = !online
+    count.textContent = online ? (session.peerIds.length + 1) + '人在线' : ''
     crown.hidden = !online || !session.isHost
-    invite.hidden = !online || session.status !== 'connected'
+    retry.hidden = !session.retry
+    invite.hidden = !code
     if (invite.hidden) hideFallback()
-    enter.hidden = online
-    leave.hidden = !online
+    enter.hidden = !!code
+    leave.hidden = !code
     modes.select(state.gameplay.mode)
     times.select(state.settings.timeOfDay)
   }

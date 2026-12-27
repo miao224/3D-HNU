@@ -361,7 +361,7 @@ distinguishes existing core wiring from work that belongs to features.
 | UI or controls | Core handles `ui:settings`, `ui:nickname`, `controls:enabled`, `controls:toggle-camera`, `avatar:select`, `avatar:load-vrm`, `avatar:emote`, `avatar:morph`, `world:teleport` and `audio:play`. |
 | Touch UI | Controls consumes `controls:move`, `controls:look`, `controls:jump` and `controls:sprint`. Keyboard and touch share the same sampled frame. |
 | Controls or UI | Gameplay consumes `controls:primary`, `controls:secondary`, `controls:interact` and `gameplay:weapon`. Send resolved requests via `room:action`. UI handles its menu, chat and toast events. |
-| Room or chat UI | Core forwards `room:create`, `room:join`, `room:leave` and `chat:send`. Network emits `network:session`, `network:players`, `network:peer-left` and `chat:message`. |
+| Room or chat UI | Core forwards `room:create`, `room:join`, `room:retry`, `room:leave` and `chat:send`. Network emits `network:session`, `network:players`, `network:peer-left` and `chat:message`. |
 | Solo or host | Core applies `room:action` locally. A guest sends it to the host. Network authenticates the sender, validates input and emits `network:action` only to the authority. The host resolves hits and mode changes. |
 | Gameplay | Emit `gameplay:state` after state changes and `gameplay:demolition` once per explosion. Core forwards these to the connected host's manager for replication. |
 | Replica | Network emits validated `network:snapshot` and `network:demolition`. Core applies snapshots for state and separate deduplicated events for effects. Avoid echoing received effects. |

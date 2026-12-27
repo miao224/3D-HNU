@@ -1,5 +1,5 @@
 import { campusNickname } from '../core/Nickname'
-import { readRoomCodeFromUrl, sanitizeRoomCode } from '../network/RoomCode'
+import { parseRoomCode, readRoomCodeFromUrl, ROOM_CODE_ERROR } from '../network/RoomCode'
 import { createAvatarPicker } from './AvatarPicker'
 import { button, el, label, modal, readPreference, savePreference, type Context } from './dom'
 import { icon } from './icons'
@@ -15,8 +15,8 @@ function roomOptions({ bus, state, open }: Context, enter: () => void) {
   create.append(el('small', '', '0元 P2P 房主'))
   const form = el('form', 'join-form')
   const code = el('input', 'room-code')
-  label(code, '4 位房间码')
-  code.placeholder = '4 位房间码'
+  label(code, '4–6 位房间码或邀请链接')
+  code.placeholder = '房间码或邀请链接'
   code.setAttribute('autocapitalize', 'characters')
   code.autocomplete = 'off'
   code.spellcheck = false
@@ -26,7 +26,9 @@ function roomOptions({ bus, state, open }: Context, enter: () => void) {
     form.setAttribute('aria-label', '已收到房间邀请')
   }
   code.oninput = () => {
-    code.value = sanitizeRoomCode(code.value)
+    // Preserve incomplete and invalid input so it cannot become a different room.
+    const parsed = parseRoomCode(code.value)
+    if (parsed && code.value !== parsed) code.value = parsed
     code.removeAttribute('aria-invalid')
     form.classList.remove('invited')
   }
@@ -35,11 +37,11 @@ function roomOptions({ bus, state, open }: Context, enter: () => void) {
   form.onsubmit = event => {
     event.preventDefault()
     if (!state.ready) return
-    const value = sanitizeRoomCode(code.value)
-    if (value.length !== 4) {
+    const value = parseRoomCode(code.value)
+    if (!value) {
       code.setAttribute('aria-invalid', 'true')
       code.focus()
-      bus.emit('ui:toast', { level: 'warning', text: '请输入 4 位房间码，不含 0、O、1 和 I。' })
+      bus.emit('ui:toast', { level: 'warning', text: ROOM_CODE_ERROR })
       return
     }
     enter()
@@ -111,7 +113,7 @@ export function createLobbyModal(context: Context) {
 
   const room = modal(context, '联机大厅', 'room-modal')
   room.append(
-    el('p', 'hint', '创建房间后复制邀请链接，或输入同学的 4 位房间码。'),
+    el('p', 'hint', '创建房间后复制邀请链接，或输入同学的 4–6 位房间码、粘贴邀请链接。'),
     roomOptions(context, () => {}),
   )
   return { element, room, refresh: avatar.refresh }

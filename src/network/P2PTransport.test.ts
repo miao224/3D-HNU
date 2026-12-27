@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { joinRoom } from '@trystero-p2p/mqtt'
+import { getRelaySockets, joinRoom } from '@trystero-p2p/mqtt'
 import type { Room } from '@trystero-p2p/mqtt'
 import type { RemotePlayerState, TransportHandlers } from '../types/network'
 import { P2PTransport, RELAY_URLS, RTC_CONFIG } from './P2PTransport'
 import { decodePose, encodePose, MAX_POSE_BYTES } from './PoseCodec'
 import { CHANNELS, EMOTES, isNetworkMessage, LIFE_STATES, ROLES } from './Protocol'
 
-vi.mock('@trystero-p2p/mqtt', () => ({ joinRoom: vi.fn() }))
-afterEach(() => vi.resetAllMocks())
+vi.mock('@trystero-p2p/mqtt', () => ({ joinRoom: vi.fn(), getRelaySockets: vi.fn() }))
+afterEach(() => {
+  vi.resetAllMocks()
+  vi.useRealTimers()
+})
 
 const base: RemotePlayerState = {
   peerId: 'peer-A', nickname: 'private', presetId: 'tech-hoodie', updatedAt: 1_835_158_079_813,
@@ -88,7 +91,16 @@ describe('PoseCodec', () => {
   })
 })
 
-function fakeRoom() {
+function mqtt(socket: EventTarget, ...bytes: number[]) {
+  socket.dispatchEvent(new MessageEvent('message', { data: new Uint8Array(bytes).buffer }))
+}
+
+function fakeRoom(subscribe = true) {
+  const socket = new EventTarget() as WebSocket
+  vi.mocked(getRelaySockets).mockImplementationOnce(() => {
+    if (subscribe) queueMicrotask(() => mqtt(socket, 0x90, 4, 0, 1, 0, 0))
+    return { [RELAY_URLS[0]]: socket }
+  })
   const channels = new Map<string, ReturnType<typeof channel>>()
   function channel() {
     return { send: vi.fn(async () => {}), onMessage: vi.fn(), onReceive: vi.fn() }
@@ -103,7 +115,7 @@ function fakeRoom() {
     },
   }
   vi.mocked(joinRoom).mockReturnValueOnce(room as unknown as Room)
-  return { room, channels }
+  return { room, channels, socket }
 }
 
 function listeners(): TransportHandlers {
@@ -111,6 +123,44 @@ function listeners(): TransportHandlers {
 }
 
 describe('P2PTransport', () => {
+  it('waits beyond local identity and CONNACK until one healthy relay acknowledges discovery', async () => {
+    vi.useFakeTimers()
+    const { socket } = fakeRoom(false)
+    const backup = new EventTarget() as WebSocket
+    vi.mocked(getRelaySockets).mockReturnValue({ [RELAY_URLS[1]]: backup })
+    const adapter = new P2PTransport()
+    const handlers = listeners()
+    const started = adapter.connect('HNU66', handlers)
+    await vi.advanceTimersByTimeAsync(0)
+    mqtt(socket, 0x20, 2, 0, 0)
+    mqtt(socket, 0x90, 4, 0, 1, 0, 128)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(handlers.onStatus).not.toHaveBeenCalledWith('connected')
+    mqtt(backup, 0x90, 4, 0, 2, 0, 0)
+    await expect(started).resolves.toBe('transport-id')
+    expect(handlers.onStatus).toHaveBeenCalledWith('connected')
+    expect(vi.getTimerCount()).toBe(0)
+    await adapter.disconnect()
+  })
+
+  it('reports all-relay failure and cancels pending discovery on leave without leaking timers', async () => {
+    vi.useFakeTimers()
+    for (const failure of [true, false]) {
+      const { room } = fakeRoom(false)
+      const adapter = new P2PTransport()
+      const handlers = listeners()
+      const started = adapter.connect('HNU666', handlers)
+      await vi.advanceTimersByTimeAsync(0)
+      if (failure) {
+        for (const [listener] of room.onError.mock.calls) listener({ code: 'relay-failed' })
+      } else await adapter.disconnect()
+      await expect(started).rejects.toThrow(failure ? /信令/ : /取消/)
+      expect(handlers.onStatus).not.toHaveBeenCalledWith('connected')
+      expect(room.leave).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  })
+
   it('sends V2 pose, speech and combat fields over the bounded WebRTC channels', async () => {
     const { channels } = fakeRoom()
     const adapter = new P2PTransport()

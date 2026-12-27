@@ -1,5 +1,6 @@
 export const ROOM_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const CODE_LENGTH = 4
+export const ROOM_CODE_ERROR = '请输入 4–6 位房间码（不含 0、O、1、I），或粘贴完整邀请链接。'
 
 export function generateRoomCode(random = Math.random): string {
   let code = ''
@@ -9,19 +10,26 @@ export function generateRoomCode(random = Math.random): string {
   return code
 }
 
-export function sanitizeRoomCode(value?: string | null): string {
-  return (value ?? '').toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, '').slice(0, CODE_LENGTH)
+export function isRoomCode(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-HJ-NP-Z2-9]{4,6}$/.test(value)
+}
+
+function normalizeCode(value: string): string | null {
+  const code = value.replace(/[\s-]/g, '').toUpperCase()
+  return isRoomCode(code) ? code : null
 }
 
 /** Pasting a formatted code is fine. Never silently join a different, truncated room. */
 export function parseRoomCode(value: string | null): string | null {
-  const code = value?.trim().replace(/[\s-]/g, '').toUpperCase()
-  return code?.length === CODE_LENGTH && sanitizeRoomCode(code) === code ? code : null
+  if (!value) return null
+  return value.includes('?') ? readRoomCodeFromUrl(value.trim()) : normalizeCode(value)
 }
 
 export function readRoomCodeFromUrl(value: string | URL = globalThis.location?.href ?? ''): string | null {
   try {
-    return parseRoomCode(new URL(value, 'https://localhost/').searchParams.get('room'))
+    const url = new URL(value, 'https://localhost/')
+    const codes = url.searchParams.getAll('room')
+    return /^https?:$/.test(url.protocol) && codes.length === 1 ? normalizeCode(codes[0]) : null
   } catch {
     return null
   }
@@ -30,7 +38,7 @@ export function readRoomCodeFromUrl(value: string | URL = globalThis.location?.h
 /** Share only the public path and code. Never forward unrelated query parameters. */
 export function buildInviteUrl(roomCode: string, location: Pick<Location, 'href'> = window.location): string {
   const code = parseRoomCode(roomCode)
-  if (!code) throw new Error('请输入有效的 4 位房间码')
+  if (!code) throw new Error(ROOM_CODE_ERROR)
   const url = new URL(location.href)
   url.search = ''
   url.searchParams.set('room', code)

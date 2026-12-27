@@ -12,12 +12,13 @@ import { localFacing } from './LocalFacing'
 import { OfflineTransport } from './OfflineTransport'
 import { localLife, roundLife } from './PlayerState'
 import { displayText, isNetworkMessage, MAX_TOPPLED_TREE_IDS, validAction, validHunt, validId } from './Protocol'
-import { generateRoomCode, parseRoomCode, updateRoomUrl } from './RoomCode'
+import { generateRoomCode, parseRoomCode, ROOM_CODE_ERROR, updateRoomUrl } from './RoomCode'
 
 const POSE_INTERVAL = 1000 / 20
 const HEARTBEAT_MS = 2500
 const STALE_MS = 15_000
 const DISCOVERY_MS = 5000
+const CONNECT_TIMEOUT_MS = 25_000
 
 interface Peer {
   lastSeen: number
@@ -68,6 +69,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
   private readonly facing: ReturnType<typeof localFacing>
   private transport: ITransport = this.offline
   private closing = Promise.resolve()
+  private cancelOpen?: () => void
   private generation = 0
   private disposed = false
   private snapshot?: RoomStateSnapshot
@@ -170,8 +172,13 @@ export class NetworkManager extends EventTarget implements INetworkManager {
 
   async joinRoom(roomCode: string): Promise<void> {
     const code = parseRoomCode(roomCode)
-    if (!code) throw new Error('请输入有效的 4 位房间码')
+    if (!code) throw new Error(ROOM_CODE_ERROR)
     await this.open(code, false)
+  }
+
+  async retryRoom(): Promise<void> {
+    const retry = this.session.retry
+    if (retry) await this.open(retry.roomCode, retry.creating)
   }
 
   private async open(code: string, creating: boolean): Promise<void> {
@@ -181,18 +188,20 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const closed = this.reset()
     this.session = { ...this.session, roomCode: code, status: 'connecting', isHost: false }
     this.emitSession()
-    try {
+    let pending: Array<() => void> | null = []
+    const connect = async () => {
       await closed
       if (!current()) return
       // The MQTT library and its sockets are never loaded by a solo player.
-      const transport = this.adapter ?? new (await import('./P2PTransport')).P2PTransport()
+      const transport = this.adapter ?? new (await import('./P2PTransport').catch(() => {
+        throw new Error('联机组件加载失败，请检查网络并刷新页面。')
+      })).P2PTransport()
       if (!current()) return
       this.transport = transport
 
       // Some transports fire peer callbacks synchronously inside connect().
       // Stage them until we have our real ID. A superseded room can never
       // deliver its events to the next one, even when the codes match.
-      let pending: Array<() => void> | null = []
       const deliver = (callback: () => void) => {
         if (!current()) return
         if (!pending) callback()
@@ -212,7 +221,18 @@ export class NetworkManager extends EventTarget implements INetworkManager {
           }
         }),
       }
-      const id = await transport.connect(code, handlers)
+      return transport.connect(code, handlers)
+    }
+
+    // Bound the entire startup, including chunk loading and identity setup.
+    // Leave/supersede also settles the caller if an adapter never resolves.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('连接信令超时，请检查网络或切换热点后点「重试」。')), CONNECT_TIMEOUT_MS)
+      this.cancelOpen = () => reject(new Error('已取消连接'))
+    })
+    try {
+      const id = await Promise.race([connect(), deadline])
       if (!current()) return
       if (!validId(id)) throw new Error('未能获取联机身份，请重试')
       this.clock = Date.now()
@@ -236,12 +256,21 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       if (current() && !this.peers.size) this.sync()
     } catch (error) {
       if (!current()) return
-      await this.leaveRoom()
+      this.generation++
+      void this.reset()
+      this.session.retry = { roomCode: code, creating }
+      updateRoomUrl(null)
+      this.emitSession()
       throw error
+    } finally {
+      clearTimeout(timer)
+      if (current()) this.cancelOpen = undefined
     }
   }
 
   private reset(): Promise<void> {
+    this.cancelOpen?.()
+    this.cancelOpen = undefined
     this.stopBackgroundHeartbeat?.()
     this.stopBackgroundHeartbeat = undefined
     const previous = this.transport
@@ -329,6 +358,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
 
   private addPeer(id: string): void {
     if (!validId(id) || id === this.session.localId || this.peers.has(id)) return
+    delete this.session.retry
     if (!this.session.hostId && !this.peers.size) this.discoveryDue = this.now() + DISCOVERY_MS
     this.peers.set(id, { lastSeen: this.now(), lastPose: -1, lastSync: -Infinity })
     this.emitSession()
@@ -428,9 +458,11 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       if (this.clock >= this.discoveryDue && this.peers.size) this.elect()
       else {
         this.send({ type: 'sync-request' })
-        if (!this.peers.size && this.clock >= this.discoveryDue + 5000) {
+        if (!this.peers.size && this.session.roomCode && this.clock >= this.discoveryDue + 5000) {
           this.discoveryDue = Infinity
-          this.bus.emit('ui:toast', { level: 'warning', text: '还没找到房主，请核对邀请码或换个网络重试。' })
+          this.session.retry = { roomCode: this.session.roomCode, creating: false }
+          this.emitSession()
+          this.bus.emit('ui:toast', { level: 'warning', text: '仍在寻找房主，请核对房间码。若无法直连，可切换热点后点「重试」。', durationMs: 6000 })
         }
       }
     } else if (!this.session.isHost && this.snapshot?.hostId !== this.session.hostId) {

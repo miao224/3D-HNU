@@ -50,6 +50,8 @@ export interface NetworkSession {
   /** True for the local solo simulation and the elected room host. */
   isHost: boolean
   peerIds: string[]
+  /** Preserve the original invite and role without granting host authority. */
+  retry?: Readonly<{ roomCode: string; creating: boolean }>
 }
 
 export type RoomAction =
@@ -93,6 +95,7 @@ export interface INetworkManager {
   setProfile(profile: PlayerProfile): void
   createRoom(): Promise<string>
   joinRoom(roomCode: string): Promise<void>
+  retryRoom(): Promise<void>
   leaveRoom(): Promise<void>
   getSession(): NetworkSession
   getRemotePlayers(): RemotePlayerState[]

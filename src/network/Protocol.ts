@@ -4,6 +4,7 @@ import type { ChatMessage, NetworkMessage, RoomAction, RoomStateSnapshot } from 
 import type { Vec3 } from '../types/world'
 import { POWER_UP_KINDS } from '../types/powerups'
 import type { HuntRound, HuntStanding } from './HuntRound'
+import { isRoomCode } from './RoomCode'
 
 export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
 export const ROLES = ['spectator', 'hider', 'seeker'] as const
@@ -176,7 +177,7 @@ function powerUps(value: unknown): boolean {
 }
 
 function snapshot(value: unknown): value is RoomStateSnapshot {
-  if (!record(value) || !text(value.roomCode, 4) || !integer(value.revision)
+  if (!record(value) || !isRoomCode(value.roomCode) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
     || (value.powerUps !== undefined && !powerUps(value.powerUps))

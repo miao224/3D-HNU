@@ -56,11 +56,12 @@
   gap: 6px;
   font-size: 13px;
 }
+.room-summary { text-align: center; line-height: 1.15; font-size: 11px; color: var(--soft); }
+.room-phase::before { content: ''; display: block; }
 .room-status { color: var(--soft); font-size: 14px; }
 .room-status.online { color: var(--red); letter-spacing: .06em; }
-.population { display: flex; align-items: center; gap: 3px; color: var(--soft); }
-.population .icon { width: 16px; }
-.host-badge { font-size: 15px; }
+.host-badge { margin-left: 3px; font-size: 12px; }
+.room-retry { height: 100%; padding: 0 6px; color: white; background: var(--red); border-radius: 10px; }
 .invite { color: var(--blue); background: #dbf2ff; }
 .top-hud.copying :is(.landmark, .room-pill) { visibility: hidden; }
 .copy-fallback {
@@ -522,7 +523,6 @@
   .mode-panel:has(.props:not([hidden])) .kite-ranking { display: none; }
   .landmark .outdoor-place { max-width: 6em; }
   .room-pill { gap: 4px; padding: 3px 4px 3px 8px; }
-  .room-pill .population .icon { display: none; }
   .room-status { font-size: 12px; }
   .room-enter { padding-inline: 7px; }
   .room-leave, .invite { height: 32px; width: 32px; padding: 0; }
@@ -556,20 +556,7 @@
   .landmark .outdoor-place { max-height: 2.3em; text-wrap: balance; font-size: 11px; }
   .landmark .icon { width: 14px; }
   .room-pill:has(.room-status.online) { gap: 3px; }
-  /* Stack the room code above the population so an indoor badge and both
-     room actions still fit beside the map and settings buttons. */
-  .top-hud:has(.indoors) .room-pill {
-    display: grid;
-    grid-template-columns: auto auto auto auto;
-    grid-template-rows: 1fr 1fr;
-    gap: 0 3px;
-    line-height: 1;
-  }
-  .indoors + .room-pill .room-status { grid-column: 1 / 3; grid-row: 1; }
-  .indoors + .room-pill .population { grid-column: 1; grid-row: 2; font-size: 11px; }
-  .indoors + .room-pill .host-badge { grid-column: 2; grid-row: 2; font-size: 12px; }
-  .indoors + .room-pill :is(.invite, .room-leave, .room-enter) { grid-row: 1 / 3; }
-  .indoors + .room-pill .room-enter { grid-column: 3 / 5; }
+  .room-pill:has(.room-retry:not([hidden])) { gap: 2px; }
   .mode-panel { width: min(356px, calc(100% - var(--left) - var(--right))); }
   .mode-panel .timer { font-size: 16px; }
   .weapon-slot, .restore, .hider-actions .quiet, .preset-chip, .round-start, .brawl-start { min-height: 42px; }

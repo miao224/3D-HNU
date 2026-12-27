@@ -263,6 +263,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     run('network', network.joinRoom(code))
   })
   bus.on('room:leave', () => run('network', network.leaveRoom()))
+  bus.on('room:retry', () => {
+    const retry = network.getSession().retry
+    if (!retry) return
+    joining = !retry.creating
+    run('network', network.retryRoom())
+  })
   connectChat(bus, network, avatar, sound, () => lifeState)
   bus.on('chat:typing', typing => controls.setChatTyping?.(typing))
   bus.on('avatar:life-state', ({ peerId, state }) => {
