@@ -3,6 +3,7 @@ import { BgmSynthesizer, type BgmMode, type BgmZone } from './BgmSynthesizer'
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type { ISoundEngine, SoundId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
+import type { ChestRarity } from '../gameplay/LootChests'
 import type { SoundCue, SportsSound } from './cues'
 
 type Wave = OscillatorType | 'noise'
@@ -117,6 +118,21 @@ const sounds: Record<SoundId, Layer[]> = {
 
 const recipes: Record<SoundId | SoundCue, Layer[]> = { ...sounds, ...effects }
 const MAX_LAYERS = 48
+const sparkle: Layer[] = [
+  ['triangle', 660, 665, .15, .14], ['sine', 830, 836, .17, .13, .05],
+  ['sine', 990, 996, .19, .12, .1], ['triangle', 1650, 1665, .32, .08, .15],
+]
+const lootSounds: Record<string, Layer[]> = {
+  chest: sparkle,
+  thunder: [...sparkle, ['noise', 610, 80, .44, .41], ['sine', 110, 46, .52, .33], ['triangle', 165, 69, .48, .16]],
+  hood: [['noise', 3900, 440, .11, .46], ['sine', 215, 68, .25, .36], ['triangle', 1460, 1450, .32, .14, .08]],
+  backward: [['noise', 4600, 290, .18, .72], ['sine', 174, 42, .25, .36], ['sine', 2260, 470, .27, .14, .065]],
+  toss: [['noise', 420, 2400, .2, .31], ['triangle', 220, 870, .18, .18], ['sine', 580, 180, .13, .12, .09]],
+  splat: [
+    ['noise', 2100, 180, .24, .55], ['sawtooth', 210, 74, .29, .085, .055],
+    ['sine', 233, 640, .1, .18, .16], ['sine', 140, 420, .14, .2, .26], ['triangle', 310, 96, .24, .17, .36],
+  ],
+}
 
 export class SoundEngine implements ISoundEngine, SportsSound {
   private context?: AudioContext
@@ -253,6 +269,19 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   playGoalCelebration(at?: Vec3): void { this.playCue('goal-celebration', at) }
   playBasketSwish(at?: Vec3): void { this.playCue('basket-swish', at) }
 
+  private lootSound(layers: Layer[], at?: Vec3) {
+    if (Math.hypot(this.position.x, this.position.z) <= 55 || (at && Math.hypot(at[0], at[2]) <= 55)) return
+    this.playLayers(layers, at)
+  }
+
+  playChestOpen(rarity: ChestRarity, at?: Vec3) {
+    this.lootSound(rarity === 'mj-thunder' ? lootSounds.thunder : lootSounds.chest, at)
+  }
+  playHoodEquip(at?: Vec3) { this.lootSound(lootSounds.hood, at) }
+  playBackwardGun(at?: Vec3) { this.lootSound(lootSounds.backward, at) }
+  playVinegarFishThrow(at?: Vec3) { this.lootSound(lootSounds.toss, at) }
+  playVinegarFishSplat(at?: Vec3) { this.lootSound(lootSounds.splat, at) }
+
   update(dt = 0): void { this.bgm.update(dt) }
 
   private syncGain(): void {
@@ -291,11 +320,13 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   }
 
   play(id: SoundId | SoundCue, at?: Vec3, intensity = 1): void {
+    this.playLayers(recipes[id], at, intensity, id.startsWith('footstep'))
+  }
+
+  private playLayers(layers: Layer[], at?: Vec3, intensity = 1, step = false): void {
     const ctx = this.context
     const master = this.master
     if (!ctx || !master || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume) return
-    const layers = recipes[id]
-    const step = id.startsWith('footstep')
     // Keep enough headroom for short footsteps and UI feedback during a chain.
     if (!layers || this.active.size + layers.length > MAX_LAYERS - (layers.length > 4 ? 5 : 0)) return
     try {
