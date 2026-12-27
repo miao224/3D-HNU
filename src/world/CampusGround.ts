@@ -17,8 +17,10 @@ const key = (x: number, z: number) => x * 65536 + z
 /** Index the already decoded walkable triangles once. No scene raycast per footstep. */
 export class CampusGround {
   private readonly cells = new Map<number, Cell[]>()
+  private coverage = 0
 
   add(source: Mesh, baked: BufferGeometry): void {
+    this.coverage++
     const name = source.name
     if (!/^(?:S_|B_Denggao)/.test(name) || name.startsWith('S_Water')) return
     const paint = Array.isArray(source.material) ? source.material[0] : source.material
@@ -84,7 +86,11 @@ export class CampusGround {
     return this.sample(x, z, y + .65)?.material ?? 'stone'
   }
 
-  clear(): void { this.cells.clear() }
+  hasCoverage(x: number, z: number): boolean {
+    return this.coverage > 0 && this.cells.has(key(Math.floor(x / CELL), Math.floor(z / CELL)))
+  }
+
+  clear(): void { this.cells.clear(); this.coverage = 0 }
 }
 
 export function isInsideDongfanghongBgmQuietZone([x, , z]: Vec3): boolean {

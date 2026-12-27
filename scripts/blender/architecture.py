@@ -1,91 +1,208 @@
-"""Preserve architectural panels while simplifying continuous surfaces separately."""
-
+"""World-space source islands. Preserve complete panels and authored slots."""
+from dataclasses import dataclass
+from pathlib import Path
+import json
 import numpy as np
 
-from webmesh import reduce_mesh
+HERE = Path(__file__).resolve().parent
+CACHE = HERE / "cache"
+RAW = CACHE / "raw"
+SURVEY = HERE / "survey"
 
 
-def components(data):
-    """Group connected polygons by vertex indices, including interleaved submeshes."""
-    root = np.arange(len(data.vertices), dtype=np.int32)
-    a = data.corners
-    end = np.arange(len(a), dtype=np.int32) + 1
-    end[data.starts + data.sizes - 1] = data.starts
-    b = a[end]
-    while True:
-        left, right = root[a], root[b]
-        if np.array_equal(left, right):
-            break
-        np.minimum.at(root, np.maximum(left, right), np.minimum(left, right))
-        root = root[root]
-    _, parts = np.unique(root[a[data.starts]], return_inverse=True)
-    return parts.ravel()
+def read(file):
+    return json.loads(file.read_text(encoding="utf8"))
 
 
-def face_area(data):
-    # Newell area vectors. Use doubles for small details in kilometre coordinates.
-    p = data.vertices[data.corners].astype(np.float64)
-    end = np.arange(len(p)) + 1
-    end[data.starts + data.sizes - 1] = data.starts
-    area = np.add.reduceat(np.cross(p, p[end]), data.starts, axis=0)
-    return np.linalg.norm(area, axis=1) * .5
+def write(file, value):
+    file.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n",
+                    encoding="utf8", newline="\n")
 
 
-def panels(data, name, budget):
-    """The source builds many walls, doors and windows from independent flats/boxes.
+LEDGER = read(RAW / "ledger.json")
+SOURCE = {t["id"]: t for t in LEDGER["objects"]}
+PALETTE = LEDGER["palette"]
+ENTRANCES = read(SURVEY / "entrances.json")
+OWNER = {src["id"]: zone for zone in ENTRANCES for src in zone["sources"]}
+assert len(ENTRANCES) == 18 and all(SOURCE[i]["name"] == src["name"] for z in ENTRANCES
+                                   for src in z["sources"] for i in [src["id"]])
 
-    COLLAPSE across these parts destroys the panels before reducing the small trim.
-    Reduce only connected, tessellated roof sheets that way. For the rest retain
-    complete original polygons, favouring glazing, mouldings and readable signs.
+
+@dataclass
+class Source:
+    id: int
+    points: np.ndarray
+    faces: np.ndarray
+    materials: np.ndarray
+    sharp: np.ndarray
+    uv: np.ndarray | None = None
+
+    def __post_init__(self):
+        meta = SOURCE[self.id]
+        self.group, self.name = meta["group"], meta["name"]
+        self.slots = np.array(meta["slots"])
+        self.xyz = self.points[self.faces]
+        self.normals = np.cross(self.xyz[:, 1] - self.xyz[:, 0], self.xyz[:, 2] - self.xyz[:, 0])
+        self.areas = np.linalg.norm(self.normals, axis=1)
+        self.normals /= np.maximum(1e-20, self.areas[:, None])
+
+    def is_material(self, *values):
+        return np.isin(self.slots, values)[self.materials]
+
+    def select(self, mask):
+        return Source(self.id, self.points, self.faces[mask], self.materials[mask], self.sharp[mask],
+                      None if self.uv is None else self.uv[mask])
+
+    def components(self):
+        """Exact indexed connectivity. Do not bridge reveals, seams or courtyards."""
+        root = np.arange(len(self.points), dtype=np.int32)
+        a, b = self.faces[:, :2].ravel(), self.faces[:, 1:].ravel()
+        while True:
+            left, right = root[a], root[b]
+            if np.array_equal(left, right):
+                break
+            np.minimum.at(root, np.maximum(left, right), np.minimum(left, right))
+            root = root[root]
+        _, self.first, self.part, self.count = np.unique(
+            root[self.faces[:, 0]], return_index=True, return_inverse=True, return_counts=True)
+        self.part = self.part.ravel()
+        self.low = np.full((len(self.first), 3), np.inf, np.float32)
+        self.high = -self.low.copy()
+        np.minimum.at(self.low, self.part, self.xyz.min(1))
+        np.maximum.at(self.high, self.part, self.xyz.max(1))
+        self.extent = self.high - self.low
+        self.center = (self.high + self.low) * .5
+        self.names = self.slots[self.materials[self.first]]
+        return self
+
+
+def load(i):
+    with np.load(RAW / f"{i}.npz") as fields:
+        return Source(i, **fields)
+
+def axes_to_trs(center, x, y, z):
+    """Fit non-sheared transforms, rejecting any change to an end or corner."""
+    from scipy.spatial.transform import Rotation
+    axes = np.stack([x, y, z], axis=2).astype(float)
+    scale = np.linalg.norm(axes, axis=1)
+    norm = axes / np.maximum(1e-9, scale[:, None, :])
+    flipped = np.linalg.det(norm) < 0
+    norm[flipped, :, 2] *= -1
+    ok = (np.min(scale, axis=1) > .001) & (np.abs(np.linalg.det(norm) - 1.) < .001)
+    norm[~ok] = np.eye(3)
+    rotation = Rotation.from_matrix(norm)
+    error = (rotation.as_matrix() - norm) * scale[:, None, :]
+    ok &= np.max(np.abs(error), axis=(1, 2)) < .0011
+    return ok, np.column_stack((center, rotation.as_quat(canonical=True), scale))
+
+
+def instance_sets(s, available):
+    """Recover the source's rectangular solids, planes and lathed components.
+
+    The vertex order and residual tests are both necessary. A box with a
+    sloped top, a fan-shaped tile or a skewed jamb remains original geometry.
     """
-    if data.tris <= budget:
-        yield reduce_mesh(data, 0)
-        return
-    pieces = components(data)
-    counts = np.bincount(pieces)[pieces]
-    if name.endswith("相交坡瓦屋面"):
-        # Full closed roof and hip ridges under 61,596 overlapping tile ribbons.
-        yield reduce_mesh(data.select(counts >= 16), 0)
-        return
-    if name.endswith("石阶与前庭"):
-        # Keep the continuous topiary, without 30,680 disconnected leaf cards.
-        yield reduce_mesh(data.select(counts > 1), 0)
-        return
-    area = face_area(data)
-    folded = counts >= 300
-    if folded.any():
-        roof = data.select(folded)
-        size = min(max(1100, budget // 3), max(1400, roof.tris // 6))
-        simple = reduce_mesh(roof, size)
-        yield simple
-        budget = max(1500, budget - len(simple.faces))
-    # Keep unified faces of pillars, arches and other low-sided curved solids.
-    # Small disconnected trim receives one score per component.
-    scores = area.copy()
-    round_part = (counts > 6) & (counts < 100)
-    mean = np.bincount(pieces, area)[pieces] / counts
-    scores[round_part] = np.maximum(area[round_part], mean[round_part] * 1.4)
-    slots = np.array(data.slots)
-    is_glass = np.array([slot.startswith(("H_glass", "H_pane", "H_rGlass", "院窗", "g0",
-                                         "g1", "g2", "g3", "g4", "g5"))
-                         and "框" not in slot for slot in slots])
-    scores[is_glass[data.material]] *= 8
-    if name.startswith(("大门 ·", "G01 ·", "自卑亭 · 单檐")):
-        # Single-sided roof backing, glazing and the gold inscription outlines.
-        scores[counts <= 2] += 2
-    if name.startswith(("H_hall", "H_oldlib")):
-        scores[np.isin(slots, ["H_paint", "H_relief"])[data.material]] *= 2.2
-    preserve = np.isin(slots, ["H_rGilt", "H_gold", "H_rPlate"])[data.material]
-    if name.endswith("西门与东台"):
-        # Retain the round wooden lattice windows and relief over the main stairs.
-        preserve |= np.isin(slots, ["H_wood", "H_bronze", "H_cobalt", "H_relief", "H_cream"])[data.material]
-    # A campus sign is typically thousands of disconnected planar glyph faces.
-    # Preserve the entire inscription outside the ornamental detail budget.
-    scores[preserve | folded] = -1
-    order = np.argsort(-scores)
-    cost = (data.sizes[order] - 2).cumsum()
-    threshold = scores[order[min(len(order) - 1, np.searchsorted(cost, budget))]]
-    # Round down to keep identical rows of frame elements coherent.
-    mask = (scores >= max(1e-7, threshold * .985)) | (preserve & ~folded)
-    if mask.any():
-        yield reduce_mesh(data.select(mask), 0)
+    # Source vertex ranges are contiguous on the procedural primitives. Check
+    # counts and the full reconstructed outline before trusting that order.
+    lo = np.full(len(s.first), len(s.points), np.int32)
+    hi = np.zeros(len(s.first), np.int32)
+    np.minimum.at(lo, s.part, np.min(s.faces, axis=1))
+    np.maximum.at(hi, s.part, np.max(s.faces, axis=1))
+    size = hi - lo + 1
+    single = np.ones(len(s.first), bool)
+    np.logical_and.at(single, s.part, s.materials == s.materials[s.first][s.part])
+    for n in [2, 12, 16, 20, 24, 28, 32, 36, 44, 52, 60, 68, 76, 92, 124]:
+        parts = np.flatnonzero(available & (s.count == n) & single & (size == (4 if n == 2 else (n+4)//2)))
+        if not len(parts):
+            continue
+        points = s.points[lo[parts, None] + np.arange(size[parts[0]])].astype(float)
+        o = points[:, 0]
+        center = points.mean(1)
+        if n in (2, 12):
+            x = points[:, 1] - o
+            z = points[:, 3] - o
+            y = np.cross(z, x)
+            y /= np.maximum(1e-9, np.linalg.norm(y, axis=1)[:, None])
+            a = np.stack([o, o+x, o+x+z, o+z], axis=1)
+            if n == 12:
+                y = points[:, 4] - o
+                a = np.concatenate((a, a + y[:, None]), axis=1)
+            template = "box" if n == 12 else "quad"
+        else:
+            k = (n+4)//4
+            # Fit the complete outline of both rings, with the broader cap
+            # below. Least squares on all samples avoids drift on long beams
+            # due to the digital survey's 32-bit input positions.
+            rings = points.reshape(len(points), 2, k, 3)
+            centroids = rings.mean(2)
+            axis = rings - centroids[:, :, None]
+            radii = np.linalg.norm(axis, axis=3).mean(2)
+            swap = radii[:, 0]+.0003 < radii[:, 1]
+            axis[swap] = axis[swap, ::-1]
+            centroids[swap] = centroids[swap, ::-1]
+            phi = np.arange(k) * (2*np.pi/k)
+            cos, sin = np.cos(phi), np.sin(phi)
+            y = centroids[:, 1] - centroids[:, 0]
+            second = axis[:, 1].copy()
+            first = axis[:, 0]
+            for reverse in (np.arange(k)[::-1], (-np.arange(k)) % k):
+                reversed_end = axis[:, 1, reverse]
+                reorder = np.abs(first-reversed_end).sum((1, 2)) < np.abs(first-second).sum((1, 2))
+                second[reorder] = reversed_end[reorder]
+            left = np.ones(len(points), bool)
+            profiles = [("tube", 1.), ("taper", .81), ("cone", .9), ("cap", .68)]
+            for prefix, ratio in profiles:
+                if not left.any():
+                    break
+                # Each profile must match the actual measured radial section.
+                ring = (first+ratio*second)/(1+ratio**2)
+                x = np.einsum("ijk,j->ik", ring, cos)*(2/k)
+                z = np.einsum("ijk,j->ik", ring, sin)*(2/k)
+                outline = x[:, None]*cos[None, :, None] + z[:, None]*sin[None, :, None]
+                error = np.maximum(np.linalg.norm(outline-first, axis=2).max(1),
+                                   np.linalg.norm(ratio*outline-second, axis=2).max(1))
+                candidates = np.flatnonzero((error < .0051) & left)
+                if not len(candidates):
+                    continue
+                good, trx = axes_to_trs(center[candidates], x[candidates], y[candidates], z[candidates])
+                ids = candidates[good]
+                if len(ids):
+                    yield prefix + str(k), parts[ids], trx[good]
+                    left[ids] = False
+            continue
+        # Historical sections often reverse the second ring to keep the
+        # top cap facing out. Test its actual geometry in either direction.
+        if n > 2:
+            k = size[parts[0]]//2
+            for reverse in (np.arange(k)[::-1], (-np.arange(k)) % k):
+                original = points[:, k:]
+                reversed_end = original[:, reverse]
+                reorder = np.abs(a[:, k:]-reversed_end).sum((1, 2)) < np.abs(a[:, k:]-original).sum((1, 2))
+                points[reorder, k:] = reversed_end[reorder]
+        mask = np.abs(a - points).max((1, 2)) < .0013
+        good, trx = axes_to_trs(center, x, y, z)
+        mask &= good
+        if mask.any():
+            yield template, parts[mask], trx[mask]
+
+
+def group_for_slot(name):
+    """Material classes for projection and batching. Keep authored glass separate."""
+    import re
+    if name == "axGlaze":
+        return "tile"  # Amber ceramic glaze on the academy roofs
+    if re.search("玻璃|glaze|^H_(?:rGlass|pane|glass)|镜蓝|点支弧墙|蓝膜", name, re.I):
+        return "glass"
+    if re.search("^(?:g[0-9]+|院窗[0-9]+)$|窗玻|窗片|窗色", name):
+        return "window"
+    if re.search("红砖|面砖|条砖|brick|旧砖|灰砖|砖红|H_red", name, re.I):
+        return "brick"
+    if re.search("瓦|tile|roof|axGrey|H_clay|ac_roof|脊", name, re.I):
+        return "tile"
+    if re.search("stone|granite|concrete|pavers|石|板[0-9]|墙|H_wall|plaster|cream|^ash$|wall", name, re.I):
+        return "masonry"
+    if re.search("钢|金属|铝|^steel$|^alum$|bronze|铜|iron", name, re.I):
+        return "metal"
+    if re.search("灯罩|光带|灯字|暖灯", name):
+        return "lit"
+    return "pigment"

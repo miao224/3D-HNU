@@ -132,6 +132,15 @@ export function validateManifest(data: unknown): CampusChunkManifest {
       (item.rotationY === undefined || (typeof item.rotationY === 'number' && Number.isFinite(item.rotationY))) &&
       (item.protected === undefined || typeof item.protected === 'boolean'))
 
+  const fenceSegments = data.fenceSegments === undefined ? undefined
+    : list<any>(data.fenceSegments, 'fenceSegments', item =>
+      chunks.some(chunk => chunk.id === item.chunkId) &&
+      ['railing', 'balustrade', 'handrail', 'fence', 'chain-link', 'wall'].includes(String(item.kind)) &&
+      vector(item.start) && vector(item.end) && positive(item.height) && positive(item.thickness) &&
+      item.thickness >= .2 && item.thickness <= .4)
+  const facilityColliders = data.facilityColliders === undefined ? undefined
+    : list<any>(data.facilityColliders, 'facilityColliders', item =>
+      vector(item.position) && sizes(item.halfExtents) && Number.isFinite(item.rotationY ?? 0))
   const hideSeekArenas = data.hideSeekArenas === undefined ? undefined
     : list<HideSeekArenaSpec>(data.hideSeekArenas, 'hideSeekArenas', item =>
       ['core-academic', 'yuelu-hall', 'full-campus'].includes(String(item.id)) &&
@@ -146,6 +155,8 @@ export function validateManifest(data: unknown): CampusChunkManifest {
     ...(treePrototypes === undefined ? {} : { treePrototypes }),
     ...(trees === undefined ? {} : { trees }),
     ...(hideSeekArenas === undefined ? {} : { hideSeekArenas }),
+    ...(fenceSegments === undefined ? {} : { fenceSegments }),
+    ...(facilityColliders === undefined ? {} : { facilityColliders }),
   }
 }
 

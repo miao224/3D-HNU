@@ -41,7 +41,10 @@ describe('campus manifest', () => {
     expect(campus.destructibles.length).toBeGreaterThanOrEqual(12)
     expect(campus.destructibles.length).toBeLessThanOrEqual(16)
     expect(campus.interiors?.length).toBeGreaterThanOrEqual(10)
-    expect(campus.interiors?.length).toBeLessThanOrEqual(14)
+    expect(campus.interiors?.length).toBe(18)
+    expect(campus.landmarks).toHaveLength(32)
+    expect(campus.fenceSegments).toHaveLength(98)
+    expect(campus.facilityColliders?.length).toBeGreaterThanOrEqual(32)
     expect(campus.minimap).toEqual({
       url: 'assets/campus/minimap.webp',
       bounds: { minX: -420, maxX: 1010, minZ: -470, maxZ: 440 },

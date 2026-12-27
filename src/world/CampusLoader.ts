@@ -16,6 +16,7 @@ import { InteriorStreamer } from './InteriorStreamer'
 import { isInsideDongfanghongBgmQuietZone } from './CampusGround'
 import { InstancedTrees } from './InstancedTrees'
 import { generateCampusTrees } from './Trees'
+import { FenceMeshes } from './FenceMeshes'
 
 export { FALLBACK_MANIFEST, validateManifest }
 
@@ -29,12 +30,14 @@ export class CampusLoader {
   private readonly catalog = new InteriorCatalog()
   private readonly interiors: InteriorStreamer
   private readonly instancedTrees = new InstancedTrees()
+  private fenceMeshes?: FenceMeshes
   private manifest?: CampusChunkManifest
   private url = manifestURL()
   private loading?: Promise<void>
   private ready = false
   private tier: QualityTier = 'medium'
   private interiorZones: ReturnType<InteriorCatalog['build']> = []
+  private interiorRuntime: ReturnType<InteriorCatalog['build']> = []
   private trees: DestructibleTreeSpec[] = []
 
   constructor(private readonly bus: IEventBus) {
@@ -73,19 +76,40 @@ export class CampusLoader {
     }))
   }
   getColliderMeshes(): Mesh[] { return this.colliders.meshes.slice() }
-  getInteriorZones() { return this.interiorZones.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
+  getChunkColliderReady(x: number, z: number): boolean { return this.colliders.ground.hasCoverage(x, z) }
+  getGroundHeightAt(x: number, z: number, ceiling = Infinity): number | null {
+    return this.colliders.ground.sample(x, z, ceiling)?.height ?? null
+  }
+  getInteriorZones() { return this.interiorRuntime.map(zone => ({ ...zone, propAnchors: zone.propAnchors.slice() })) }
   isInteriorActive(id: string): boolean { return this.interiors.isActive(id) }
-  getInteriorAt(pos: Vec3): InteriorZoneSpec | null { return this.interiors.getInteriorAt(pos) }
+  getInteriorAt(pos: Vec3): InteriorZoneSpec | null {
+    try {
+      const active = this.interiors.getInteriorAt(pos)
+      if (active) return active
+    } catch {
+      // Manifest portal records are intentionally richer than the legacy runtime shape.
+    }
+    const direct = this.interiorZones.find(zone => {
+      const b = (zone as any).bounds
+      return b && pos[0] >= b.min[0] && pos[0] <= b.max[0] && pos[2] >= b.min[2] && pos[2] <= b.max[2]
+    })
+    if (direct) return direct
+    const nearest = this.interiorRuntime.find(zone => {
+      const c = (zone as any).center
+      return c && Math.hypot(pos[0] - c[0], pos[2] - c[2]) < Math.max((zone as any).width, (zone as any).depth) / 2
+    })
+    return nearest ?? null
+  }
   setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
   setTreeVisible(treeId: string, visible: boolean): void { this.instancedTrees.setTreeVisible(treeId, visible) }
   restoreAllTreesVisual(): void { this.instancedTrees.restoreAllTreesVisual() }
   getSurfaceAt(pos: Vec3): SurfaceMaterial {
-    return this.colliders.ground.surfaceAt(pos, this.interiors.getInteriorAt(pos))
+    return this.colliders.ground.surfaceAt(pos, this.getInteriorAt(pos))
   }
   isInsideDongfanghongBgmQuietZone(pos: Vec3): boolean { return isInsideDongfanghongBgmQuietZone(pos) }
   getExtraSolidColliders() {
-    return this.colliders.barriers.solids.slice().concat(this.interiors.getExtraSolidColliders())
+    return this.colliders.barriers.solids.slice().concat(this.fenceMeshes?.getSolidColliders() ?? [], this.manifest?.facilityColliders ?? [], this.interiors.getExtraSolidColliders())
   }
   getMemoryStats(): { meshes: number; triangles: number; interiorsLoaded: number } {
     const pres = this.presentation.getStats()
@@ -120,6 +144,8 @@ export class CampusLoader {
     this.interiors.dispose()
     this.instancedTrees.dispose()
     this.colliders.dispose()
+    this.fenceMeshes = undefined
+    this.interiorRuntime = []
     disposeTree(this.root)
     this.manifest = undefined
     this.trees = []
@@ -136,6 +162,7 @@ export class CampusLoader {
       const manifest = validateManifest(await response.json())
       if (signal.aborted) return
       this.manifest = manifest
+      this.installFences()
     } catch (error) {
       if (signal.aborted) return
       this.report('校园地图加载失败，已启用离线广场', error)
@@ -165,8 +192,11 @@ export class CampusLoader {
     if (failed.size === chunks.length) this.installFallback()
     else if (failed.size) this.patchMissingAreas(failed)
     this.presentation.setQuality(this.tier)
-    this.interiorZones = this.catalog.build(this.colliders.ground)
-    this.interiors.register(this.interiorZones)
+    this.interiorZones = this.manifest?.interiors?.length
+      ? this.manifest.interiors as ReturnType<InteriorCatalog['build']>
+      : this.catalog.build(this.colliders.ground)
+    this.interiorRuntime = this.catalog.build(this.colliders.ground)
+    this.interiors.register(this.interiorRuntime)
     this.interiors.setQuality(this.tier)
 
     // Load real DigitalHNU instanced trees from manifest (4 InstancedMesh draw calls)
@@ -204,7 +234,8 @@ export class CampusLoader {
       try {
         collision = (await this.gltf.loadAsync(assetURL(entry.colliderUrl, this.url))).scene
       } catch (error) {
-        if (!signal.aborted) this.report(entry.name + '使用可见网格碰撞', error)
+        if (!signal.aborted) this.report(entry.name + '碰撞网格缺失', error)
+        throw error
       }
     }
     try {
@@ -221,7 +252,11 @@ export class CampusLoader {
   private attach(id: string, scene: Group, collision: Object3D = scene): void {
     scene.name = 'Campus/' + id
     this.root.add(scene)
+    scene.userData.interiorZones = this.manifest?.interiors?.filter(zone => zone.chunkId === id) ?? []
     const replaced = this.catalog.inspect(scene)
+    if (scene.userData.interiorZones.length) this.root.userData.interiorZones = [
+      ...(this.root.userData.interiorZones ?? []), ...scene.userData.interiorZones]
+
     this.presentation.add(scene, replaced, this.ready)
     const start = this.colliders.meshes.length
     const firstSolid = this.colliders.barriers.solids.length
@@ -236,8 +271,18 @@ export class CampusLoader {
     }
   }
 
+  private installFences(): void {
+    if (!this.manifest?.fenceSegments) return
+    this.fenceMeshes = new FenceMeshes(this.manifest.fenceSegments)
+    for (const chunk of this.manifest.chunks) {
+      const group = this.fenceMeshes.build(chunk.id)
+      if (group) this.root.add(group)
+    }
+  }
+
   private installFallback(): void {
     this.manifest = structuredClone(FALLBACK_MANIFEST)
+    this.installFences()
     const spawn = this.manifest.landmarks[0]
     this.attach(spawn.chunkId, fallbackPlaza(spawn.position, spawn.lookAt, true))
   }
