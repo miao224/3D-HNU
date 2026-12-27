@@ -6,7 +6,7 @@ import type { Vec3 } from '../types/world'
 import { Effects } from './Effects'
 import { cameraRay } from './Scanner'
 import { playCue, type SportsSound } from '../audio/cues'
-import { sportsCourts } from './SportsCourts'
+import { sportsCourts, type SportsCourt } from './SportsCourts'
 
 export type BallSport = 'football' | 'basketball'
 export interface SportsBallState {
@@ -30,7 +30,7 @@ type DynamicAdapter = {
 
 const FOOTBALL_LABEL = '进球啦！⚽'
 const BASKETBALL_LABEL = '空心入网！🏀'
-const GRAVITY = -9.81
+const GRAVITY = 22 // Rapier world acceleration in metres per second squared
 const FOOTBALL_SITES: Vec3[] = [[160.68, -2.08, -91.1], [157.8, -2.08, -69.5], [163.2, -2.08, -112.7]]
 const COURT_CENTRES: Vec3[] = [
   [239.21, -3.54, -62.53], [255.74, -3.54, -63.05], [223.8, -3.54, -29.32],
@@ -81,6 +81,8 @@ export class SportsBalls {
   readonly footballGoals: { center: Vec3; normal: Vec3; width: number; height: number }[] = []
   readonly basketballRims: Vec3[] = []
   private readonly effects: Effects
+  private readonly courts = new Map<RuntimeBall, SportsCourt>()
+  private readonly point = new Vector3()
   private readonly footballGeometry = new SphereGeometry(.22, 24, 16)
   private readonly basketballGeometry = new SphereGeometry(.125, 20, 14)
   private readonly footballMaterial: MeshStandardMaterial
@@ -102,26 +104,30 @@ export class SportsBalls {
     this.footballMaterial = new MeshStandardMaterial({ map: ballTexture('football'), roughness: .68 })
     this.basketballMaterial = new MeshStandardMaterial({ map: ballTexture('basketball'), roughness: .82 })
     const resolved = sportsCourts(ctx.world)
-    const footballSites = resolved.find(c => c.sport === 'football')?.spots.map(p => p.toArray() as Vec3) ?? FOOTBALL_SITES
-    this.root.add(...this.create('football', footballSites, this.footballGeometry, this.footballMaterial))
-    const courts = resolved.filter(c => c.sport === 'basketball').flatMap(c => c.spots.map(p => p.toArray() as Vec3))
-    if (!courts.length) courts.push(...COURT_CENTRES.map(([x, y, z], i) => [x, y, z + (i % 2 ? 1.6 : -1.6)] as Vec3))
-    this.root.add(...this.create('basketball', courts, this.basketballGeometry, this.basketballMaterial))
+    this.root.add(...this.create('football', resolved, this.footballGeometry, this.footballMaterial))
+    this.root.add(...this.create('basketball', resolved, this.basketballGeometry, this.basketballMaterial))
     this.fixtures()
     ctx.scene.add(this.root)
   }
 
-  private create(sport: BallSport, sites: readonly Vec3[], geometry: SphereGeometry, material: MeshStandardMaterial): Mesh[] {
-    return sites.map((at, i) => {
+  private create(sport: BallSport, courts: SportsCourt[], geometry: SphereGeometry, material: MeshStandardMaterial): Mesh[] {
+    const sites: { at: Vec3; court?: SportsCourt }[] = []
+    for (const court of courts) {
+      if (court.sport === sport) for (const spot of court.spots) sites.push({ at: spot.toArray(), court })
+    }
+    if (!sites.length) {
+      if (sport === 'football') FOOTBALL_SITES.forEach(at => sites.push({ at }))
+      else COURT_CENTRES.forEach(([x, y, z], i) => sites.push({ at: [x, y, z + (i % 2 ? 1.6 : -1.6)] }))
+    }
+    return sites.map(({ at, court }, i) => {
       const radius = sport === 'football' ? .22 : .125
       const id = sport + '-' + i
       const mesh = new Mesh(geometry, material)
       mesh.name = 'sports-' + id; mesh.position.set(...at); mesh.castShadow = mesh.receiveShadow = true
-      const gym = this.ctx.world.getInteriorZones?.().find(zone => zone.id === 'south_gym')
-      const indoor = !!gym && at[0] >= gym.bounds.min[0] && at[0] <= gym.bounds.max[0] &&
-        at[2] >= gym.bounds.min[2] && at[2] <= gym.bounds.max[2]
+      const indoor = !!court?.indoor
       const active = !indoor || this.ctx.world.isInteriorActive?.('south_gym') !== false
       const ball: RuntimeBall = { id, sport, radius, position: [...at], velocity: [0, 0, 0], active, mesh, start: [...at], goalCooldown: 0, shot: false, sensorArmed: true, indoor }
+      if (court) this.courts.set(ball, court)
       this.balls.set(id, ball); (sport === 'football' ? this.footballs : this.basketballs).push(ball)
       const ground = indoor ? undefined : this.ctx.world.getGroundHeightAt?.(at[0], at[2], at[1] + 1)
       if (ground !== null && ground !== undefined) at = [at[0], ground + radius, at[2]]
@@ -219,7 +225,7 @@ export class SportsBalls {
     if (!ball) return
     if (ball.sport === 'basketball') {
       this.holding = ball; ball.holding = true
-      this.setHud({ sport: 'basketball', holdingBall: true, prompt: '按 F / 点击 投篮' })
+      this.setHud({ sport: 'basketball', holdingBall: true, score: this.score.basketball, prompt: '按 F / 点击 投篮' })
     } else this.kick(ball, aim.direction)
   }
 
@@ -241,17 +247,26 @@ export class SportsBalls {
     const item = this.balls.get(typeof ball === 'string' ? ball : ball.id)
     if (!item || item.sport !== 'basketball' || item !== this.holding) return false
     this.holding = undefined; item.holding = false
+    item.position[1] += .12
     const aim = new Vector3(...direction).normalize()
-    const rim = this.basketballRims.find(r => new Vector3(...r).sub(new Vector3(...item.position)).dot(aim) > 0)
-    if (rim && aim.angleTo(new Vector3(...rim).sub(new Vector3(...item.position)).normalize()) < .27) aim.copy(new Vector3(...rim).sub(new Vector3(...item.position))).normalize()
-    const target = rim ? new Vector3(...rim) : new Vector3(...item.position).addScaledVector(aim, 8)
+    // Choose the hoop the player faces on this ball's court. A forward
+    // half-space alone also contains hoops on adjacent courts.
+    let rim: Vec3 | undefined
+    let alignment = Math.cos(.27)
+    const origin = new Vector3(...item.position)
+    const rims = this.courts.get(item)?.hoops.map(hoop => hoop.center.toArray()) ?? this.basketballRims
+    for (const candidate of rims) {
+      const dot = this.point.set(...candidate).sub(origin).normalize().dot(aim)
+      if (dot > alignment) { alignment = dot; rim = candidate }
+    }
+    const target = rim ? new Vector3(...rim) : origin.clone().addScaledVector(aim, 8)
     const distance = Math.max(1, Math.hypot(target.x - item.position[0], target.z - item.position[2]))
     const apex = (rim?.[1] ?? item.position[1] + 2) + 1.5 + distance * .08
-    const vy = Math.sqrt(2 * 22 * Math.max(.2, apex - item.position[1]))
-    const flight = vy / 22 + Math.sqrt(2 * Math.max(.15, apex - target.y) / 22)
-    const velocity = target.sub(new Vector3(...item.position)).multiplyScalar(1 / flight)
+    const vy = Math.sqrt(2 * GRAVITY * Math.max(.2, apex - item.position[1]))
+    const flight = vy / GRAVITY + Math.sqrt(2 * Math.max(.15, apex - target.y) / GRAVITY)
+    const velocity = target.sub(origin).multiplyScalar(1 / flight)
     velocity.y = vy
-    item.position[1] += .12; item.velocity = velocity.toArray(); item.shot = true; item.sensorArmed = true
+    item.velocity = velocity.toArray(); item.shot = true; item.sensorArmed = true
     this.adapter.setBallPose?.(item.id, item.position, [0, 0, 0], false)
     this.adapter.applyBallImpulse?.(item.id, [velocity.x * .62, velocity.y * .62, velocity.z * .62])
     this.sound('playBallKick', item.position); this.setHud({ sport: 'basketball', prompt: '靠近篮球 · 按 F / 点击 拾球/运球', score: this.score.basketball })
@@ -268,6 +283,17 @@ export class SportsBalls {
     return best
   }
 
+  private outsideCourt(ball: RuntimeBall): boolean {
+    const court = this.courts.get(ball)
+    const [x, , z] = ball.position
+    if (!court) return ball.sport === 'football'
+      ? Math.abs(x - 160.78) > 32 || Math.abs(z + 91.025) > 53
+      : Math.abs(x - ball.start[0]) > 16 || Math.abs(z - ball.start[2]) > 16
+    const { frame, halfWidth, halfLength } = court
+    const point = this.point.set(...ball.position)
+    return Math.abs(frame.lateral(point)) > halfWidth || Math.abs(frame.depth(point)) > halfLength + 3
+  }
+
   private scoreFootball(ball: RuntimeBall, previous: Vec3): void {
     for (const goal of this.footballGoals) {
       const n = new Vector3(...goal.normal), delta = new Vector3(...ball.position).sub(new Vector3(...goal.center))
@@ -282,11 +308,25 @@ export class SportsBalls {
     }
   }
 
-  private scoreBasketball(ball: RuntimeBall): void {
+  private scoreBasketball(ball: RuntimeBall, previous: Vec3): void {
     if (!ball.shot || !ball.sensorArmed || ball.velocity[1] >= -.05) return
     for (const rim of this.basketballRims) {
-      if (Math.abs(ball.position[1] - rim[1]) <= .08 && Math.hypot(ball.position[0] - rim[0], ball.position[2] - rim[2]) <= .24) {
+      // A descending shot can cross the entire sensor between physics ticks.
+      if (previous[1] < rim[1] || ball.position[1] > rim[1]) continue
+      const t = (previous[1] - rim[1]) / (previous[1] - ball.position[1] || 1)
+      const x = previous[0] + t * (ball.position[0] - previous[0])
+      const z = previous[2] + t * (ball.position[2] - previous[2])
+      const distance = Math.hypot(x - rim[0], z - rim[2])
+      if (distance <= .24) {
         ball.sensorArmed = false; this.celebrate(ball, BASKETBALL_LABEL); return
+      }
+      if (distance < .42) {
+        ball.velocity[0] = (x - rim[0]) / distance * Math.max(1.8, Math.abs(ball.velocity[0]) * .72)
+        ball.velocity[2] = (z - rim[2]) / distance * Math.max(1.8, Math.abs(ball.velocity[2]) * .72)
+        ball.velocity[1] = Math.abs(ball.velocity[1]) * .58
+        this.adapter.setBallPose?.(ball.id, ball.position, ball.velocity)
+        this.sound('playBallBounce', ball.position)
+        return
       }
     }
   }
@@ -315,6 +355,7 @@ export class SportsBalls {
 
   update(dt: number, pose: AvatarPoseState): void {
     if (this.disposed || !Number.isFinite(dt) || dt < 0) return
+    this.effects.update(dt)
     this.pose = pose; this.elapsed += Math.min(dt, .1)
     const gymActive = this.ctx.world.isInteriorActive?.('south_gym') !== false
     for (const ball of this.basketballs) {
@@ -323,7 +364,11 @@ export class SportsBalls {
       ball.mesh.visible = gymActive
       if (gymActive) {
         try { this.adapter.spawnDynamicBall?.(ball.id, { position: ball.position, radius: ball.radius, mass: .62, restitution: .73, linearDamping: 0, angularDamping: .14 }) } catch { /* optional adapter */ }
-      } else try { this.adapter.removeDynamicBall?.(ball.id) } catch { /* optional adapter */ }
+      } else {
+        if (this.holding === ball) this.holding = undefined
+        this.reset(ball)
+        this.adapter.removeDynamicBall?.(ball.id)
+      }
     }
     if (pose.lifeState === 'ghost' || pose.lifeState === 'downed') { this.setHud(); return }
     const step = Math.min(dt, .05)
@@ -334,6 +379,7 @@ export class SportsBalls {
         football.velocity[0] = d.x * Math.max(2.4, pose.speed * 1.3)
         football.velocity[2] = d.z * Math.max(2.4, pose.speed * 1.3)
         football.velocity[1] = Math.max(football.velocity[1], .45)
+        this.adapter.setBallPose?.(football.id, football.position, football.velocity)
         football.goalCooldown = this.elapsed + .25
         this.sound('playBallKick', football.position)
       }
@@ -342,6 +388,7 @@ export class SportsBalls {
       const d = new Vector3(-Math.sin(pose.yaw), 0, -Math.cos(pose.yaw))
       this.holding.position = [pose.position[0] + d.x * .72, pose.position[1] + .76 + Math.abs(Math.sin(this.elapsed * 7)) * .12, pose.position[2] + d.z * .72]
       this.holding.velocity = [0, 0, 0]; this.holding.mesh.position.set(...this.holding.position)
+      this.adapter.setBallPose?.(this.holding.id, this.holding.position, this.holding.velocity, true)
     }
     for (const ball of this.balls.values()) {
       if (!ball.active) continue
@@ -350,32 +397,16 @@ export class SportsBalls {
       const external = this.adapter.getBallState?.(ball.id)
       if (external?.position && external.velocity) { ball.position = [...external.position]; ball.velocity = [...external.velocity] }
       else {
-        ball.velocity[1] += -22 * step
+        ball.velocity[1] -= GRAVITY * step
         ball.position = [ball.position[0] + ball.velocity[0] * step, ball.position[1] + ball.velocity[1] * step, ball.position[2] + ball.velocity[2] * step]
         if (ball.position[1] < ball.start[1] && ball.velocity[1] < 0) { ball.position[1] = ball.start[1]; ball.velocity[1] *= ball.sport === 'football' ? -.54 : -.71; this.sound('playBallBounce', ball.position) }
       }
       ball.mesh.position.set(...ball.position)
-      if (ball.sport === 'football') this.scoreFootball(ball, previous); else this.scoreBasketball(ball)
-      if (ball.sport === 'basketball' && ball.shot) {
-        for (const rim of this.basketballRims) {
-          const horizontal = Math.hypot(ball.position[0] - rim[0], ball.position[2] - rim[2])
-          if (horizontal < .42 && Math.abs(ball.position[1] - rim[1]) < .28 && horizontal > .24) {
-            const away = new Vector3(ball.position[0] - rim[0], 0, ball.position[2] - rim[2]).normalize()
-            ball.velocity[0] = away.x * Math.max(1.8, Math.abs(ball.velocity[0]) * .72)
-            ball.velocity[2] = away.z * Math.max(1.8, Math.abs(ball.velocity[2]) * .72)
-            ball.velocity[1] = Math.abs(ball.velocity[1]) * .58
-            this.sound('playBallBounce', ball.position)
-            break
-          }
-        }
-      }
-      const out = ball.sport === 'football'
-        ? ball.position[0] < 151 || ball.position[0] > 171 || ball.position[2] < -144 || ball.position[2] > -38
-        : Math.abs(ball.position[0] - ball.start[0]) > 16 || Math.abs(ball.position[2] - ball.start[2]) > 16
-      if (out) this.reset(ball)
+      if (ball.sport === 'football') this.scoreFootball(ball, previous); else this.scoreBasketball(ball, previous)
+      if (this.outsideCourt(ball)) this.reset(ball)
     }
     const ball = this.nearby(pose.position, 'basketball', 2.25) ?? this.nearby(pose.position, 'football', 2.2)
-    if (!this.holding && ball) this.setHud({ sport: ball.sport, score: this.score[ball.sport], prompt: ball.sport === 'basketball' ? '按 F / 点击 拾球/运球' : '按 F / 点击 踢球' })
+    if (!this.holding && ball) this.setHud({ sport: ball.sport, score: this.score[ball.sport], prompt: ball.sport === 'basketball' ? '按 F / 点击 拾球/运球' : '按 F / 点击 射门' })
     else if (!this.holding) this.setHud()
   }
 
@@ -386,6 +417,6 @@ export class SportsBalls {
     for (const ball of this.balls.values()) {
       try { this.adapter.removeDynamicBall?.(ball.id) } catch { /* optional adapter */ }
     }
-    this.balls.clear(); this.footballs.length = 0; this.basketballs.length = 0
+    this.courts.clear(); this.balls.clear(); this.footballs.length = 0; this.basketballs.length = 0
   }
 }

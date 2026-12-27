@@ -716,6 +716,9 @@
 .ghost-controls { color: #d9d5ff; font-size: 11px; }
 .ghost-channel .chat-toggle { color: #6345b1; box-shadow: 0 0 0 2px #b294fa; }
 .cursor-lock-pill { position: fixed; z-index: 12; right: max(15px, env(safe-area-inset-right)); bottom: max(15px, env(safe-area-inset-bottom)); padding: 5px 9px; border: 1px solid #ffffffba; border-radius: 999px; color: #edf9ff; background: #182c41bb; font-size: 11px; pointer-events: none; }
+@media (max-width: 760px), (pointer: coarse) {
+  .cursor-lock-pill { display: none; }
+}
 .map-ghost { background: #a972e8; }
 .victory-modal { position: relative; width: min(690px, 100%); overflow: hidden; background: linear-gradient(150deg, #fff9ddf7, #fff1d8f5 48%, #f8e1ffed); }
 .victory-header { position: relative; display: grid; justify-items: center; gap: 5px; padding: 20px 10px 12px; text-align: center; }
