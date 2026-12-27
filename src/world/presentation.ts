@@ -80,7 +80,11 @@ function partition(source: InstancedMesh): Bin[] {
   const triangles = Math.max(1, Math.round((source.geometry.index?.count ?? source.geometry.getAttribute('position')?.count ?? 0) / 3))
   // Large profiles stay together. Only genuinely high-face small profiles are
   // spatially split so the common low-face fittings do not create fragments.
-  const highFaceSmall = source.name.toLowerCase() === 'b_profiles_box' || triangles >= 60_000
+  // Campus tube/taper prototypes are intentionally low-poly. Bucket them by
+  // the total triangle budget represented by the source, rather than by the
+  // triangle count of one prototype.
+  const highFaceSmall = source.name.toLowerCase() === 'b_profiles_box'
+    || triangles * source.count >= 120_000
   const color = source.instanceColor
   for (let i = 0; i < source.count; i++) {
     source.getMatrixAt(i, matrix)
@@ -98,7 +102,7 @@ function partition(source: InstancedMesh): Bin[] {
   // including the all-small low-face case.
   if (groups.size === 1) {
     const only = [...groups.values()][0]
-    if (!only.large.length || !only.small.length) return [bin(source)]
+    if (!only.large.length || !only.small.length) return [bin(source, only.large.length)]
   }
   const batches: Bin[] = []
   const orderedGroups = [...groups.values()].sort((a, b) =>
@@ -306,29 +310,25 @@ export class CampusPresentation {
     for (const bin of this.bins) {
       const { mesh, bounds, profiles, distantCount, far } = bin
       const distance = bounds.distanceToPoint(this.position)
-      mesh.visible = distance <= (far ? architecture : effectiveFog * 1.05)
+      const inFog = distance <= (far ? architecture : effectiveFog * 1.05)
       if (profiles && distantCount < mesh.instanceMatrix.count) {
-        if (!mesh.visible) {
-          // Restore the structural prefix while keeping hysteresis state so a
-          // fog excursion cannot cause a detail pop at the 70/78m boundary.
-          mesh.count = mesh.instanceMatrix.count
-          continue
-        }
-        // Keep a small return hysteresis after a trim batch has been reduced.
-        // This prevents the whole cell from jumping at profileRange while it
-        // crosses the boundary in either direction.
-        // Trim only after crossing the outer edge, and restore at the inner
-        // edge. Low-tier values are 70m and 78m respectively.
-        const threshold = bin.trimmed
-          ? (this.tier === 'low' ? profileRange : profileRange + TRIM_HYSTERESIS)
-          : profileRange + TRIM_HYSTERESIS
-        if (distance <= threshold) {
-          mesh.count = mesh.instanceMatrix.count
-        } else {
+        if (!inFog) {
+          mesh.visible = false
           mesh.count = distantCount
           bin.trimmed = true
+        } else {
+          const threshold = bin.trimmed ? profileRange : profileRange + TRIM_HYSTERESIS
+          if (distance <= threshold) {
+            mesh.count = mesh.instanceMatrix.count
+            bin.trimmed = false
+          } else {
+            mesh.count = distantCount
+            bin.trimmed = true
+          }
+          mesh.visible = mesh.count > 0
         }
-        mesh.visible = mesh.count > 0
+      } else {
+        mesh.visible = inFog
       }
       mesh.castShadow = !profiles && !far && this.tier === 'high' && !mesh.name.startsWith('F_Shoots')
     }

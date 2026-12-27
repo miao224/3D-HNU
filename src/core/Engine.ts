@@ -149,14 +149,17 @@ export class Engine {
               }
               this.prewarmCancel = onCancel
             })
-            await Promise.race([compile, cancellation])
-            if (timer !== undefined) globalThis.clearTimeout(timer)
-            if (this.prewarmCancel === onCancel) this.prewarmCancel = previous
+            try {
+              await Promise.race([compile, cancellation])
+            } finally {
+              if (timer !== undefined) globalThis.clearTimeout(timer)
+              if (this.prewarmCancel === onCancel) this.prewarmCancel = previous
+            }
           }
           else renderer.compile(batch, camera, scene)
         } catch (error) {
           if (this.disposed || this.contextLost || cancelled) break
-          try { renderer.compile(batch, camera) } catch { /* allow lazy compilation */ }
+          try { renderer.compile(batch, camera, scene) } catch { /* allow lazy compilation */ }
           if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
         }
       }
@@ -205,7 +208,7 @@ export class Engine {
   private adaptiveFloor(): number {
     const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
     const lowBudget = Math.sqrt(QUALITY_CONFIG.low.maxPixels / area)
-    return Math.max(.5, Math.min(this.basePixelRatio(), lowBudget))
+    return Math.max(.5, Math.min(ADAPTIVE_DPR_FLOOR, this.basePixelRatio(), lowBudget))
   }
 
   private readonly resize = (): void => {
@@ -232,7 +235,6 @@ export class Engine {
     if (this.disposed || this.contextLost) return
     this.contextLost = true
     this.lastResize = undefined
-    this.resize()
     this.prewarmCancel?.()
     this.renderer.setAnimationLoop(null)
     this.resetClock()
@@ -266,8 +268,12 @@ export class Engine {
       this.recoveryMs += rawMs
       if (this.recoveryMs >= FRAME_RECOVERY_HOLD_MS) {
         this.recoveryMs = 0
-        const next = Math.min(this.basePixelRatio(), this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP)
-        this.adaptiveMaxPixelRatio = next < this.basePixelRatio() ? next : undefined
+        const area = this.canvas.clientWidth * this.canvas.clientHeight
+        const ceiling = area > 0
+          ? Math.min(this.basePixelRatio(), Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+          : this.basePixelRatio()
+        const next = Math.min(ceiling, this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP)
+        this.adaptiveMaxPixelRatio = next < ceiling ? next : undefined
         this.resize()
       }
     } else this.recoveryMs = 0

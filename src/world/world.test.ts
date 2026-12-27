@@ -25,9 +25,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function profileFixture(name: string, matrices: Matrix4[], highFace = false): { root: Group, mesh: InstancedMesh } {
-  const geometry = highFace ? new BufferGeometry() : new BoxGeometry()
-  if (highFace) geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(540_000), 3))
+function profileFixture(name: string, matrices: Matrix4[], triangles = 12): { root: Group, mesh: InstancedMesh } {
+  const geometry = triangles === 12 ? new BoxGeometry() : new BufferGeometry()
+  if (triangles !== 12) {
+    const positions = new Float32Array(triangles * 9)
+    for (let i = 0; i < triangles; i++) {
+      positions[i * 9 + 3] = 1
+      positions[i * 9 + 7] = 1
+    }
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  }
   const mesh = new InstancedMesh(geometry, new MeshStandardMaterial(), matrices.length)
   mesh.name = name
   matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix))
@@ -37,82 +44,71 @@ function profileFixture(name: string, matrices: Matrix4[], highFace = false): { 
 }
 
 describe('R2 profile partition and hysteresis regressions', () => {
-  it('keeps 500m tube8 and tube18 mixed large/small instances in valid large buckets', () => {
+  it('spatially buckets realistic low-poly tube8 and tube18 sources by total triangles', () => {
     for (const name of ['B_Profiles_tube8', 'B_Profiles_tube18']) {
-      const fixture = profileFixture(name, [new Matrix4().makeTranslation(0, 0, 0), new Matrix4().makeScale(500, 1, 1)])
+      const matrices = Array.from({ length: 5_000 }, (_, i) => new Matrix4().makeTranslation(i % 500, 0, Math.floor(i / 500)))
+      const fixture = profileFixture(name, matrices, 28)
       const presentation = new CampusPresentation()
       presentation.add(fixture.root)
       expect(fixture.mesh.parent).toBeNull()
-      expect(fixture.root.children).toHaveLength(1)
-      expect((fixture.root.children[0] as InstancedMesh).instanceMatrix.count).toBe(2)
+      expect(fixture.root.children.length).toBeGreaterThan(1)
+      expect((fixture.root.children as InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0)).toBe(5_000)
       presentation.dispose()
       disposeTree(fixture.root)
     }
   })
 
-  it('puts high-face small profiles into 160m spatial bins while preserving all instances', () => {
-    const fixture = profileFixture('B_Profiles_tube18', [
-      new Matrix4().makeTranslation(0, 0, 0),
-      new Matrix4().makeTranslation(500, 0, 0),
-    ], true)
+  it('merges all large members of a bucketed source into one large bin', () => {
+    const matrices = [
+      ...Array.from({ length: 5_000 }, (_, i) => new Matrix4().makeTranslation(i % 500, 0, Math.floor(i / 500))),
+      new Matrix4().makeScale(500, 1, 1), new Matrix4().makeTranslation(500, 0, 0).scale(new Vector3(500, 1, 1)),
+    ]
+    const fixture = profileFixture('B_Profiles_tube18', matrices, 28)
     const presentation = new CampusPresentation()
     presentation.add(fixture.root)
-    expect(fixture.root.children).toHaveLength(2)
-    expect((fixture.root.children as InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0)).toBe(2)
+    const bins = fixture.root.children as InstancedMesh[]
+    expect(bins.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(5_002)
+    expect(bins.filter(mesh => mesh.count === 2)).toHaveLength(1)
     presentation.dispose()
     disposeTree(fixture.root)
   })
 
-  it('uses one allocation for an all-large and an all-small low-face profile source', () => {
-    for (const matrices of [
-      [new Matrix4().makeScale(12, 1, 1), new Matrix4().makeScale(20, 1, 1)],
-      [new Matrix4().makeTranslation(0, 0, 0), new Matrix4().makeTranslation(20, 0, 0)],
-    ]) {
-      const fixture = profileFixture('B_Profiles_tube20', matrices)
-      const original = fixture.mesh
+  it('keeps an all-small single-group source at distantCount zero and trims it', () => {
+    const fixture = profileFixture('B_Profiles_tube20', [
+      new Matrix4().makeTranslation(0, 0, 0), new Matrix4().makeTranslation(20, 0, 0),
+    ], 68)
+    const original = fixture.mesh
+    const presentation = new CampusPresentation()
+    presentation.add(fixture.root)
+    expect(fixture.root.children).toEqual([original])
+    presentation.setQuality('low')
+    presentation.follow([100, 0, 0]); presentation.update(0)
+    expect(original.count).toBe(0)
+    expect(original.visible).toBe(false)
+    presentation.dispose()
+    disposeTree(fixture.root)
+  })
+
+  it('applies bidirectional hysteresis identically at every quality tier', () => {
+    for (const [tier, profileRange] of [['low', 70], ['medium', 95], ['high', 120]] as const) {
+      const fixture = profileFixture('B_Profiles_tube8', [new Matrix4(), new Matrix4().makeTranslation(1, 0, 0)], 68)
       const presentation = new CampusPresentation()
       presentation.add(fixture.root)
-      expect(fixture.root.children).toEqual([original])
-      expect(original.instanceMatrix.array.byteLength).toBeGreaterThan(0)
+      const batch = fixture.root.children[0] as InstancedMesh
+      presentation.setQuality(tier)
+      presentation.follow([profileRange + 4, 0, 0]); presentation.update(0)
+      expect(batch.count).toBe(2)
+      presentation.follow([profileRange + 12, 0, 0]); presentation.update(0)
+      expect(batch.count).toBe(0)
+      presentation.follow([profileRange + 4, 0, 0]); presentation.update(0)
+      expect(batch.count).toBe(0)
+      presentation.follow([profileRange, 0, 0]); presentation.update(0)
+      expect(batch.count).toBe(2)
+      presentation.follow([profileRange + 4, 0, 0]); presentation.update(0)
+      expect(batch.count).toBe(2)
       presentation.dispose()
       disposeTree(fixture.root)
     }
-  })
-
-  it('crops a far low-face small profile and restores it only across the 70/78m hysteresis', () => {
-    const fixture = profileFixture('B_Profiles_tube8', [
-      new Matrix4().makeScale(6, 1, 1), new Matrix4().makeTranslation(0, 0, 0),
-    ])
-    const presentation = new CampusPresentation()
-    presentation.add(fixture.root)
-    const batch = fixture.root.children[0] as InstancedMesh
-    presentation.setQuality('low')
-    presentation.follow([70, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(2)
-    presentation.follow([86, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(1)
-    presentation.follow([70, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(2)
-    presentation.dispose()
-    disposeTree(fixture.root)
-  })
-
-  it('keeps a trimmed bin after a fog excursion when returning at 74m', () => {
-    const fixture = profileFixture('B_Profiles_tube8', [
-      new Matrix4().makeScale(6, 1, 1), new Matrix4().makeTranslation(0, 0, 0),
-    ])
-    const presentation = new CampusPresentation()
-    presentation.add(fixture.root)
-    const batch = fixture.root.children[0] as InstancedMesh
-    presentation.setQuality('low')
-    presentation.follow([82, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(1)
-    presentation.follow([0, 0, 0]); presentation.update(0, 0, 10)
-    expect(batch.count).toBe(2)
-    presentation.follow([74, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(1)
-    presentation.dispose()
-    disposeTree(fixture.root)
   })
 })
 
@@ -120,7 +116,7 @@ describe('R2 profile boundary cases', () => {
   it('treats B_Profiles_box small geometry as high-face spatial data', () => {
     const fixture = profileFixture('B_Profiles_box', [
       new Matrix4().makeTranslation(0, 0, 0), new Matrix4().makeTranslation(500, 0, 0),
-    ], true)
+    ], 68)
     const presentation = new CampusPresentation()
     presentation.add(fixture.root)
     expect(fixture.root.children).toHaveLength(2)
@@ -130,7 +126,7 @@ describe('R2 profile boundary cases', () => {
   it('keeps near and far small-profile buckets independently visible', () => {
     const fixture = profileFixture('B_Profiles_box', [
       new Matrix4().makeTranslation(0, 0, 0), new Matrix4().makeTranslation(500, 0, 0),
-    ], true)
+    ], 68)
     const presentation = new CampusPresentation()
     presentation.add(fixture.root)
     presentation.setQuality('low')
@@ -149,21 +145,19 @@ describe('R2 profile boundary cases', () => {
     presentation.dispose(); disposeTree(fixture.root)
   })
 
-  it('restores full count after a fog-out while retaining the trimmed hysteresis marker', () => {
-    const fixture = profileFixture('B_Profiles_tube8', [
-      new Matrix4().makeScale(6, 1, 1), new Matrix4().makeTranslation(0, 0, 0),
-    ])
+  it('keeps a profile bin trimmed after an actual fog excursion', () => {
+    const fixture = profileFixture('B_Profiles_tube8', [new Matrix4(), new Matrix4().makeTranslation(1, 0, 0)], 68)
     const presentation = new CampusPresentation()
     presentation.add(fixture.root)
     const batch = fixture.root.children[0] as InstancedMesh
-    presentation.setQuality('low'); presentation.follow([82, 0, 0]); presentation.update(0)
-    expect(batch.count).toBe(1)
-    presentation.follow([0, 0, 0]); presentation.update(0, 0, 10)
-    expect(batch.count).toBe(2)
+    presentation.setQuality('low'); presentation.follow([400, 0, 0]); presentation.update(0)
+    expect(batch.visible).toBe(false)
+    presentation.follow([100, 0, 0]); presentation.update(0)
+    expect(batch.count).toBe(0)
+    expect(batch.visible).toBe(false)
     presentation.dispose(); disposeTree(fixture.root)
   })
 })
-
 describe('campus manifest', () => {
   it('ships a 4-chunk 1:1 South Campus manifest with colliders, minimap, real trees and arenas', () => {
     expect(campus.origin.slice(0, 2)).toEqual([-549.25, 329])
@@ -285,7 +279,7 @@ describe('daylight, instanced trees, and wayfinding', () => {
     presentation.setQuality('low')
     presentation.update(0, 0, 340)
     const bins = root.children as InstancedMesh[]
-    expect(bins.map(m => m.count)).toEqual([2, 1])
+    expect(bins.map(m => m.count)).toEqual([2, 0])
     expect(bins.map(m => m.visible)).toEqual([true, false])
     const arrays = bins.map(m => [m.instanceMatrix.array.slice(), m.instanceColor!.array.slice()])
     expect([...arrays[0][1]]).toEqual([21, 101, 51, 255, 23, 124, 67, 255])

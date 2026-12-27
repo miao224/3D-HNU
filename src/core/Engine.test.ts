@@ -124,16 +124,26 @@ describe('R2 release guard regressions', () => {
   })
 
   it('falls back synchronously for both rejected async batches and leaves no cancellation handle', async () => {
-    const { Engine } = await import('./Engine')
-    const { canvas } = setupBrowser()
-    rendererState.compileAsync.mockRejectedValue(new Error('async unavailable'))
-    const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), 'medium')
-    await engine.prewarmScene()
-    expect(rendererState.compileAsync).toHaveBeenCalledTimes(2)
-    expect(rendererState.compileAsync.mock.calls.every(call => call.length === 3)).toBe(true)
-    expect(rendererState.compile).toHaveBeenCalledTimes(2)
-    expect(rendererState.compile.mock.calls.every(call => call.length === 2)).toBe(true)
-    engine.dispose()
+    vi.useFakeTimers()
+    try {
+      const { Engine } = await import('./Engine')
+      const { canvas } = setupBrowser()
+      rendererState.compileAsync.mockRejectedValue(new Error('async unavailable'))
+      const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), 'medium')
+      await engine.prewarmScene()
+      expect(rendererState.compileAsync).toHaveBeenCalledTimes(2)
+      expect(rendererState.compileAsync.mock.calls.every(call => call.length === 3)).toBe(true)
+      expect(rendererState.compile).toHaveBeenCalledTimes(2)
+      expect(rendererState.compile.mock.calls.every(call => call.length === 3)).toBe(true)
+      expect(rendererState.compile.mock.calls[0]).toEqual([engine.scene, engine.camera, engine.scene])
+      expect(rendererState.compile.mock.calls[1][1]).toBe(engine.camera)
+      expect(rendererState.compile.mock.calls[1][2]).toBe(engine.scene)
+      expect(vi.getTimerCount()).toBe(0)
+      expect((engine as unknown as { prewarmCancel?: unknown }).prewarmCancel).toBeUndefined()
+      engine.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('times out the first compile and does not start the second batch', async () => {
@@ -153,7 +163,7 @@ describe('R2 release guard regressions', () => {
     }
   })
 
-  it('forces drawing-buffer resize events on both context transitions', async () => {
+  it('does not resize while context is lost and rebuilds once after restore', async () => {
     const { Engine } = await import('./Engine')
     const { canvas } = setupBrowser(2)
     const bus = new EventBus()
@@ -161,10 +171,13 @@ describe('R2 release guard regressions', () => {
     bus.on('engine:resize', event => resizes.push(event))
     const engine = new Engine(canvas as unknown as HTMLCanvasElement, bus, 'medium')
     const initial = rendererState.setDrawingBufferSize.mock.calls.length
+    const initialEvents = resizes.length
     canvas.dispatch('webglcontextlost', { preventDefault() {} })
+    expect(rendererState.setDrawingBufferSize.mock.calls.length).toBe(initial)
+    expect(resizes).toHaveLength(initialEvents)
     canvas.dispatch('webglcontextrestored')
-    expect(rendererState.setDrawingBufferSize.mock.calls.length).toBeGreaterThan(initial + 1)
-    expect(resizes.length).toBeGreaterThan(2)
+    expect(rendererState.setDrawingBufferSize.mock.calls.length).toBe(initial + 1)
+    expect(resizes).toHaveLength(initialEvents + 1)
     engine.dispose()
   })
 
@@ -205,7 +218,32 @@ describe('R2 release guard regressions', () => {
     expect(dprs.length).toBe(afterDrop)
     for (let i = 0; i < 630; i++) rendererState.loop!(now += 16)
     expect(dprs.at(-1)).toBeCloseTo(Math.sqrt(QUALITY_CONFIG.high.maxPixels / (3840 * 2160)))
+    expect((engine as unknown as { adaptiveMaxPixelRatio?: number }).adaptiveMaxPixelRatio).toBeUndefined()
+    canvas.clientWidth = 800
+    canvas.clientHeight = 450
+    win.dispatch('resize')
+    expect(dprs.at(-1)).toBe(1.75)
     engine.dispose()
+  })
+
+  it('downscales medium portrait and high small-window DPR toward the adaptive floor', async () => {
+    const { Engine } = await import('./Engine')
+    for (const [tier, width, height, expectedCeiling] of [
+      ['medium', 390, 844, 1.3], ['high', 800, 450, 1.75],
+    ] as const) {
+      const { canvas } = setupBrowser(3)
+      canvas.clientWidth = width
+      canvas.clientHeight = height
+      const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), tier)
+      engine.start(() => {})
+      let now = 0
+      rendererState.loop!(now)
+      for (let i = 0; i < 52; i++) rendererState.loop!(now += 100)
+      const dpr = rendererState.setDrawingBufferSize.mock.calls.at(-1)![2] as number
+      expect(dpr).toBeLessThan(expectedCeiling)
+      expect(dpr).toBeGreaterThanOrEqual(1)
+      engine.dispose()
+    }
   })
 })
 
