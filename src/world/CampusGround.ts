@@ -1,4 +1,5 @@
 import type { BufferGeometry, Mesh } from 'three'
+import { MAX_SLOPE } from '../types/physics'
 import type { InteriorZoneSpec, SurfaceMaterial, Vec3 } from '../types/world'
 
 interface Surface {
@@ -11,6 +12,7 @@ interface Cell {
   faces: number[]
 }
 
+const MAX_GRADE = Math.tan(MAX_SLOPE)
 const CELL = 6
 const key = (x: number, z: number) => x * 65536 + z
 
@@ -22,9 +24,9 @@ export class CampusGround {
   add(source: Mesh, baked: BufferGeometry): void {
     this.coverage++
     const name = source.name
-    if (!/^(?:S_|B_Denggao)/.test(name) || name.startsWith('S_Water')) return
+    if (!/^(?:S_|B_(?:Col_)?Denggao)/.test(name) || name.startsWith('S_Water')) return
     const paint = Array.isArray(source.material) ? source.material[0] : source.material
-    const isStreet = name.startsWith('B_Denggao')
+    const isStreet = /^B_(?:Col_)?Denggao/.test(name)
     const material = /asphalt|road|avenue/i.test(paint.name + name) || isStreet ? 'road'
       : /grass|lawn|terrain/i.test(paint.name + name) ? 'grass' : 'stone'
     const p = baked.getAttribute('position').array
@@ -38,8 +40,8 @@ export class CampusGround {
       const area = Math.abs(dx * ez - dz * ex)
       // Reject steep faces and tiny decorations. Denggao includes streetlights
       // and upstairs shop fronts in the same batch as the road.
-      if (area < .00001 || Math.hypot(dy * ez - dz * ey, dx * ey - dy * ex) > area) continue
-      if (isStreet && (area < .2 || y > 5)) continue
+      if (area < .00001 || Math.hypot(dy * ez - dz * ey, dx * ey - dy * ex) > area * MAX_GRADE) continue
+      if (isStreet && !name.startsWith('B_Col_') && (area < .2 || y > 5)) continue
       const x1 = Math.floor(Math.min(x, p[b], p[c]) / CELL)
       const x2 = Math.floor(Math.max(x, p[b], p[c]) / CELL)
       const z1 = Math.floor(Math.min(z, p[b + 2], p[c + 2]) / CELL)

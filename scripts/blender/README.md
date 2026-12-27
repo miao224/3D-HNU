@@ -11,6 +11,8 @@ npm run build
 npm test
 ```
 
+The final pavement pass requires NumPy and Shapely 2.1 or newer in the Python environment used by the extraction script. After `pack.mjs`, `streets.mjs` projects the original coloured road and sidewalk footprints onto the highest packed ground triangles. It cuts overlaps along plane intersections and leaves 6 mm of clearance above the terrain. The pass also applies the collision mesh doorway cuts to visible grass. Run it once on freshly packed files before regenerating the manifest. For a pavement-only rebuild, use a clean set of pre-pass GLBs and run `node scripts/blender/streets.mjs`, then `node scripts/blender/manifest.mjs --write`.
+
 The default source root is `D:\3D校园\建模\来自httpsgithub.comRiverFloodCityDigitalHNU\DigitalHNU-main`. To use a different checkout, set `$env:DIGITALHNU_SOURCE` to the folder containing `source`. To rebuild one slice with the existing assets in place, run `.\scripts\blender\run_extract.ps1 -Slice yuelu_gate`. The driver also accepts a `-Blender` executable path. Use `-SkipManifest` only for an intermediate build, then run `node scripts/blender/manifest.mjs --write`. Keep the [asset notices](../../public/assets/credits/README.md) with the output.
 
 ## Process and limits

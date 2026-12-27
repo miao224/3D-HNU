@@ -165,6 +165,8 @@ export class DemolitionPvp {
     }
   }
 
+  webTargets() { return this.bots?.targets() }
+
   canFire(id: string): boolean {
     return this.phase === 'sandbox' || (this.active && this.state.players[id]?.lifeState === 'alive')
   }

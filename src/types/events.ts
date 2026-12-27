@@ -69,6 +69,8 @@ export interface AppEventMap {
   /** Confirmed local disguise heading, or null when the camera turns the prop. */
   'gameplay:prop-lock': number | null
   'gameplay:state': GameplayState
+  'gear:fire': void
+  'gear:hud': { fuel: number; time: number; web: string; root: number; immune: number; blocked: boolean }
   'gameplay:demolition': DemolitionEvent
   'gameplay:pvp-start': { durationSec?: number; botsCount?: number }
   'gameplay:pvp-sos': { peerId: string; activeUntil?: number }

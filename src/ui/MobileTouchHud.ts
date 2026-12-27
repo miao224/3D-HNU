@@ -75,6 +75,10 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
   }
   let sportsAction = false
   const jump = action('jump', '跳跃', () => bus.emit('controls:jump'))
+  const releaseJump = holdButton(jump, signal, held => {
+    if (held) bus.emit('controls:jump')
+    bus.emit('controls:hold', { control: 'fly-up', held })
+  })
   const primary = action('primary', '主动作', () => {
     if (sportsAction) bus.emit('sports:interact')
     else bus.emit('controls:primary')
@@ -112,6 +116,7 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
     element.hidden = !visible
     if (!visible) release()
     const mode = life(state)
+    if (!visible || mode !== 'alive') releaseJump()
     for (const item of ground) item.hidden = mode !== 'alive'
     for (const control of flying) {
       control.item.hidden = mode !== 'ghost'

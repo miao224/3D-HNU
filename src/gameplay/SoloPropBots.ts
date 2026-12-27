@@ -117,7 +117,7 @@ export class SoloPropBots {
     if (practice) this.ctx.camera.getWorldDirection(this.gaze)
     for (const bot of this.bots) {
       if (!bot.root.visible) continue
-      if (practice) this.evade(bot, dt)
+      if (practice && !bot.root.userData.rooted) this.evade(bot, dt)
       bot.nextHint -= dt
       if (bot.nextHint > 0) continue
       const position = bot.root.position.toArray()

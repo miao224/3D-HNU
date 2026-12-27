@@ -61,6 +61,8 @@ const effects = {
 } satisfies Partial<Record<SoundCue, Layer[]>>
 
 const sounds: Record<SoundId, Layer[]> = {
+  'web-shot': [['noise', 510, 4600, .16, .33], ['triangle', 560, 1580, .09, .06]],
+  'web-hit': [['noise', 2900, 440, .21, .31], ['sine', 390, 116, .14, .1]],
   ui: effects['ui-click'],
   footstep: [['noise', 1090, 290, .107, .28], ['triangle', 131, 61, .103, .105]],
   jump: [['noise', 640, 2270, .18, .15], ['sine', 245, 527, .235, .12]],
@@ -120,6 +122,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   private context?: AudioContext
   private master?: GainNode
   private compressor?: DynamicsCompressorNode
+  private jet?: { gain: GainNode; filter: BiquadFilterNode; source: AudioBufferSourceNode }
   private noise?: AudioBuffer
   private readonly active = new Set<AudioScheduledSourceNode>()
   private readonly position = new Vector3()
@@ -258,6 +261,31 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     this.bgm.setMuted(this.muted)
   }
 
+  jetSound(on: boolean) {
+    const ctx = this.context
+    if (!ctx || !this.master || on === !!this.jet) return
+    if (this.jet) {
+      const { source, filter, gain } = this.jet
+      gain.gain.setTargetAtTime(0, ctx.currentTime, .045)
+      source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect() }
+      source.stop(ctx.currentTime + .25)
+      this.jet = undefined
+    } else if (on && ctx.state === 'running' && !this.muted) {
+      this.play('launch', undefined, .24)
+      if (!this.noise) return
+      const source = ctx.createBufferSource(), gain = ctx.createGain(), filter = ctx.createBiquadFilter()
+      source.buffer = this.noise
+      source.loop = true
+      filter.type = 'lowpass'
+      filter.frequency.value = 680
+      gain.gain.value = 0
+      gain.gain.setTargetAtTime(.32, ctx.currentTime, .06)
+      source.connect(filter).connect(gain).connect(this.master)
+      source.start()
+      this.jet = { source, filter, gain }
+    }
+  }
+
   playCue(cue: SoundCue, at?: Vec3): void {
     this.play(cue, at)
   }
@@ -378,6 +406,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
       try { source.stop() } catch { /* already ended */ }
       source.disconnect()
     }
+    this.jetSound(false)
     this.active.clear()
     this.bgm.dispose()
     this.master?.disconnect()

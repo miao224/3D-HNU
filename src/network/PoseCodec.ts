@@ -22,7 +22,7 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
   // Old poses without any V2 fields keep their original 33-byte format.
   let extras = (pose.lifeState ? LIFE_STATES.indexOf(pose.lifeState) + 1 : 0)
     | (bubble === null ? 0x20 : bubble ? (CHANNELS.indexOf(bubble.channel) + 1) << 6 : 0)
-  let size = BASE_BYTES + (prop?.length ?? 0)
+  let size = BASE_BYTES + (pose.jetpackEquipped ? 1 : 0) + (prop?.length ?? 0)
   for (const [i, key] of STATS.entries()) {
     if (pose[key] === undefined) continue
     extras |= 4 << i
@@ -40,7 +40,7 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
   view.setFloat32(20, pose.speed, true)
   view.setFloat64(24, updatedAt, true)
   bytes[32] = Number(pose.grounded) | (EMOTES.indexOf(pose.emote) << 1)
-    | ((role ? ROLES.indexOf(role) + 1 : 0) << 4) | (extras ? EXTENDED : 0)
+    | ((role ? ROLES.indexOf(role) + 1 : 0) << 4) | (extras ? EXTENDED : 0) | (pose.jetpackEquipped ? 0x80 : 0)
   let offset = BASE_BYTES
   if (extras) {
     bytes[offset++] = extras
@@ -61,6 +61,7 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
       offset += text.length
     }
   }
+  if (pose.jetpackEquipped) bytes[offset++] = pose.jetpackThrusting ? 2 : 1
   if (prop) bytes.set(prop, offset)
   return bytes
 }
@@ -70,7 +71,7 @@ export function decodePose(bytes: Uint8Array, peerId: string): RemotePlayerState
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const flags = bytes[32]
   const emote = EMOTES[(flags >> 1) & 7]
-  if (!emote || flags & 0x80) return null
+  if (!emote) return null
   let prop: string | null = null
   let offset = BASE_BYTES
   const vitals: Partial<AvatarPoseState> = {}
@@ -99,6 +100,12 @@ export function decodePose(bytes: Uint8Array, peerId: string): RemotePlayerState
         offset += textLength
         vitals.speechBubble = { id, text, expiresAt, channel: CHANNELS[channel] }
       }
+    }
+    if (flags & 0x80) {
+      const state = bytes[offset++]
+      if (state !== 1 && state !== 2) return null
+      vitals.jetpackEquipped = true
+      vitals.jetpackThrusting = state === 2
     }
     if (bytes.length - offset > 512) return null
     if (bytes.length > offset) prop = decoder.decode(bytes.subarray(offset))

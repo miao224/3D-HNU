@@ -1,4 +1,5 @@
-import type { Mesh } from 'three'
+import { Box3, InstancedMesh, Matrix4, Vector3, type Mesh, type Object3D } from 'three'
+import type { CampusGround } from './CampusGround'
 import type { FenceSegmentSpec, SolidBox, Vec3 } from '../types/world'
 
 const railing = /rail|fence|balu(?:ster|strade)|parapet|guard(?:rail)?|banister|barrier|wall|栏|护墙|女儿墙|围墙|挡墙|栅|隔离带/i
@@ -47,9 +48,46 @@ export class Barriers {
     if (this.registeredChunks.has(chunkId)) return
     this.registeredChunks.add(chunkId)
     if (chunkId === 'core_plaza') {
+      // B_Profiles_stoneBox, surveyed in world metres. The square GLB only
+      // contains the paving under the five concentric ceremonial treads.
+      const widths = [7.550107, 7.205367, 6.860626, 6.514910, 6.170169]
+      for (const [i, half] of widths.entries()) {
+        const y = .16015625 * (i + 1)
+        this.solids.push({ id: 'campus/core_plaza/box/protected-monument-step/' + i,
+          position: [0, y / 2, 0], halfExtents: [half, y / 2, half], tag: 'stone' })
+      }
       this.outline('protected-monument-plinth', [[3.11, 3.11], [-3.11, 3.11], [-3.11, -3.11], [3.11, -3.11]], .73, .97, .3)
       this.span('protected-monument-screen', [-27, -9.1], [-27, 9.1], -.15, 5.2, .8)
     }
+  }
+
+  /** Short posts survive in the visual profile batches, below the height
+   * of the horizontal wall sections used for the building collision GLB. */
+  addGroundPosts(root: Object3D, chunk: string, ground: CampusGround, fixtures: readonly SolidBox[]): void {
+    const location = (x: number, z: number) => Math.round(x * 100) + '/' + Math.round(z * 100)
+    const surveyed = new Set(fixtures.filter(f => f.halfExtents[1] > .19)
+      .map(({ position }) => location(position[0], position[2])))
+    const transform = new Matrix4(), box = new Box3(), center = new Vector3(), size = new Vector3()
+    root.traverse(mesh => {
+      if (!(mesh instanceof InstancedMesh) || !/^B_Profiles_(tube|taper)/.test(mesh.name)) return
+      mesh.geometry.computeBoundingBox()
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, transform)
+        box.copy(mesh.geometry.boundingBox!).applyMatrix4(transform.premultiply(mesh.matrixWorld))
+        box.getSize(size)
+        if (size.x > .34 || size.z > .34 || size.y <= .38 || size.y > 6 || size.x < .04 || size.z < .04) continue
+        const { x, y, z } = box.getCenter(center)
+        if (surveyed.has(location(x, z))) continue
+        const floor = ground.sample(x, z)
+        if (!floor || Math.abs(floor.height - box.min.y) > .2) continue
+        const key = [chunk, 'post', x, z, y].join('/')
+        if (this.seen.has(key)) continue
+        this.seen.add(key)
+        const radius = Math.max(size.x, size.z) / 2
+        this.solids.push({ id: 'campus/' + chunk + '/cylinder/profile-post/' + this.solids.length,
+          position: [x, y, z], halfExtents: [radius, size.y / 2, radius], tag: 'post' })
+      }
+    })
   }
 
   add(mesh: Mesh): void {

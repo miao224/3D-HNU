@@ -3,6 +3,7 @@ import {
   Mesh, MeshBasicMaterial, MeshToonMaterial, NearestFilter, RGBAFormat, SphereGeometry,
   TorusGeometry, TubeGeometry, Vector3,
 } from 'three'
+import { spider, waddle } from './ThunderSpider'
 import { INK_WIDTH, PleatedSkirt } from './PleatedSkirt'
 import { bindRightHandSocket } from './RightHandSocket'
 import { Model, TAU } from '../gameplay/geometry'
@@ -19,6 +20,7 @@ ramp.needsUpdate = true
 const ink = 0x311e3d, ivory = 0xfff8ee, skin = 0xffc8a9, navy = 0x283158
 const rose = 0xd72d55, petal = 0xff90ad, jade = 0x17777c, gold = 0xffc65b, denim = 0x396aa8
 const colours = {
+  'thunder-spider': [0x38195a, 0x7140be, 0xff932b],
   'hnu-sakura': [0x66314b, 0x944960, 0xd47585],
   'yuelu-hanfu': [0x20203e, 0x30395a, 0x577295],
   'tech-hoodie': [0x203458, 0x3b5385, 0x608ec2],
@@ -234,6 +236,7 @@ function buildUniform(torso: Group, hips: Group, preset: AvatarPresetId) {
 
 export class AnimeCharacterBuilder {
   build(preset: AvatarPresetId): Group {
+    if (preset === 'thunder-spider') return spider()
     const root = new Group()
     root.name = 'root'
     root.userData.presetId = preset
@@ -355,6 +358,11 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
   const stride = grounded ? Math.sin(phase) * run * .74 : .28
   const downed = root.userData.lifeState === 'downed'
   const sit = emote === 'sit', dance = emote === 'dance', cheer = emote === 'cheer'
+  if (root.userData.presetId === 'thunder-spider') {
+    waddle(p,t,run,phase,grounded,cheer || dance || emote === 'wave',downed,sit)
+    if (grounded && !downed && !sit) p.hips.position.y -= .021
+    return
+  }
   const beat = Math.sin(t * 6)
   const skirt = skirts.get(root)
   if (skirt) dressStride(skirt, p, run, phase, grounded, sit, downed, dt)
@@ -368,6 +376,8 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
       p[side + 'Knee'].rotation.x = downed ? -.65 : sit ? 0 : -Math.max(0, -swing) * .83
     }
   }
+  // The controller's 30 mm skin is clearance for sweeps, not shoe height.
+  if (grounded && !downed && !sit) p.hips.position.y -= .019
   p.hips.rotation.z = dance ? beat * .085 : 0
   p.torso.position.y = Math.sin(t * 2.25) * .008
   p.torso.rotation.x = downed ? -.45 : sit ? .09 : -.13 * run

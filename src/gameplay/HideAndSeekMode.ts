@@ -197,6 +197,8 @@ export class HideAndSeekMode {
 
   getState(): HuntRound { return copyState(this.state) }
 
+  webTargets() { return this.bots?.targets() }
+
   getRole(id: string): HideSeekRole {
     if (!this.playing || this.state.caughtIds.includes(id)) return 'spectator'
     if (this.state.seekerIds.includes(id)) return 'seeker'
@@ -533,6 +535,8 @@ export class HideAndSeekMode {
   }
 
   private whistle(actorId: string): void {
+    const at = this.position(actorId)
+    if (at && Math.hypot(at[0],at[2]) <= 16) return
     if (this.state.phase !== 'seeking' || (this.whistleAt.get(actorId) ?? 0) > this.time + 1e-6) return
     this.whistleAt.set(actorId, this.time + 6)
     if (!this.ctx.network.getSession().isHost) return
@@ -543,6 +547,7 @@ export class HideAndSeekMode {
 
   private whistleEffect(actorId: string): void {
     const at = this.position(actorId)
+    if (at && Math.hypot(at[0],at[2]) <= 16) return
     playCue(this.ctx.sound, 'whistle', at)
     if (at) this.vfx.burst(at, 'notes')
     if (actorId === this.localId) this.hint('哨声嘹亮 · 勇气值 +25', 'success')

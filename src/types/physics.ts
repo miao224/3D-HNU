@@ -1,6 +1,9 @@
 import type { Mesh } from 'three'
 import type { SurfaceMaterial, Vec3 } from './world'
 
+/** Shared by ground indexing and the swept character controller. */
+export const MAX_SLOPE = 48 * Math.PI / 180
+
 /** Axes in [-1, 1]. Forward at yaw 0 is -Z, positive yaw turns left. */
 export interface MoveInput {
   forward: number
@@ -8,6 +11,8 @@ export interface MoveInput {
   jump: boolean
   sprint: boolean
   yaw: number
+  rooted?: boolean
+  jetpack?: { ceiling: number; thrust: boolean; airSpeed: number }
   flyUp?: number
   pitch?: number
   ghostMode?: boolean

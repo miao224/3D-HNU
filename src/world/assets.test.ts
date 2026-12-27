@@ -1,12 +1,13 @@
 import { readFileSync, statSync } from 'node:fs'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { InstancedMesh, Matrix4, Scene } from 'three'
+import { Box3, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Scene, Vector3 } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { connectWorldPhysics } from '../core/WorldPhysics'
 import { createPhysicsWorld } from '../physics'
 import { BlastRules } from '../gameplay/BlastRules'
 import { PropLayout, separated } from '../gameplay/PropLayout'
+import { FlightSurfaces } from './FlightSurfaces'
 import { CampusLoader } from './CampusLoader'
 import { localPoint, stairPlan, worldPoint } from './InteriorCatalog'
 import { MAX_INTERIOR_INSTANCES } from './InteriorMeshes'
@@ -15,6 +16,30 @@ import type { InteriorZoneStatus, Vec3 } from '../types/world'
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('streams transformed roof faces into Rapier and releases them after landing', async () => {
+  const bus = new EventBus()
+  const physics = createPhysicsWorld(bus)
+  await physics.init()
+  connectWorldPhysics(bus, physics)
+  const roofs = new FlightSurfaces(bus)
+  const canopy = new Mesh(new PlaneGeometry(9, 9).rotateX(-Math.PI / 2), new MeshBasicMaterial())
+  canopy.name = 'B_Canopy'
+  canopy.position.set(118, 9, -73)
+  try {
+    roofs.add(canopy)
+    roofs.follow([118, 6, -73], 0, false)
+    expect(physics.raycast([118, 5, -73], [0, 1, 0], 8)?.distance).toBeCloseTo(4)
+    expect(physics.raycast([118, 12, -73], [0, -1, 0], 8)?.distance).toBeCloseTo(3)
+    roofs.follow([118, .03, -73], 0, false)
+    expect(physics.raycast([118, 5, -73], [0, 1, 0], 8)).toBeNull()
+  } finally {
+    roofs.dispose()
+    physics.dispose()
+    canopy.geometry.dispose()
+    canopy.material.dispose()
+  }
 })
 
 it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings, trees & interiors in Rapier', async () => {
@@ -92,6 +117,62 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     expect((scene.getObjectByName('Football goals · tubular frame and cord') as InstancedMesh).count).toBe(2)
     expect((scene.getObjectByName('Street lamps · grounded feet') as InstancedMesh).count).toBe(568)
     expect((scene.getObjectByName('Street lamps · heads') as InstancedMesh).count).toBe(568)
+    // Use actual rendered triangles as the source, not CampusGround's
+    // collider-derived height. Probe all eight pavement batches in Rapier.
+    // This 46.8° corner of Peach Lake was accepted by Rapier but omitted
+    // from the ground lookup, which used an independent 45° cutoff.
+    expect(loader.getGroundHeightAt(744.381, -273.757)).toBeCloseTo(-17.30966, 3)
+    const fixtureTags = [...new Set(extraSolids.flatMap(s => s.tag ? [s.tag] : []))]
+    const centroid = new Vector3(), vertex = new Vector3()
+    let streets = 0, probes = 0, maxError = 0
+    scene.traverse(mesh => {
+      if (!(mesh instanceof Mesh) || !/^S_(Roads|Walks)$/.test(mesh.name)) return
+      streets++
+      const pos = mesh.geometry.attributes.position, ids = mesh.geometry.index!.array
+      for (let i = 0; i < ids.length; i += 3 * 31) {
+        centroid.set(0,0,0)
+        for (let j = 0; j < 3; j++) centroid.add(vertex.fromBufferAttribute(pos,ids[i+j]))
+        centroid.multiplyScalar(1/3).applyMatrix4(mesh.matrixWorld)
+        const { x, y, z } = centroid
+        const hit = physics.raycastWithFilter([x,y+.4,z],[0,-1,0],1,fixtureTags)
+        if (!hit) throw Error('Missing street support at ' + centroid.toArray())
+        maxError = Math.max(maxError,Math.abs(hit.point[1]-y))
+        probes++
+      }
+    })
+    expect(streets).toBe(8)
+    expect(probes).toBeGreaterThan(3000)
+    expect(maxError).toBeLessThan(.04)
+    // Compare the whole width of each tread against the original granite
+    // instance bounds, including the terrace in front of the balustrade.
+    const steps: Box3[] = []
+    scene.traverse(mesh => {
+      if (!(mesh instanceof InstancedMesh) || mesh.name !== 'B_Profiles_stoneBox') return
+      mesh.geometry.computeBoundingBox()
+      const matrix = new Matrix4()
+      for (let i=0; i<mesh.count; i++) {
+        mesh.getMatrixAt(i,matrix)
+        const b = mesh.geometry.boundingBox!.clone().applyMatrix4(matrix.premultiply(mesh.matrixWorld))
+        if (b.min.x < -6 && b.max.x>6 && b.max.x<8 && b.min.z< -6 && b.max.z>6) steps.push(b)
+      }
+    })
+    expect(steps).toHaveLength(5)
+    steps.sort((a,b)=>a.max.x-b.max.x)
+    let inner = 3.27, stairError = 0
+    for (const { max } of steps) {
+      for (let x=inner+.01; x<max.x-.002; x+=.04) for (let z=-x+.01;z<x;z+=.12) {
+        const hit = physics.raycast([x,1.02,z],[0,-1,0],1.12)
+        if (!hit) throw Error('Missing step')
+        stairError=Math.max(stairError,Math.abs(max.y-hit.point[1]))
+      }
+      inner = max.x
+    }
+    expect(stairError).toBeLessThan(.03)
+    for (const tag of ['post','lamp','tree-trunk','bicycle','bench','planter','railing','chain-link']) {
+      const solid = extraSolids.find(s=>s.tag===tag)!
+      const hit = physics.raycast(solid.position,[1,0,0],.1)
+      expect(hit?.distance,tag).toBe(0)
+    }
     const rescue = vi.fn()
     bus.on('physics:void-rescue', rescue)
 

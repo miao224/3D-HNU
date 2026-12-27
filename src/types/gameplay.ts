@@ -100,6 +100,7 @@ export type RevivePromptState = {
 
 /** Network-safe requests. The host validates the actor and resolves hits. */
 export type GameplayAction =
+  | { type: 'web-shot'; origin: Vec3; direction: Vec3 }
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
   | { type: 'detonate' }
   | { type: 'reset-damage' }
@@ -116,7 +117,13 @@ export type GameplayAction =
   | { type: 'tree-topple'; treeId: string; origin?: Vec3; impulse?: Vec3; revision?: number }
   | { type: 'chat-bubble'; message: import('./network').ChatMessage }
 
+export interface GearSnapshot {
+  pad: number
+  players: Record<string, { pack: number; ammo: number; cooldown: number; root: number; immune: number }>
+  shot?: { id: string; by: string; hit?: string; from: Vec3; to: Vec3 }
+}
 export interface GameplayState {
+  gear?: GearSnapshot
   mode: GameModeId
   demolitionDamage: Record<string, BuildingDamageState>
   hideSeek: HideSeekState
@@ -165,7 +172,7 @@ export type SoundId =
   | 'weapon-switch' | 'c4-tick' | 'debris-shatter' | 'tree-fall'
   | 'hitmarker' | 'player-hurt' | 'downed-alarm' | 'sos-call'
   | 'revive-tick' | 'revive-done' | 'chat-bubble' | 'ghost-whoosh'
-  | 'victory-fanfare' | 'door-open' | 'chain-blast'
+  | 'web-shot' | 'web-hit' | 'victory-fanfare' | 'door-open' | 'chain-blast'
 
 export interface ISoundEngine {
   /** Call from a user gesture. Repeated calls can resume a suspended context. */
@@ -177,6 +184,7 @@ export interface ISoundEngine {
   setSfxVolume?(v: number): void
   setMode?(mode: GameModeId, intense?: boolean): void
   playModeStart?(mode: GameModeId): void
+  jetSound?(on: boolean): void
   playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void

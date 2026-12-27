@@ -32,6 +32,35 @@ function advance(count: number, input: Partial<MoveInput> = {}, dt = FIXED_DT) {
   return state
 }
 
+describe('swept jetpack', () => {
+  const jetpack = { thrust: true, ceiling: 16, airSpeed: 1 }
+  it('limits altitude, cannot cross the statue column, and lands without void rescue', () => {
+    const rescue = vi.fn()
+    bus.on('physics:void-rescue', rescue)
+    physics.teleportPlayer([22,.03,0])
+    tick({ jump:true })
+    const top = advance(240,{jetpack,right:-1})
+    expect(top.position[0]).toBeGreaterThan(16.8)
+    expect(top.position[1]).toBeCloseTo(16.03,1)
+    const end = advance(240,{jetpack:{...jetpack,thrust:false},right:-1})
+    expect(end.grounded).toBe(true)
+    expect(rescue).not.toHaveBeenCalled()
+  })
+  it('sweeps against roofs, enforces roots and contains the capsule in an arena', () => {
+    physics.teleportPlayer([40,.03,0])
+    physics.registerStaticBox('roof',[40,5,0],[5,.15,5])
+    physics.setArena({id:'core-academic',name:'test',subtitle:'',center:[40,0,0],radius:8,spawnPosition:[40,.03,0],landmarkIds:[]})
+    tick({jump:true})
+    expect(advance(70,{jetpack}).position[1]).toBeLessThan(3.06)
+    expect(advance(90,{jetpack,right:1,rooted:true}).position[0]).toBeCloseTo(40)
+    tick({jump:true})
+    const edge=advance(150,{jetpack,right:1})
+    expect(edge.position[0]).toBeGreaterThan(47)
+    expect(edge.position[0]).toBeLessThanOrEqual(47.65)
+    expect(edge.velocity[0]).toBe(0)
+  })
+})
+
 describe('fixed character timing', () => {
   it('keeps exact footing at rest and constant travel across plaza triangle edges on the far campus', () => {
     const tiles = new Mesh(new PlaneGeometry(90, 90, 160, 160).rotateX(-Math.PI / 2), new MeshBasicMaterial())

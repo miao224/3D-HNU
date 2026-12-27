@@ -118,7 +118,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       })
     })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
-    physics.registerStaticBox('protected-monument-plinth', [0, 2.5, 0], [3.2, 2.5, 3.2], 'protected')
+    physics.registerStaticBox('protected-monument-plinth', [0, 120, 0], [3.26, 120, 3.26], 'protected')
     if (listeners.signal.aborted) return
     world.setQuality(settings.quality)
     avatar.setQuality(settings.quality)
@@ -410,7 +410,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     try {
       await avatar.loadCustomVrm(file)
       if (request !== avatarRequest || listeners.signal.aborted) return
-      updateProfile({ customVrmName: name })
+      updateProfile({ customVrmName: name, presetId: 'hnu-sakura' })
       bus.emit('ui:toast', { level: 'success', text: '角色已导入 · ' + name + '（仅本机可见）' })
     } catch {
       if (request === avatarRequest) {
@@ -464,7 +464,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     const input = controls.sample(dt)
     input.ghostMode = lifeState === 'ghost'
     input.downed = lifeState === 'downed'
-    Object.assign(input, gameplay.getMovementModifiers())
+    Object.assign(input, gameplay.getMovementModifiers(), gameplay.gearMovement?.((input.flyUp ?? 0)>0, dt))
+    if (morphedPropId) input.jetpack = undefined
     sampling = input
     const player = physics.stepPlayer(input, dt)
     sampling = undefined

@@ -50,6 +50,34 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
 
   const surface = el('div', 'hnu-ui')
   const hud = el('div', 'hud')
+  const gear = el('div','gear-hud')
+  const tank = el('div','gear-tank')
+  const bar = el('div','gear-fill')
+  const value = el('span')
+  const web = el('button','gear-web')
+  web.type = 'button'
+  web.onclick = () => bus.emit('gear:fire')
+  const bound = el('span','gear-bound')
+  tank.append(bar,value)
+  gear.append(bound,tank,web)
+  gear.hidden = true
+  hud.append(gear)
+  let previousGear = ''
+  on('gear:hud', ({fuel,time,web:ammo,root,immune,blocked}) => {
+    const key = [Math.round(fuel*100), Math.ceil(time), ammo, root.toFixed(1), Math.ceil(immune), blocked, state.touch].join('/')
+    if (key === previousGear) return
+    previousGear = key
+    gear.hidden = fuel<0 && !ammo && !immune
+    tank.hidden = fuel<0
+    web.hidden = !ammo
+    bound.hidden = !immune
+    if (fuel>=0) {
+      bar.style.width = Math.round(100*fuel)+'%'
+      value.textContent = '🚀 '+(blocked ? '暂停' : Math.round(fuel*100)+'%')+(time>0 ? ' · '+Math.ceil(time)+'s' : '')
+    }
+    if (ammo) web.textContent = '🕸 蛛丝 '+ammo+(state.touch ? '' : ' · F')
+    if (immune) bound.textContent = root ? '🕸 束缚 '+root.toFixed(1)+'s' : '免控 '+Math.ceil(immune)+'s'
+  })
   const veil = el('div', 'veil')
   const loading = createLoadingOverlay(context)
   const lobby = createLobbyModal(context)

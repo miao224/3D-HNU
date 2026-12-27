@@ -129,6 +129,7 @@ export class SoloBrawlBots {
     }
   }
 
+  targets() { return [...this.bots.values()].map(bot=>bot.root).filter(root=>root.visible) }
   get roster() { return [...this.bots.values()].map(({ id, name }) => ({ id, name })) }
   position(id: string) { return this.bots.get(id)?.root.position.toArray() }
 
@@ -245,7 +246,7 @@ export class SoloBrawlBots {
           root.rotation.y = bot.windup > 0 || rescue ? target.heading : bot.heading
         } else bot.heading += dt * TAU * .12
       }
-      if (!ghost) this.move(bot, dt, speed)
+      if (!ghost && !root.userData.rooted) this.move(bot, dt, speed)
       bot.windup = Math.max(0, bot.windup - dt)
       body.rotation.x = down ? -1.21 : 0
       body.position.y = ghost ? .58 + .14 * Math.sin(bot.time * 2) : down ? .17 : .031 * Math.abs(Math.sin(bot.time * 9))

@@ -2,7 +2,7 @@ import type { Vec3 } from './world'
 
 export const POWER_UP_KINDS = [
   'speed-boost', 'jump-boost', 'medkit', 'shield', 'teleport-charge',
-  'decoy-smoke', 'utility-charge', 'pulse-chime',
+  'decoy-smoke', 'utility-charge', 'pulse-chime', 'web-shooter',
 ] as const
 export type PowerUpKind = typeof POWER_UP_KINDS[number]
 

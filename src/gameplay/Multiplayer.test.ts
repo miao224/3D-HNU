@@ -133,7 +133,7 @@ describe('Host and guest gameplay protocol', () => {
     expect(guest.context.avatar.setLocalMorphProp).toHaveBeenCalledWith('bike')
     expect(host.context.avatar.setLocalMorphProp).not.toHaveBeenCalled()
     host.advance(90, pose([150, 0, -6]))
-    guest.advance(30)
+    guest.advance(30, pose([150, 0, 0]))
     deliver()
     guest.bus.emit('controls:secondary')
     expect(host.game.getState().hideSeek.scores.guest).toBe(25)

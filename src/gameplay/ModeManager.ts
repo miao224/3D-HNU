@@ -1,3 +1,5 @@
+import { Gear, type Actor } from './Gear'
+import type { AvatarPresetId } from '../types/avatar'
 import { HemisphereLight, Light } from 'three'
 import type { Mesh } from 'three'
 import type { AvatarPoseState } from '../types/avatar'
@@ -50,6 +52,8 @@ export class ModeManager implements IGameplaySystem {
   private nickname?: string
   private fallen: string[] = []
   private readonly teleport = new TeleportCooldown(18)
+  private gear?: Gear
+  private preset: AvatarPresetId = 'hnu-sakura'
   private powerups?: PowerUps
   private pickupRound?: number
   private pickupArena?: string
@@ -124,10 +128,18 @@ export class ModeManager implements IGameplaySystem {
         this.sports?.setInputEnabled(this.controlsEnabled && !typing)
       }),
       this.bus.on('avatar:morph', id => this.hunt?.localMorphed(id)),
-      this.bus.on('avatar:profile', profile => this.setNickname(profile.nickname)),
+      this.bus.on('avatar:profile', profile => {
+        this.preset = profile.customVrmName ? 'hnu-sakura' : profile.presetId
+        this.setNickname(profile.nickname)
+      }),
+      this.bus.on('gear:fire', () => {
+        if (this.pose && this.controlsEnabled && !this.typing)
+          this.bus.emit('room:action', { type:'web-shot', ...cameraRay(context,this.pose) })
+      }),
       this.bus.on('room:action', action => this.previewGuestAction(action)),
       this.bus.on('network:session', session => this.sessionChanged(session)),
       this.bus.on('network:peer-left', id => {
+        this.gear?.remove(id)
         this.powerups?.removePeer(id)
         this.demolition?.removeActor(id)
         this.hunt?.removeActor(id)
@@ -147,6 +159,7 @@ export class ModeManager implements IGameplaySystem {
   private enter(): void {
     if (!this.context) return
     const { scene, world } = this.context
+    this.gear = new Gear(this.context,this.bus,this.mode)
     if (this.mode !== 'free-roam' && world.getLandmarks().length === 0 && !scene.environment) {
       // The bootstrap world has no sun. Keep the procedural props readable.
       let lit = false
@@ -193,6 +206,8 @@ export class ModeManager implements IGameplaySystem {
       this.fallen = this.demolition.toppledTreeIds
     }
     this.bgmZone = undefined
+    this.gear?.dispose()
+    this.gear = undefined
     this.powerups?.dispose()
     this.powerups = undefined
     this.pickupRound = undefined
@@ -252,8 +267,15 @@ export class ModeManager implements IGameplaySystem {
       return
     }
     if (!session.isHost || !participants(ctx, session).has(actorId)) return
+    if (action.type === 'web-shot') {
+      const pose = actorId === session.localId ? this.pose : ctx.network.getRemotePlayers().find(a=>a.peerId===actorId)?.pose
+      if (pose && this.pose && this.gear?.shoot(actorId,action,this.actors(this.pose),pose)) this.publish()
+      return
+    }
+    if (action.type === 'reset-damage' && actorId === session.localId) this.gear?.reset()
     if (action.type === 'brawl-start' && session.isHost) {
       if (actorId === session.localId && this.demolition && !this.demolition.pvp.active) {
+        this.gear?.reset()
         this.powerups?.spawn(nextLayoutSeed(this.pickupRound))
         this.teleport.reset()
       }
@@ -285,6 +307,7 @@ export class ModeManager implements IGameplaySystem {
     }
     const differentRoom = this.room !== session.roomCode
     if (differentRoom) {
+      this.gear?.reset()
       this.revision = -1
       this.room = session.roomCode
     }
@@ -317,6 +340,8 @@ export class ModeManager implements IGameplaySystem {
     } else this.demolition?.applySnapshot(snapshot, false)
     this.hunt?.applyState(snapshot.hideSeek)
     this.syncRoundPickups()
+    if (snapshot.gear) this.gear?.apply(snapshot.gear)
+    else this.gear?.reset()
     if (snapshot.powerUps) {
       if (this.demolition && this.pickupRound !== snapshot.powerUps.seed) {
         this.teleport.reset()
@@ -340,6 +365,7 @@ export class ModeManager implements IGameplaySystem {
     if (!this.hunt || !this.powerups || this.hunt.layoutSeed === undefined) return
     const arena = this.hunt.activeArena
     if (this.pickupRound === this.hunt.layoutSeed && this.pickupArena === arena.id) return
+    this.gear?.reset()
     this.pickupRound = this.hunt.layoutSeed
     this.pickupArena = arena.id
     this.teleport.reset()
@@ -352,6 +378,7 @@ export class ModeManager implements IGameplaySystem {
       mode: this.mode,
       demolitionDamage: this.demolition?.getDamage() ?? copyDamage(this.damage),
       toppledTreeIds: this.demolition?.toppledTreeIds ?? [...this.fallen],
+      ...(this.gear && {gear:this.gear.snapshot()}),
       ...(this.powerups && { powerUps: this.powerups.getSnapshot() }),
       localLifeState: life,
       localHp: life === 'alive' ? 100 : 0,
@@ -370,6 +397,8 @@ export class ModeManager implements IGameplaySystem {
     const phase = this.hunt?.phase
     const life = (this.demolition?.pvp.lifeState ?? this.hunt?.lifeState ?? 'alive') as 'alive' | 'downed' | 'ghost'
     const policy = teleportPolicyFor(this.mode, role, phase, life, this.teleport)
+    if (session && this.gear?.rooted(session.localId))
+      return { ...policy, allowed:false, reason:'蛛丝束缚中，暂时无法传送' }
     if (destination && this.hunt && life !== 'ghost' && !canLandInArena(destination, this.hunt.activeArena)) {
       return { ...policy, allowed: false, reason: '只能传送到当前躲猫猫活动圈内的可用地标' }
     }
@@ -422,6 +451,7 @@ export class ModeManager implements IGameplaySystem {
       const kind = items.tryPickup(id, at.position, role)
       if (!kind) return
       changed = true
+      if (kind === 'web-shooter') this.gear?.giveWeb(id)
       if (kind === 'medkit') this.demolition?.pvp.heal(id, 30)
       if (kind === 'utility-charge' && role === 'hider') this.hunt?.setKiteScoreMultiplier(id, 1.5, 15)
     }
@@ -430,11 +460,35 @@ export class ModeManager implements IGameplaySystem {
     if (changed) this.publish()
   }
 
+  gearMovement(held: boolean, dt: number) {
+    return this.gear?.movement(this.pose,held,dt)
+  }
+
+  private actors(local: AvatarPoseState): Actor[] {
+    const network = this.context!.network
+    const actor = (id: string, position: Vec3, preset?: AvatarPresetId, pose?: AvatarPoseState) => {
+      const role = this.hunt?.getRole(id)
+      const alive = (pose?.lifeState ?? 'alive') === 'alive' && (!this.demolition || this.demolition.pvp.canFire(id))
+        && (!this.hunt || (role !== 'spectator' && (role !== 'seeker' || this.hunt.phase === 'seeking')))
+      return {id, position, preset, alive, role, prop:!!pose?.morphedPropId || (!preset && !!this.hunt)}
+    }
+    const result = [actor(network.getSession().localId,local.position,this.preset,local)]
+    for (const p of network.getRemotePlayers()) result.push(actor(p.peerId,p.pose.position,p.presetId,p.pose))
+    const bots = this.hunt?.webTargets() ?? this.demolition?.pvp.webTargets()
+    if (bots) for (const root of bots) {
+      root.userData.rooted = this.gear?.rooted(root.userData.peerId)
+      result.push(actor(root.userData.peerId,root.position.toArray()))
+    }
+    return result
+  }
+
   update(dt: number, localPose: AvatarPoseState, input?: ControlFrame): void {
     if (!this.context || !Number.isFinite(dt) || dt < 0) return
     this.pose = localPose
     this.teleport.advance(dt)
     this.updatePickups(dt, localPose)
+    const active = this.hunt && (this.hunt.phase === 'seeking' || this.hunt.phase === 'hiding')
+    if (this.gear?.update(dt,localPose,this.actors(localPose),active ? this.hunt?.activeArena : undefined)) this.publish()
     if (input && this.demolition?.pvp.active) {
       this.demolition.pvp.interact(!!input.interactHold)
       if (input.sosPressed && this.demolition.pvp.lifeState === 'downed') {

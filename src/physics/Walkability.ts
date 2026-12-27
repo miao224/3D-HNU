@@ -1,12 +1,12 @@
 import * as RAPIER from '@dimforge/rapier3d-compat'
-import type { RaycastHit } from '../types/physics'
+import { MAX_SLOPE, type RaycastHit } from '../types/physics'
 import type { HideSeekArenaSpec, IWorldSystem, MapBounds, Vec3 } from '../types/world'
 
 export const RADIUS = .35
 export const HALF_HEIGHT = .55
 export const CENTRE = RADIUS + HALF_HEIGHT
 export const CLEARANCE = .03
-export const MAX_SLOPE = 48 * Math.PI / 180
+export { MAX_SLOPE }
 export const MAX_STEP = .38
 export const SNAP = .35
 export const SOLIDS = RAPIER.QueryFilterFlags.ONLY_FIXED | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS

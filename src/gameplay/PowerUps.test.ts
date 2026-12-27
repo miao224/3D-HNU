@@ -10,7 +10,7 @@ import type { Vec3 } from '../types/world'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-it('pools all eight Chinese nameplates and disposes each shared texture once', () => {
+it('pools all nine Chinese nameplates and disposes each shared texture once', () => {
   const pen = { scale: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn(), stroke: vi.fn(), fillText: vi.fn() }
   const createElement = vi.fn(() => ({ width: 0, height: 0, getContext: () => pen }))
   vi.stubGlobal('document', { createElement })
@@ -26,11 +26,11 @@ it('pools all eight Chinese nameplates and disposes each shared texture once', (
   expect(labels()).toHaveLength(48)
   expect(labels().filter(label => label.visible).map(label => label.userData.text)).toEqual([
     '⚡ 疾风汽水', '👟 弹簧跑鞋', '🩹 校园急救包', '🛡️ 护盾汽水',
-    '🌀 传送充能器', '💨 彩烟掩护弹', '✨ 战术充能', '🔔 风铃轻响',
+    '🌀 传送充能器', '💨 彩烟掩护弹', '✨ 战术充能', '🔔 风铃轻响', '🕸 MJ 蛛丝发射器',
   ])
   expect(labels()[0].position.y).toBeCloseTo(1.15)
-  expect(new Set(labels().map(label => label.material)).size).toBe(8)
-  expect(createElement).toHaveBeenCalledTimes(8)
+  expect(new Set(labels().map(label => label.material)).size).toBe(9)
+  expect(createElement).toHaveBeenCalledTimes(9)
   for (let i = 0; i < 50; i++) {
     slots[0].active = false
     display.draw(slots, i)
@@ -38,14 +38,14 @@ it('pools all eight Chinese nameplates and disposes each shared texture once', (
     slots[0].active = true
     display.draw(slots, i)
   }
-  expect(createElement).toHaveBeenCalledTimes(8)
+  expect(createElement).toHaveBeenCalledTimes(9)
   display.draw(slots, 0, new Vector3(45, 1.15, 0))
   expect(labels()[0].visible).toBe(false)
   display.draw(slots, 0, new Vector3(40, 1.15, 0))
   expect(labels()[0].visible).toBe(true)
   display.dispose()
-  expect(textureDispose).toHaveBeenCalledTimes(8)
-  expect(materialDispose).toHaveBeenCalledTimes(8)
+  expect(textureDispose).toHaveBeenCalledTimes(9)
+  expect(materialDispose).toHaveBeenCalledTimes(9)
   expect(scene.children).toHaveLength(0)
 })
 
@@ -59,6 +59,22 @@ describe('balanced power-ups', () => {
     expect(powerups.activePickups.every(slot => canMarkSurfaceAt(slot.position) && isInsideArena(slot.position, arena, 6))).toBe(true)
     powerups.dispose()
     expect(scene.getObjectByName('gameplay-powerups')).toBeUndefined()
+  })
+
+  it('keeps multiple frequent two-shot launchers in every arena, away from protected sites', () => {
+    for (const arena of DEFAULT_HIDE_SEEK_ARENAS) {
+      const powerups = new PowerUps(new Scene(), 'hide-and-seek', arena)
+      const slots = powerups.spawn(43)
+      const webs = slots.filter(slot => slot.kind === 'web-shooter')
+      expect(webs.length, arena.id).toBeGreaterThanOrEqual(2)
+      expect(webs.every(slot => canMarkSurfaceAt(slot.position) && isInsideArena(slot.position, arena, 6))).toBe(true)
+      powerups.collect('local', webs[0].id)
+      powerups.update(19.99)
+      expect(webs[0].active).toBe(false)
+      powerups.update(.02)
+      expect(webs[0].active).toBe(true)
+      powerups.dispose()
+    }
   })
 
   it('uses short fair buffs and a partial shield, then respawns pickups', () => {

@@ -482,6 +482,34 @@
 .touch .chat-panel:not(.expanded) { bottom: calc(var(--bottom) + 149px); }
 .touch .sports-hud { bottom: calc(var(--bottom) + 201px); }
 .touch .sports-prompt { min-height: 42px; }
+.gear-hud {
+  position: absolute; left: 50%; bottom: calc(var(--bottom) + 58px); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px; white-space: nowrap; font-weight: 800; font-size: 13px;
+}
+.hud:has(.gear-hud:not([hidden])) .sports-hud { bottom: calc(var(--bottom) + 103px); }
+.gear-tank, .gear-web, .gear-bound {
+  border: 2px solid #fff3d6; border-radius: 24px; padding: 6px 12px; background: #241f42ed;
+  color: white; box-shadow: 0 3px 8px #28133438;
+}
+.gear-tank { position: relative; min-width: 120px; text-align: center; overflow: hidden; }
+.gear-fill { position: absolute; inset: 0; background: linear-gradient(90deg,#b4214c,#f55743); }
+.gear-tank span { position: relative; text-shadow: 0 1px 3px #361429; }
+.hnu-ui .gear-web { pointer-events: auto; background: #533491; color: white; padding: 8px 13px; }
+.gear-bound { background: #314886; }
+.touch .gear-hud { bottom: calc(var(--bottom) + 145px); flex-direction: column; gap: 4px; }
+@media (orientation: portrait) {
+  .touch .hud:has(.gear-hud:not([hidden])) .mode-guide-wrap:has(.mode-guide.visible) {
+    bottom: calc(var(--bottom) + 278px);
+  }
+  .touch .hud:has(.gear-hud:not([hidden])) .mode-guide.visible {
+    margin-bottom: 0; max-height: calc(100dvh - 455px); overflow: auto;
+  }
+  .touch .hud:has(.gear-hud:not([hidden])) .sports-hud { bottom: calc(var(--bottom) + 235px); }
+  .touch .hud:has(.gear-hud:not([hidden])) .chat-log { display: none; }
+}
+.touch .gear-web { min-height: 44px; }
+.touch:has(.chat-panel.expanded) .gear-hud { display: none; }
+
 /* Fit the expanded guide between the score toast and the touch prompt. */
 .touch .sports-hud:not([hidden]) ~ .mode-guide-wrap:has(.mode-guide.visible) {
   top: calc(var(--top) + 148px);

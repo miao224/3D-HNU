@@ -496,6 +496,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const bubble = pose.speechBubble
     const last = this.lastPose
     const immediate = !last || last.pose.emote !== pose.emote
+      || last.pose.jetpackEquipped !== pose.jetpackEquipped || last.pose.jetpackThrusting !== pose.jetpackThrusting
       || last.pose.morphedPropId !== pose.morphedPropId || last.role !== role
       || last.pose.lifeState !== this.lifeState || last.pose.hp !== hp || last.pose.maxHp !== maxHp
       || last.pose.speechBubble?.id !== bubble?.id
@@ -509,6 +510,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       ...this.profile, role,
       pose: {
         position: [...pose.position], yaw, pitch: pose.pitch, speed: pose.speed, grounded: pose.grounded,
+        jetpackEquipped: pose.jetpackEquipped, jetpackThrusting: pose.jetpackThrusting,
         emote: pose.emote, morphedPropId: pose.morphedPropId, lifeState: this.lifeState, hp, maxHp,
         downedTimeLeft: pose.downedTimeLeft ?? this.vitals.downedTimeLeft, speechBubble,
       },
@@ -599,6 +601,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const toppledTreeIds = compactTreeIds(rawTreeIds)
     this.snapshot = structuredClone({
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
+      ...(state.gear && { gear: state.gear }),
       ...(state.powerUps && { powerUps: state.powerUps }),
       ...(demolitionMatch && { demolitionMatch }),
       ...(toppledTreeIds && { toppledTreeIds }),

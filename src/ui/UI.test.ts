@@ -851,7 +851,7 @@ describe('campus UI lifecycle', () => {
     const lobby = root.find('lobby')
     expect(lobby.find('join-form').classList.contains('invited')).toBe(true)
     expect(lobby.find('room-code').value).toBe('HK2Z')
-    expect(lobby.find('presets').children).toHaveLength(4)
+    expect(lobby.find('presets').children).toHaveLength(5)
     lobby.find('岳麓青韵汉服').click()
     expect(preset).toHaveBeenCalledExactlyOnceWith('yuelu-hanfu')
     for (const name of ['not-vrm.txt', 'student.VRM']) {

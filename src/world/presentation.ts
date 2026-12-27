@@ -192,6 +192,10 @@ export class CampusPresentation {
           material.transparent = material.forceSinglePass = true
           material.depthWrite = false
         }
+        if (material.name === 'HNU_grass') {
+          material.polygonOffset = true
+          material.polygonOffsetFactor = material.polygonOffsetUnits = 1
+        }
         if (role === 'paint') {
           material.polygonOffset = true
           material.polygonOffsetFactor = material.polygonOffsetUnits = -1

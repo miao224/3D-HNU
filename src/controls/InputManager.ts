@@ -36,6 +36,7 @@ export class InputManager implements IControls {
   private pointerLocked = false
   private releasing = false
   private lockOnEnable = false
+  private hasWeb = false
   private jumpQueued = false
   private sosQueued = false
   private chatQueued = false
@@ -62,6 +63,7 @@ export class InputManager implements IControls {
       bus.on('controls:look', ({ yawDelta, pitchDelta }) => {
         if (this.active) this.setLook(this.yaw + yawDelta, this.pitch + pitchDelta)
       }),
+      bus.on('gear:hud', state => { this.hasWeb = !!state.web }),
       bus.on('controls:jump', () => { if (this.active) this.jumpQueued = true }),
       bus.on('controls:sprint', sprint => { if (this.active) this.sprintTouch = sprint }),
       bus.on('controls:hold', ({ control, held }) => {
@@ -151,7 +153,8 @@ export class InputManager implements IControls {
     }
     if (code === 'KeyE') this.bus.emit('controls:interact')
     if (code === 'KeyF') {
-      if (this.mode === 'free-roam') {
+      if (this.hasWeb && this.life === 'alive' && !modalOpen()) this.bus.emit('gear:fire')
+      else if (this.mode === 'free-roam') {
         if (this.life === 'alive' && !modalOpen()) this.bus.emit('sports:interact')
       } else this.sosQueued = true
     }

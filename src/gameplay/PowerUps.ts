@@ -14,7 +14,7 @@ export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSlotSnapshot, P
 
 type Buff = { kind: PowerUpKind; expiresAt: number; value?: number; label: string; accent?: string }
 type Slot = PowerUpSlotSnapshot & { respawnAt: number; collectedAt: number }
-const recharge = (id: string) => 35 + ((id.length * 13) % 11)
+const recharge = (id: string, kind: PowerUpKind) => kind === 'web-shooter' ? 20 : 35 + ((id.length * 13) % 11)
 
 // Buff chips supply their own icons. Keep exactly the same Chinese names.
 const labels = Object.fromEntries(Object.entries(PICKUP_LABELS).map(([kind, text]) => [kind, text.slice(text.indexOf(' ') + 1)]))
@@ -96,9 +96,11 @@ export class PowerUps {
       const available = shuffled(district.filter(site => this.allowedPosition(site)), next)
       const count = available.length < 10 ? Math.min(5, available.length) : 10
       let deck: PowerUpKind[] = []
-      for (const position of available.slice(0, count)) {
+      // Deal a launcher every third site. The remaining slots keep the
+      // shuffled district deck, including both small and large arenas.
+      for (const [index, position] of available.slice(0, count).entries()) {
         if (!deck.length) deck = shuffled(pool, next)
-        const kind = deck.pop()!
+        const kind = index % 3 === 1 ? 'web-shooter' : deck.pop()!
         const id = `powerup-${this.seed.toString(36)}-${this.pickupSlots.length.toString(36)}`
         this.pickupSlots.push({ id, kind, position: [...position], active: true, respawnInSec: 0, respawnAt: 0, collectedAt: 0 })
       }
@@ -156,7 +158,7 @@ export class PowerUps {
     if (!slot?.active) return undefined
     slot.active = false
     slot.collectedAt = this.elapsed
-    slot.respawnAt = this.elapsed + recharge(slot.id)
+    slot.respawnAt = this.elapsed + recharge(slot.id, slot.kind)
     slot.respawnInSec = slot.respawnAt - this.elapsed
     this.draw()
     const kind = slot.kind
@@ -250,7 +252,7 @@ export class PowerUps {
       if (!slot || !valid(value.position)) continue
       slot.active = !!value.active
       slot.respawnAt = this.elapsed + Math.max(0, value.respawnInSec)
-      slot.collectedAt = slot.respawnAt - recharge(slot.id)
+      slot.collectedAt = slot.respawnAt - recharge(slot.id, slot.kind)
       slot.respawnInSec = Math.max(0, value.respawnInSec)
     }
     this.draw()

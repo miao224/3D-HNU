@@ -37,6 +37,7 @@ export interface RoomStateSnapshot {
   hideSeek: HideSeekState
   demolitionMatch?: DemolitionMatchState
   toppledTreeIds?: string[]
+  gear?: import('./gameplay').GearSnapshot
   powerUps?: PowerUpSnapshot
   /** Monotonic within a room, including after host migration. */
   revision: number

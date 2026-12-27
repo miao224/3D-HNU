@@ -54,6 +54,7 @@ export class PlayerMotor {
   private stableTime = 0
   private lastSupportY = 0
   private unsupportedTime = 0
+  private airbornePack = false
   private ghost = false
   private downed = false
   private grounded = false
@@ -103,6 +104,7 @@ export class PlayerMotor {
     this.velocity.fill(0)
     this.pushX = this.pushZ = this.jumpBuffer = 0
     this.stepDistance = this.landedImpact = this.stableTime = this.unsupportedTime = 0
+    this.airbornePack = false
     this.active = this.ghost || !!landing
     this.supported = this.grounded = !!landing
     this.surface = material(landing?.tag)
@@ -273,6 +275,11 @@ export class PlayerMotor {
     const held = !!this.pending || !!this.recovery || !this.active
     if (this.pending && advance) this.updateTransfer(Math.min(dt, 1))
     else if (this.recovery && advance) this.finishRecovery()
+    const rooted = input.rooted && !this.ghost
+    if (rooted) {
+      this.drive[0] = this.drive[2] = this.pushX = this.pushZ = this.jumpBuffer = 0
+      input = { ...input, forward: 0, right: 0, jump: false, jetpack: undefined }
+    }
     if (!held && advance && input.jump && !this.downed && !this.ghost) {
       // Sample edges even on render frames shorter than one fixed tick.
       this.jumpBuffer = .12
@@ -286,7 +293,7 @@ export class PlayerMotor {
         this.previous[1] = this.renderY
         this.previous[2] = this.position[2]
         if (this.ghost) this.fly(target)
-        else if (!this.walk(target)) break
+        else if (!this.walk(target, this.downed ? undefined : input.jetpack)) break
       }
     }
     const alpha = this.clock.alpha
@@ -314,7 +321,8 @@ export class PlayerMotor {
     const y = this.ghost ? Math.sin(pitch) * forward + axis(input.flyUp) : 0
     const speed = this.ghost ? (input.sprint ? 16 : 8) : this.downed ? 1.8
       : (input.sprint ? 9.6 : 5.8) * boost(input.speedMultiplier, 1.3)
-    const scale = speed / Math.max(1, Math.hypot(x, y, z))
+    const airSpeed = !this.grounded && !this.downed && !this.ghost ? boost(input.jetpack?.airSpeed, 1.2) : 1
+    const scale = speed * airSpeed / Math.max(1, Math.hypot(x, y, z))
     const blocked = this.blockedDirection
     if (blocked) {
       const dot = x * blocked[0] + z * blocked[2]
@@ -345,7 +353,7 @@ export class PlayerMotor {
     this.syncBody()
   }
 
-  private walk(target: Vec3): boolean {
+  private walk(target: Vec3, pack?: MoveInput['jetpack']): boolean {
     this.tryJump()
     this.jumpBuffer = Math.max(0, this.jumpBuffer - FIXED_DT)
     this.coyote = Math.max(0, this.coyote - FIXED_DT)
@@ -372,16 +380,39 @@ export class PlayerMotor {
         this.edge = [x, this.position[1], z]
       } else if (!this.blockedDirection) this.edge = undefined
     }
+    if (pack && !this.supported && Math.hypot(startX, startZ) > 16.8) this.airbornePack = true
+    const floor = pack && !this.supported
+      ? this.safety.campus.getGroundHeightAt?.(startX, startZ, this.position[1]+.1) ?? this.lastSupportY
+      : this.lastSupportY
     for (let step = 0; step < count; step++) {
-      if (!this.supported) this.drive[1] = Math.max(-65, this.drive[1] - 22 * dt)
+      if (!this.supported) {
+        const headroom = pack ? floor + pack.ceiling - this.position[1] : 0
+        if (pack?.thrust && this.airbornePack && headroom > 0) {
+          this.drive[1] = Math.min(9, headroom * 2.2, this.drive[1] + 24 * dt)
+        } else {
+          this.drive[1] = Math.max(pack ? -7 : -65, this.drive[1] - 22 * dt)
+          if (pack && headroom <= 0) this.drive[1] = Math.min(0, this.drive[1])
+        }
+      }
       const dy = this.supported ? -.0005 : this.drive[1] * dt
       this.controller.computeColliderMovement(this.collider,
         { x: idle ? 0 : vx * dt, y: dy, z: idle ? 0 : vz * dt }, SOLIDS)
       const motion = this.controller.computedMovement()
       if (dy > 0 && motion.y < dy * .1) this.drive[1] = 0
       if (Math.hypot(motion.x, motion.z) >= IDLE_SPEED * dt && !(idle && this.grounded)) {
-        this.position[0] += motion.x
-        this.position[2] += motion.z
+        // Reject the horizontal part of a sweep crossing a curtain. Never
+        // warp to a ground anchor at altitude. Keep the flight guard active
+        // through a timed expiry, a stun or a disguise until touchdown.
+        const nx = this.position[0] + motion.x, nz = this.position[2] + motion.z
+        const arena = this.safety.arena
+        const inArena = !arena || Math.hypot(nx - arena.center[0], nz - arena.center[2]) <= arena.radius - RADIUS
+        const inMap = !pack || this.safety.inside(nx, nz) && this.safety.loaded(nx, nz)
+        if (inArena && inMap && (!this.airbornePack || Math.hypot(nx, nz) > 16.8)) {
+          this.position[0] = nx
+          this.position[2] = nz
+        } else {
+          this.drive[0] = this.drive[2] = this.pushX = this.pushZ = 0
+        }
       }
       const previousY = this.position[1]
       this.position[1] += motion.y
@@ -400,6 +431,7 @@ export class PlayerMotor {
         return false
       }
       this.resolveGround(dt, previousY)
+      if (this.supported) this.airbornePack = false
       if (!this.supported && this.drive[1] < 0) {
         this.unsupportedTime += dt
         // Bridge narrow seams and complete jump arcs. Look all the way down
@@ -436,7 +468,8 @@ export class PlayerMotor {
 
     const delta = this.position[1] - this.renderY
     if (wasGrounded && this.grounded && Math.abs(delta) < MAX_STEP) {
-      if (Math.abs(delta) > .0005) this.renderY += delta * (1 - Math.exp(-32 * FIXED_DT))
+      // Never smooth a foot through a rising tread. Limit downhill lag too.
+      if (Math.abs(delta) > .0005) this.renderY = this.position[1] - Math.max(-.018, Math.min(0, delta * Math.exp(-32 * FIXED_DT)))
     } else this.renderY = this.position[1]
     return true
   }

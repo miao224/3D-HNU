@@ -2,7 +2,7 @@ import type { Object3D, PerspectiveCamera, Scene } from 'three'
 import type { RemotePlayerState } from './network'
 import type { PropCatalogItem, QualityTier, Vec3 } from './world'
 
-export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo'
+export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo' | 'thunder-spider'
 export type CameraMode = 'first-person' | 'third-person'
 export type EmoteId = 'none' | 'wave' | 'cheer' | 'dance' | 'sit'
 export type LifeState = 'alive' | 'downed' | 'ghost'
@@ -23,6 +23,8 @@ export interface AvatarPoseState {
   grounded: boolean
   emote: EmoteId
   morphedPropId: string | null
+  jetpackEquipped?: boolean
+  jetpackThrusting?: boolean
   lifeState?: LifeState
   hp?: number
   maxHp?: number

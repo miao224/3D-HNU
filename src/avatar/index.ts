@@ -8,6 +8,8 @@ import { AnimeCharacterBuilder, resetSkirtPose, setCharacterAnimation } from './
 import { Nameplate, attachNameplate } from './Nameplate'
 import { showSpeechBubble, type SpeechBubble } from './SpeechBubble'
 import { GhostVisual, createDownedRing } from './GhostVisual'
+import { equip } from './Jetpack'
+import { releaseSpider } from './ThunderSpider'
 import { CameraRig } from './CameraRig'
 import { PropMorphVisuals } from './PropMorphVisuals'
 import { VrmAvatarAdapter } from './VrmAvatarAdapter'
@@ -167,6 +169,7 @@ export class AvatarSystem implements IAvatarSystem {
   }
 
   private updateVisuals(root: Group, pose: AvatarPoseState, dt: number) {
+    equip(root, !!pose.jetpackEquipped && !pose.morphedPropId && (pose.lifeState ?? 'alive') === 'alive', !!pose.jetpackThrusting, dt)
     const bubble = pose.speechBubble
     if (bubble && bubble.id !== bubbleOn(root)?.id) this.showSpeechBubble(root.userData.peerId, bubble)
     const active = bubbleOn(root)
@@ -177,6 +180,8 @@ export class AvatarSystem implements IAvatarSystem {
   }
 
   private clearVisuals(root: Group) {
+    root.userData.pack?.dispose()
+    releaseSpider(root)
     releaseRightHandSocket(root)
     this.props.set(root, null)
     bubbleOn(root)?.dispose()

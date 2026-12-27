@@ -7,6 +7,7 @@ import type {
   CampusChunkEntry, CampusChunkManifest, DestructibleTreeSpec, HideSeekArenaSpec,
   InteriorZoneSpec, LoadProgress, MinimapConfig, QualityTier, SolidBox, SurfaceMaterial, Vec3,
 } from '../types/world'
+import { FlightSurfaces } from './FlightSurfaces'
 import { CampusColliders } from './colliders'
 import { FALLBACK_MANIFEST, fallbackPlaza } from './fallback'
 import { assetURL, manifestURL, validateManifest } from './manifest'
@@ -29,6 +30,7 @@ export class CampusLoader {
   private readonly presentation = new CampusPresentation()
   private readonly colliders = new CampusColliders()
   private readonly catalog = new InteriorCatalog()
+  private readonly flight: FlightSurfaces
   private readonly interiors: InteriorStreamer
   private readonly activeRoom = (id: string) => this.interiors.isActive(id)
   private readonly instancedTrees = new InstancedTrees()
@@ -47,6 +49,7 @@ export class CampusLoader {
 
   constructor(private readonly bus: IEventBus) {
     this.root.name = 'Campus'
+    this.flight = new FlightSurfaces(bus)
     this.interiors = new InteriorStreamer(bus, this.catalog)
   }
 
@@ -90,7 +93,10 @@ export class CampusLoader {
   getInteriorAt(pos: Vec3): InteriorZoneSpec | null {
     return this.interiors.getInteriorAt(pos)
   }
-  setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
+  setPlayerPositionForStreaming(pos: Vec3): void {
+    this.interiors.setPlayerPosition(pos)
+    this.flight.follow(pos,this.getGroundHeightAt(pos[0],pos[2],pos[1]+.1),!!this.getInteriorAt(pos))
+  }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
   setTreeVisible(treeId: string, visible: boolean): void {
     const solid = this.instancedTrees.setTreeVisible(treeId, visible)
@@ -154,6 +160,7 @@ export class CampusLoader {
   dispose(): void {
     this.controller.abort()
     this.manager.abort()
+    this.flight.dispose()
     this.presentation.dispose()
     this.interiors.dispose()
     this.instancedTrees.dispose()
@@ -212,6 +219,15 @@ export class CampusLoader {
     if (signal.aborted) return
     if (failed.size === chunks.length) this.installFallback()
     else if (failed.size) this.patchMissingAreas(failed)
+    // A post can be assigned to a different chunk than the pavement at its
+    // foot. Sample only once all neighbouring ground indices are available.
+    const { barriers, ground } = this.colliders
+    const first = barriers.solids.length
+    for (const { id } of chunks) {
+      const scene = this.root.getObjectByName('Campus/' + id)
+      if (scene) barriers.addGroundPosts(scene, id, ground, this.manifest.facilityColliders ?? [])
+    }
+    for (const solid of barriers.solids.slice(first)) this.bus.emit('world:solid-added', solid)
     this.presentation.setQuality(this.tier)
     this.interiors.setQuality(this.tier)
 
@@ -277,6 +293,7 @@ export class CampusLoader {
     if (scene.userData.interiorZones.length) this.root.userData.interiorZones = [
       ...(this.root.userData.interiorZones ?? []), ...scene.userData.interiorZones]
 
+    this.flight.add(scene, replaced)
     this.presentation.add(scene, replaced, this.ready)
     const start = this.colliders.meshes.length
     const firstSolid = this.colliders.barriers.solids.length

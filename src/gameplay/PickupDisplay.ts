@@ -8,6 +8,7 @@ import type { PowerUpKind, PowerUpSlotSnapshot } from '../types/powerups'
 const white = new Color(0xffffff)
 const capacity = 48
 const colors: Record<PowerUpKind, number> = {
+  'web-shooter': 0x86bfff,
   'speed-boost': 0x23e3da, 'jump-boost': 0xffb926, medkit: 0xff5469, shield: 0x428dff,
   'teleport-charge': 0xb97bff, 'decoy-smoke': 0xdb66ed, 'utility-charge': 0xff9148, 'pulse-chime': 0x8dd842,
 }
@@ -15,7 +16,7 @@ const colors: Record<PowerUpKind, number> = {
 export const PICKUP_LABELS: Record<PowerUpKind, string> = {
   'speed-boost': '⚡ 疾风汽水', 'jump-boost': '👟 弹簧跑鞋', medkit: '🩹 校园急救包', shield: '🛡️ 护盾汽水',
   'teleport-charge': '🌀 传送充能器', 'decoy-smoke': '💨 彩烟掩护弹',
-  'utility-charge': '✨ 战术充能', 'pulse-chime': '🔔 风铃轻响',
+  'utility-charge': '✨ 战术充能', 'pulse-chime': '🔔 风铃轻响', 'web-shooter': '🕸 MJ 蛛丝发射器',
 }
 
 function badge(kind: PowerUpKind): SpriteMaterial {

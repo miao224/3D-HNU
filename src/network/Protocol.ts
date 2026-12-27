@@ -12,7 +12,7 @@ export const LIFE_STATES = ['alive', 'downed', 'ghost'] as const
 export const CHANNELS = ['all', 'ghost', 'sos'] as const
 export const ARENAS = ['core-academic', 'yuelu-hall', 'full-campus'] as const
 export const MAX_TOPPLED_TREE_IDS = 1000
-const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo']
+const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo', 'thunder-spider']
 const MODES = ['free-roam', 'demolition', 'hide-and-seek']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
 const TIMES = ['morning', 'noon', 'sunset', 'night']
@@ -75,6 +75,8 @@ function pose(value: unknown): value is AvatarPoseState {
   return record(value) && vector(value.position) && finite(value.yaw, -1e6, 1e6)
     && finite(value.pitch, -Math.PI, Math.PI) && finite(value.speed, 0, 10000)
     && typeof value.grounded === 'boolean' && choice(value.emote, EMOTES)
+    && (value.jetpackEquipped === undefined || typeof value.jetpackEquipped === 'boolean')
+    && (value.jetpackThrusting === undefined || typeof value.jetpackThrusting === 'boolean' && (!value.jetpackThrusting || value.jetpackEquipped === true))
     && (value.morphedPropId === null || validId(value.morphedPropId))
     && (value.lifeState === undefined || choice(value.lifeState, LIFE_STATES))
     && (value.maxHp === undefined || finite(value.maxHp, 1, 1e9))
@@ -176,10 +178,21 @@ function powerUps(value: unknown): boolean {
       && integer(r.count, 1000000) && integer(r.charges, r.count) && choice(r.kind, POWER_UP_KINDS)))
 }
 
+function gear(value: unknown) {
+  if (!record(value) || !finite(value.pad, 0, 60) || !record(value.players) || Object.keys(value.players).length > 128) return false
+  const shot = value.shot
+  if (shot !== undefined && (!record(shot) || !validId(shot.id) || !validId(shot.by) ||
+    (shot.hit !== undefined && !validId(shot.hit)) || !vector(shot.from) || !vector(shot.to))) return false
+  return Object.entries(value.players).every(([id, p]) => validId(id) && record(p) &&
+    finite(p.pack, -1, 40) && integer(p.ammo, 2) && finite(p.cooldown, 0, 5) &&
+    finite(p.root, 0, 2.5) && finite(p.immune, 0, 8.5))
+}
+
 function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !isRoomCode(value.roomCode) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
+    || (value.gear !== undefined && !gear(value.gear))
     || (value.powerUps !== undefined && !powerUps(value.powerUps))
     || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, MAX_TOPPLED_TREE_IDS))
     || hasLocalState(value) || !validHunt(value.hideSeek) || !record(value.demolitionDamage)) return false
@@ -202,6 +215,7 @@ export function validAction(value: unknown): value is RoomAction {
   switch (value.type) {
     case 'set-mode': return choice(value.mode, MODES)
     case 'set-time': return choice(value.timeOfDay, TIMES)
+    case 'web-shot': return vector(value.origin) && vector(value.direction) && Math.abs(Math.hypot(...value.direction) - 1) <= .01
     case 'fire':
       return choice(value.weapon, WEAPONS) && vector(value.origin) && vector(value.direction)
         && Math.abs(Math.hypot(...value.direction) - 1) < 0.05
