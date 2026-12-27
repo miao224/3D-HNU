@@ -1,6 +1,7 @@
 import { createSoundEngine } from '../audio'
 import { createAvatarSystem } from '../avatar'
 import { createControls } from '../controls'
+import { normalizeLookSensitivity } from '../controls/LookSensitivity'
 import { campusNickname } from './Nickname'
 import { sightCheck } from './PlayerVisibility'
 import { connectChat } from './Chat'
@@ -21,6 +22,16 @@ import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
 import type { UISettings, UIState } from '../types/ui'
 import type { LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
+
+const LOOK_SENSITIVITY_KEY = '3dhnu_look_sensitivity_v1'
+
+function readLookSensitivity(): number {
+  try {
+    return normalizeLookSensitivity(localStorage.getItem(LOOK_SENSITIVITY_KEY))
+  } catch {
+    return 1
+  }
+}
 
 export function landmarkHeading(position: Vec3, lookAt: Vec3): { yaw: number; pitch: number } {
   const dx = position[0] - lookAt[0]
@@ -47,9 +58,9 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   const ui = createUI(bus, world.getChunkColliderReady?.bind(world))
   const listeners = new AbortController()
   const profile: PlayerProfile = { peerId: 'local', nickname: '湖大学子', presetId: 'hnu-sakura' }
-  const settings: UISettings = {
+  const settings: UISettings & { lookSensitivity: number } = {
     quality: engine.quality, timeOfDay: 'noon', cameraMode: 'third-person', muted: false, volume: 0.7,
-    bgmVolume: .35, sfxVolume: 1,
+    bgmVolume: .35, sfxVolume: 1, lookSensitivity: readLookSensitivity(),
   }
   let emote: EmoteId = 'none'
   let emoteTime = 0
@@ -107,6 +118,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     spawn = await loadPlayableCampus(bus, world, physics, listeners.signal)
     if (!spawn || listeners.signal.aborted) return
     controls.init(canvas, camera, physics)
+    bus.emit('controls:sensitivity', { value: settings.lookSensitivity })
+    bus.emit('ui:settings-changed', { ...settings })
     controls.setEnabled(false)
     controls.setCameraMode(settings.cameraMode)
     avatar.setCameraMode(settings.cameraMode)
@@ -115,6 +128,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     sound.setSfxVolume?.(settings.sfxVolume!)
     sound.setBgmZone?.('quiet-dongfanghong')
     await gameplay.init({ scene, camera, world, physics, avatar, sound, network })
+    if (listeners.signal.aborted) return
+    await engine.prewarmScene(scene, camera)
     if (listeners.signal.aborted) return
   } catch (error) {
     if (listeners.signal.aborted) return
@@ -326,6 +341,18 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   bus.on('audio:bgm-volume', value => saveGain('bgmVolume', value))
   bus.on('audio:sfx-volume', value => saveGain('sfxVolume', value))
   bus.on('ui:settings', patch => {
+    if (patch.lookSensitivity !== undefined) {
+      const value = normalizeLookSensitivity(patch.lookSensitivity)
+      if (value !== settings.lookSensitivity) {
+        settings.lookSensitivity = value
+        try {
+          localStorage.setItem(LOOK_SENSITIVITY_KEY, String(value))
+        } catch {
+          // Private browsing can deny storage. Keep the live setting for this session.
+        }
+        bus.emit('controls:sensitivity', { value })
+      }
+    }
     if (patch.bgmVolume !== undefined) saveGain('bgmVolume', patch.bgmVolume)
     if (patch.sfxVolume !== undefined) saveGain('sfxVolume', patch.sfxVolume)
     if (patch.quality) {
@@ -348,7 +375,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       settings.muted = patch.muted
       sound.setMuted(settings.muted)
     }
-    if (patch.quality || patch.cameraMode || patch.volume !== undefined || patch.muted !== undefined) {
+    if (patch.quality || patch.cameraMode || patch.volume !== undefined || patch.muted !== undefined ||
+        patch.lookSensitivity !== undefined) {
       bus.emit('ui:settings-changed', { ...settings })
     }
     if (patch.timeOfDay) bus.emit('room:action', { type: 'set-time', timeOfDay: patch.timeOfDay })
@@ -410,6 +438,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').has('qa')) {
     ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
       engine, world, physics, gameplay, controls, avatar, bus,
+      getFrameTelemetry: () => engine.getFrameTelemetry(),
       renderOnce: () => renderer.render(scene, camera),
     }
   }

@@ -7,6 +7,8 @@ interface MockRendererState {
   setAnimationLoop: ReturnType<typeof vi.fn>
   setDrawingBufferSize: ReturnType<typeof vi.fn>
   render: ReturnType<typeof vi.fn>
+  compileAsync: ReturnType<typeof vi.fn>
+  compile: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
   shadowMap: { enabled: boolean; type: number; needsUpdate: boolean }
   toneMapping: number
@@ -20,6 +22,8 @@ const rendererState: MockRendererState = {
   }),
   setDrawingBufferSize: vi.fn(),
   render: vi.fn(),
+  compileAsync: vi.fn(async () => {}),
+  compile: vi.fn(),
   dispose: vi.fn(),
   shadowMap: { enabled: false, type: 0, needsUpdate: false },
   toneMapping: 0,
@@ -35,6 +39,8 @@ vi.mock('three', async importOriginal => {
     setAnimationLoop = rendererState.setAnimationLoop
     setDrawingBufferSize = rendererState.setDrawingBufferSize
     render = rendererState.render
+    compileAsync = rendererState.compileAsync
+    compile = rendererState.compile
     dispose = rendererState.dispose
     constructor() {
       rendererState.toneMapping = 0
@@ -101,6 +107,33 @@ describe('QUALITY_CONFIG VRAM & DPR safety caps', () => {
 })
 
 describe('Engine WebGL context recovery & stability', () => {
+  it('prewarms shaders asynchronously and reports raw frame percentiles without a one-frame DPR downgrade', async () => {
+    const { Engine } = await import('./Engine')
+    const { canvas } = setupBrowser(2)
+    const bus = new EventBus()
+    const dprs: number[] = []
+    bus.on('engine:resize', ({ pixelRatio }) => dprs.push(pixelRatio))
+    const engine = new Engine(canvas as unknown as HTMLCanvasElement, bus, 'high')
+    await engine.prewarmScene()
+    expect(rendererState.compileAsync).toHaveBeenCalledOnce()
+    expect(rendererState.compile).not.toHaveBeenCalled()
+    engine.start(() => {})
+    for (const t of [0, 16, 32, 48, 168, 184, 200]) rendererState.loop!(t)
+    expect(engine.getFrameTelemetry()).toMatchObject({ samples: 6, p50: 16, p95: 120, p99: 120, max: 120, burstCount: 1 })
+    expect(dprs.at(-1)).toBe(1.75)
+    engine.dispose()
+  })
+
+  it('falls back to synchronous compile when async compilation is rejected', async () => {
+    const { Engine } = await import('./Engine')
+    const { canvas } = setupBrowser()
+    const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), 'medium')
+    rendererState.compileAsync.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(engine.prewarmScene()).resolves.toBeUndefined()
+    expect(rendererState.compile).toHaveBeenCalledOnce()
+    engine.dispose()
+  })
+
   it('handles webglcontextlost and webglcontextrestored cleanly', async () => {
     const { Engine } = await import('./Engine')
     const { canvas } = setupBrowser(2)

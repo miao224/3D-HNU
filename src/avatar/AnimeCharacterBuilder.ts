@@ -4,6 +4,7 @@ import {
   TorusGeometry, TubeGeometry, Vector3,
 } from 'three'
 import { INK_WIDTH, PleatedSkirt } from './PleatedSkirt'
+import { bindRightHandSocket } from './RightHandSocket'
 import { Model, TAU } from '../gameplay/geometry'
 import type { AvatarPresetId, EmoteId } from '../types/avatar'
 import type { Vec3 } from '../types/world'
@@ -282,6 +283,8 @@ export class AnimeCharacterBuilder {
     }
     root.userData.parts = parts
     setCharacterAnimation(root, 0, true, 'none', 0)
+    // The palm and thumb are baked into the articulated sleeve mesh.
+    bindRightHandSocket(root, parts.rightArm).position.set(0, -.457, -.02)
     return root
   }
 }

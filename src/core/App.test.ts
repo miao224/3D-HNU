@@ -54,6 +54,9 @@ const showPolicy = vi.fn()
 const showBuffs = vi.fn()
 const getBuffs = vi.fn<() => { id: string; label: string; remainingSec: number }[]>(() => [])
 const runLoop = vi.fn<(frame: (dt: number) => void) => void>()
+const initControls = vi.fn()
+const sensitivities = vi.fn()
+const settingsChanged = vi.fn()
 function start() {
   vi.stubGlobal('window', { performance, addEventListener: vi.fn(), matchMedia: () => ({ matches: false }) })
   return bootstrap({} as HTMLCanvasElement, {} as HTMLElement)
@@ -88,6 +91,7 @@ vi.mock('./Engine', () => ({
       captured.bus = bus
     }
     setQuality = vi.fn()
+    prewarmScene = vi.fn(async () => {})
     start = runLoop
     stop = vi.fn()
     dispose = vi.fn()
@@ -118,7 +122,7 @@ vi.mock('../world', () => ({
 
 vi.mock('../controls', () => ({
   createControls: () => ({
-    init: vi.fn(),
+    init: initControls,
     setEnabled: vi.fn(),
     setCameraMode: vi.fn(),
     setLook: captured.controlsSetLook,
@@ -214,6 +218,8 @@ const uiPlayerYawSnapshots: number[] = []
 
 vi.mock('../ui', () => ({
   createUI: (bus: IEventBus) => {
+    bus.on('controls:sensitivity', sensitivities)
+    bus.on('ui:settings-changed', settingsChanged)
     bus.on('world:ready', payload => uiWorldReadyEvents.push(payload))
     bus.on('physics:teleported', () => uiTeleportYawSnapshots.push(localFacing(bus).yaw))
     bus.on('physics:player', () => uiPlayerYawSnapshots.push(localFacing(bus).yaw))
@@ -237,6 +243,56 @@ afterEach(() => {
   uiWorldReadyEvents.length = 0
   uiTeleportYawSnapshots.length = 0
   uiPlayerYawSnapshots.length = 0
+})
+
+describe('live look sensitivity preferences', () => {
+  const key = '3dhnu_look_sensitivity_v1'
+
+  it.each([
+    [null, 1], ['', 1], ['   ', 1], ['1.25x', 1], ['NaN', 1], ['Infinity', 1], ['-Infinity', 1],
+    ['0', .2], ['-.1', .2], [' 1.273 ', 1.25], ['2.975', 3], ['99', 3],
+  ] as const)('normalizes saved %j before mounting and publishes %s× after controls initialize', async (saved, value) => {
+    const getItem = vi.fn(() => saved)
+    vi.stubGlobal('localStorage', { getItem })
+    await start()
+    expect(getItem).toHaveBeenCalledWith(key)
+    expect(uiMount.mock.calls[0][1].settings.lookSensitivity).toBe(value)
+    expect(sensitivities).toHaveBeenCalledExactlyOnceWith({ value })
+    expect(initControls.mock.invocationCallOrder[0]).toBeLessThan(sensitivities.mock.invocationCallOrder[0])
+    expect(sensitivities.mock.invocationCallOrder[0]).toBeLessThan(settingsChanged.mock.invocationCallOrder[0])
+    expect(settingsChanged).toHaveBeenCalledWith(expect.objectContaining({ lookSensitivity: value }))
+  })
+
+  it('writes the applied value immediately and keeps it across camera, quality and audio changes', async () => {
+    const setItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => '1.35', setItem })
+    await start()
+    const bus = captured.bus!
+    bus.emit('ui:settings', { lookSensitivity: 2.237 })
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(key, '2.25')
+    expect(sensitivities).toHaveBeenLastCalledWith({ value: 2.25 })
+    bus.emit('ui:settings', { lookSensitivity: 2.24, cameraMode: 'first-person', quality: 'low' })
+    bus.emit('audio:bgm-volume', .8)
+    expect(settingsChanged).toHaveBeenLastCalledWith(expect.objectContaining({
+      lookSensitivity: 2.25, quality: 'low', bgmVolume: .8, cameraMode: 'first-person',
+    }))
+    expect(sensitivities).toHaveBeenCalledTimes(2)
+    expect(setItem).toHaveBeenCalledOnce()
+    bus.emit('ui:settings', { lookSensitivity: NaN })
+    expect(setItem).toHaveBeenLastCalledWith(key, '1')
+    expect(sensitivities).toHaveBeenLastCalledWith({ value: 1 })
+  })
+
+  it('keeps input and UI usable when storage reads and writes are denied', async () => {
+    const denied = vi.fn(() => { throw new Error('Storage unavailable') })
+    vi.stubGlobal('localStorage', { getItem: denied, setItem: denied })
+    await start()
+    expect(sensitivities).toHaveBeenCalledExactlyOnceWith({ value: 1 })
+    captured.bus!.emit('ui:settings', { lookSensitivity: 5 })
+    expect(denied).toHaveBeenCalledTimes(2)
+    expect(sensitivities).toHaveBeenLastCalledWith({ value: 3 })
+    expect(settingsChanged).toHaveBeenLastCalledWith(expect.objectContaining({ lookSensitivity: 3 }))
+  })
 })
 
 describe('App V3 world:ready wiring & instant teleport heading sync', () => {

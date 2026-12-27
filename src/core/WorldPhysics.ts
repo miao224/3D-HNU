@@ -9,10 +9,12 @@ import { activeHuntArena } from './Placement'
 type Source = CampusSupport & Pick<IWorldSystem, 'getColliderMeshes' | 'getExtraSolidColliders' |
   'getHideSeekArenas'> & Partial<Pick<IWorldSystem, 'getLandmarks'>>
 type Registration = IPhysicsWorld & Partial<Pick<PhysicsWorld, 'hasStaticBody' | 'bindCampus' | 'setArena'>>
+type CylinderSolid = SolidBox & { shape?: 'cylinder' | 'box'; radius?: number; halfHeight?: number; cylinder?: { radius: number; halfHeight: number } }
+type FixturePhysics = Registration & Partial<Pick<PhysicsWorld, 'addStaticCylinder' | 'setStaticColliderEnabled'>>
 
 /** Snapshot delivery can overlap the live stream. IDs share one namespace
  * across meshes, facilities and rooms until the matching removal arrives. */
-export function connectWorldPhysics(bus: IEventBus, physics: Registration) {
+export function connectWorldPhysics(bus: IEventBus, physics: FixturePhysics) {
   const registered = new Set<string>()
   let campus: Source | undefined
   function accept(id: string) {
@@ -23,9 +25,17 @@ export function connectWorldPhysics(bus: IEventBus, physics: Registration) {
     physics.registerStaticTrimesh(id, value)
     accept(id)
   }
-  function solid({ id, position, halfExtents, rotationY = 0, tag }: SolidBox) {
+  function solid(value: SolidBox) {
+    const { id, position, halfExtents, rotationY = 0, tag } = value
     if (!id || registered.has(id)) return
-    if (physics.registerStaticOrientedBox) {
+    const candidate = value as CylinderSolid
+    const cylinder = candidate.shape === 'cylinder' || id.includes('/cylinder/')
+    const dimensions = candidate.cylinder
+    const radius = candidate.radius ?? dimensions?.radius ?? Math.max(halfExtents[0], halfExtents[2])
+    const halfHeight = candidate.halfHeight ?? dimensions?.halfHeight ?? halfExtents[1]
+    if (cylinder && physics.addStaticCylinder) {
+      physics.addStaticCylinder(id, position, radius, halfHeight, tag)
+    } else if (physics.registerStaticOrientedBox) {
       physics.registerStaticOrientedBox(id, position, halfExtents, rotationY, tag)
     } else {
       physics.registerStaticBox(id, position, halfExtents, tag)
@@ -37,6 +47,9 @@ export function connectWorldPhysics(bus: IEventBus, physics: Registration) {
   bus.on('world:collider-removed', id => {
     if (registered.delete(id)) physics.removeStaticBody(id)
   })
+  // Tree destruction keeps the visual instance and matching trunk fixture in
+  // lockstep. Callers without a dedicated tree event can use PhysicsWorld's
+  // setTreeVisible helper directly, while this stream handles live additions.
   bus.on('gameplay:state', state => {
     if (campus) physics.setArena?.(activeHuntArena(campus, state))
   })
