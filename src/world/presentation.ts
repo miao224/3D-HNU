@@ -78,22 +78,32 @@ function partition(source: InstancedMesh): Bin[] {
   const size = geometryBox.getSize(new Vector3())
   const span = new Vector3()
   const triangles = Math.max(1, Math.round((source.geometry.index?.count ?? source.geometry.getAttribute('position')?.count ?? 0) / 3))
-  const dense = source.name.toLowerCase() === 'b_profiles_box' || source.count >= 16_000
+  // Large profiles stay together. Only genuinely high-face small profiles are
+  // spatially split so the common low-face fittings do not create fragments.
+  const highFaceSmall = source.name.toLowerCase() === 'b_profiles_box' || triangles >= 60_000
   const color = source.instanceColor
   for (let i = 0; i < source.count; i++) {
     source.getMatrixAt(i, matrix)
     matrix.premultiply(source.matrixWorld)
     span.setFromMatrixScale(matrix).multiply(size)
     center.copy(pivot).applyMatrix4(matrix)
-    const small = triangles <= 64 && Math.max(span.x, span.y, span.z) <= 4
-    const key = dense && !small ? 'large' : `${Math.floor(center.x / CELL_METRES)},${Math.floor(center.z / CELL_METRES)}`
+    const small = Math.max(span.x, span.y, span.z) <= 4
+    const key = !small || !highFaceSmall ? 'large'
+      : `${Math.floor(center.x / CELL_METRES)},${Math.floor(center.z / CELL_METRES)}`
     let group = groups.get(key)
     if (!group) groups.set(key, group = { large: [], small: [] })
     ;(small ? group.small : group.large).push(i)
   }
-  if (groups.size === 1 && ![...groups.values()][0].small.length) return [bin(source)]
+  // Avoid rebuilding when every instance belongs to one immutable bucket,
+  // including the all-small low-face case.
+  if (groups.size === 1) {
+    const only = [...groups.values()][0]
+    if (!only.large.length || !only.small.length) return [bin(source)]
+  }
   const batches: Bin[] = []
-  for (const { large, small } of groups.values()) {
+  const orderedGroups = [...groups.values()].sort((a, b) =>
+    (a.large.length ? 0 : 1) - (b.large.length ? 0 : 1))
+  for (const { large, small } of orderedGroups) {
     const count = large.length + small.length
     if (!count) continue
     const mesh = new InstancedMesh(source.geometry, source.material, count)
@@ -297,11 +307,22 @@ export class CampusPresentation {
       const { mesh, bounds, profiles, distantCount, far } = bin
       const distance = bounds.distanceToPoint(this.position)
       mesh.visible = distance <= (far ? architecture : effectiveFog * 1.05)
-      if (profiles && distantCount < mesh.instanceMatrix.count && mesh.visible) {
+      if (profiles && distantCount < mesh.instanceMatrix.count) {
+        if (!mesh.visible) {
+          // A fog-out must not leave the bin in its trimmed state when the
+          // camera returns from beyond the fog horizon.
+          mesh.count = mesh.instanceMatrix.count
+          bin.trimmed = false
+          continue
+        }
         // Keep a small return hysteresis after a trim batch has been reduced.
         // This prevents the whole cell from jumping at profileRange while it
         // crosses the boundary in either direction.
-        const threshold = bin.trimmed ? profileRange + TRIM_HYSTERESIS : profileRange
+        // Trim only after crossing the outer edge, and restore at the inner
+        // edge. Low-tier values are 70m and 78m respectively.
+        const threshold = bin.trimmed
+          ? (this.tier === 'low' ? profileRange : profileRange + TRIM_HYSTERESIS)
+          : profileRange + TRIM_HYSTERESIS
         if (distance <= threshold) {
           mesh.count = mesh.instanceMatrix.count
         } else {

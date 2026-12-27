@@ -1,7 +1,7 @@
 import {
   ACESFilmicToneMapping, BoxGeometry, Color, DoubleSide, Group, InstancedMesh, Mesh,
   FrontSide, MeshBasicMaterial, MeshLambertMaterial, OctahedronGeometry, PCFShadowMap, PerspectiveCamera,
-  RingGeometry, Scene, SRGBColorSpace, WebGLRenderer,
+  Scene, SRGBColorSpace, WebGLRenderer,
 } from 'three'
 import type { IEventBus } from '../types/events'
 import type { QualityTier } from '../types/world'
@@ -108,7 +108,7 @@ export class Engine {
     const warm = new Group()
     warm.name = '__v5-prewarm-effects'
     warm.frustumCulled = false
-    const geometries = [new OctahedronGeometry(1), new RingGeometry(.9, 1, 16), new BoxGeometry(1, 1, 1)]
+    const geometries = [new OctahedronGeometry(1), new BoxGeometry(1, 1, 1)]
     const materials = [
       new MeshBasicMaterial({ color: 0xffbc46, transparent: true, opacity: .8, toneMapped: false, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
       new MeshLambertMaterial({ color: 0xb48c69, vertexColors: true }),
@@ -117,11 +117,11 @@ export class Engine {
       new MeshLambertMaterial({ color: 0xb48c69 }),
     ]
     const basic = new Mesh(geometries[0], materials[0]); basic.frustumCulled = false
-    const rubble = new Mesh(geometries[2], materials[1]); rubble.frustumCulled = false
+    const rubble = new Mesh(geometries[1], materials[1]); rubble.frustumCulled = false
     rubble.receiveShadow = true
     const sparks = new InstancedMesh(geometries[0], materials[2], 2); sparks.frustumCulled = false
     const smoke = new InstancedMesh(geometries[0], materials[3], 2); smoke.frustumCulled = false
-    const debris = new InstancedMesh(geometries[2], materials[4], 2); debris.frustumCulled = false; debris.receiveShadow = true
+    const debris = new InstancedMesh(geometries[1], materials[4], 2); debris.frustumCulled = false; debris.receiveShadow = true
     sparks.setColorAt(0, new Color(0xff8c35)); sparks.setColorAt(1, new Color(0xffffad))
     smoke.setColorAt(0, new Color(0xd7baaa)); smoke.setColorAt(1, new Color(0x84788a))
     debris.setColorAt(0, new Color(0xb48c69)); debris.setColorAt(1, new Color(0x5f5660))
@@ -138,8 +138,15 @@ export class Engine {
             let onCancel: (() => void) | undefined
             const previous: (() => void) | undefined = this.prewarmCancel
             const cancellation = new Promise<void>(resolve => {
-              timer = globalThis.setTimeout(resolve, PREWARM_TIMEOUT_MS)
-              onCancel = () => { previous?.(); globalThis.clearTimeout(timer); resolve() }
+              timer = globalThis.setTimeout(() => {
+                cancelled = true
+                resolve()
+              }, PREWARM_TIMEOUT_MS)
+              onCancel = () => {
+                cancelled = true
+                globalThis.clearTimeout(timer)
+                resolve()
+              }
               this.prewarmCancel = onCancel
             })
             await Promise.race([compile, cancellation])
@@ -149,7 +156,7 @@ export class Engine {
           else renderer.compile(batch, camera, scene)
         } catch (error) {
           if (this.disposed || this.contextLost || cancelled) break
-          try { renderer.compile(batch, camera, scene) } catch { /* allow lazy compilation */ }
+          try { renderer.compile(batch, camera) } catch { /* allow lazy compilation */ }
           if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
         }
       }
@@ -184,11 +191,21 @@ export class Engine {
 
   private effectivePixelRatio(): number {
     const cap = this.adaptiveMaxPixelRatio !== undefined
-      ? Math.min(QUALITY_CONFIG[this.tier].maxPixelRatio, this.adaptiveMaxPixelRatio)
-      : QUALITY_CONFIG[this.tier].maxPixelRatio
+      ? Math.min(this.basePixelRatio(), this.adaptiveMaxPixelRatio)
+      : this.basePixelRatio()
     // DPR alone does not bound the color, depth and MSAA buffers on large displays.
     const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
-    return Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+    return Math.min(cap, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+  }
+
+  private basePixelRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, QUALITY_CONFIG[this.tier].maxPixelRatio)
+  }
+
+  private adaptiveFloor(): number {
+    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
+    const lowBudget = Math.sqrt(QUALITY_CONFIG.low.maxPixels / area)
+    return Math.max(.5, Math.min(this.basePixelRatio(), lowBudget))
   }
 
   private readonly resize = (): void => {
@@ -214,6 +231,8 @@ export class Engine {
     event.preventDefault()
     if (this.disposed || this.contextLost) return
     this.contextLost = true
+    this.lastResize = undefined
+    this.resize()
     this.prewarmCancel?.()
     this.renderer.setAnimationLoop(null)
     this.resetClock()
@@ -226,6 +245,7 @@ export class Engine {
   private readonly onContextRestored = (): void => {
     if (this.disposed) return
     this.contextLost = false
+    this.lastResize = undefined
     this.applyRendererConfig()
     this.applyQuality()
     this.resetClock()
@@ -246,8 +266,8 @@ export class Engine {
       this.recoveryMs += rawMs
       if (this.recoveryMs >= FRAME_RECOVERY_HOLD_MS) {
         this.recoveryMs = 0
-        const next = this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP
-        this.adaptiveMaxPixelRatio = next < QUALITY_CONFIG[this.tier].maxPixelRatio ? next : undefined
+        const next = Math.min(this.basePixelRatio(), this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP)
+        this.adaptiveMaxPixelRatio = next < this.basePixelRatio() ? next : undefined
         this.resize()
       }
     } else this.recoveryMs = 0
@@ -259,8 +279,7 @@ export class Engine {
     if (this.pressureMs < FRAME_PRESSURE_HOLD_MS) return
     this.pressureMs = 0
     const current = this.effectivePixelRatio()
-    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
-    const floor = Math.min(ADAPTIVE_DPR_FLOOR, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+    const floor = Math.max(ADAPTIVE_DPR_FLOOR * .5, this.adaptiveFloor())
     if (current <= floor) return
     this.adaptiveMaxPixelRatio = Math.max(
       floor,
