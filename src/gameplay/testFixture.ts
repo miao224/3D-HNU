@@ -63,7 +63,13 @@ export async function fixture(
     }),
     removeStaticBody: vi.fn((id: string) => { boxes.delete(id) }),
     spawnDebris: vi.fn<IPhysicsWorld['spawnDebris']>(), clearDebris: vi.fn(),
-    raycast: vi.fn<IPhysicsWorld['raycast']>((origin, direction, maxDist) => {
+    raycast: vi.fn<IPhysicsWorld['raycast']>(cast),
+    raycastWithFilter: vi.fn<NonNullable<IPhysicsWorld['raycastWithFilter']>>((origin, direction, maxDist, excluded): RaycastHit | null => {
+      const hit: RaycastHit | null = physics.raycast(origin, direction, maxDist)
+      return hit?.tag && excluded?.includes(hit.tag) ? cast(origin, direction, maxDist, excluded) : hit
+    }),
+  } satisfies IPhysicsWorld
+  function cast(origin: Vec3, direction: Vec3, maxDist: number, excluded?: string[]): RaycastHit | null {
       const ray = new Ray(new Vector3(...origin), new Vector3(...direction))
       let hit: RaycastHit | null = null
       if (direction[1] < 0 && origin[1] >= 0) {
@@ -71,15 +77,16 @@ export async function fixture(
         if (distance <= maxDist) hit = { point: ray.at(distance, new Vector3()).toArray(), distance, normal: [0, 1, 0] }
       }
       for (const [entityId, box] of [...scenery, ...boxes]) {
+        const tag = entityId.startsWith('props/round/') ? 'round-prop' : undefined
+        if (tag && excluded?.includes(tag)) continue
         const point = ray.intersectBox(box, new Vector3())
         if (!point) continue
         const distance = ray.origin.distanceTo(point)
         if (distance > maxDist || (hit && distance >= hit.distance)) continue
-        hit = { point: point.toArray(), distance, entityId, normal: [0, 0, 1] }
+        hit = { point: point.toArray(), distance, entityId, tag, normal: [0, 0, 1] }
       }
       return hit
-    }),
-  } satisfies IPhysicsWorld
+  }
   let mode: CameraMode = 'third-person'
   const sound = {
     unlock: vi.fn(), setMuted: vi.fn(), setVolume: vi.fn(), play: vi.fn(), playCue: vi.fn(),

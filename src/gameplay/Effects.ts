@@ -167,12 +167,13 @@ export class Effects {
     })
   }
 
-  shotgunMuzzle(position: Vec3, direction: Vec3): void {
+  shotgunMuzzle(position: Vec3, direction: Vec3, socket?: Object3D): void {
     const flash = new Mesh(this.sharedStar, ink(0xfff6b0, .98))
     flash.name = 'shotgun-muzzle-flash'
     flash.position.set(...position)
     flash.lookAt(new Vector3(...position).add(new Vector3(...direction)))
     this.animate(flash, .12, t => {
+      if (socket?.parent?.visible) socket.getWorldPosition(flash.position)
       flash.scale.setScalar((1 - t) * .17)
       flash.material.opacity = (1 - t) ** 2
     })

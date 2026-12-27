@@ -3,7 +3,7 @@ import { BgmSynthesizer, type BgmMode, type BgmZone } from './BgmSynthesizer'
 import type { IEventBus, Unsubscribe } from '../types/events'
 import type { ISoundEngine, SoundId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
-import type { SoundCue } from './cues'
+import type { SoundCue, SportsSound } from './cues'
 
 type Wave = OscillatorType | 'noise'
 type Layer = [
@@ -37,6 +37,27 @@ const effects = {
   'settlement-victory': [['triangle', 392, 784, .25, .14], ['sine', 988, 988, .58, .11, .16], ['sine', 1318, 1318, .82, .08, .28]],
   'mode-start': [['sine', 520, 1040, .2, .12], ['triangle', 780, 1560, .3, .08, .09]],
   'pickup-chime': [['sine', 760, 1220, .13, .1], ['triangle', 1520, 2120, .2, .07, .045]],
+  // A short leather snap over a falling body tone. The softer hollow rebound
+  // shares one noise buffer with the shoe scuff and the crowd washes.
+  'ball-kick': [
+    ['noise', 3800, 520, .095, .47, 0, .002], ['sine', 203, 52, .23, .39],
+    ['triangle', 327, 101, .13, .092, .009], ['noise', 950, 1720, .18, .18, .023],
+  ],
+  'ball-bounce': [
+    ['sine', 214, 86, .155, .29, 0, .002], ['noise', 1760, 410, .085, .31],
+    ['triangle', 476, 245, .094, .063, .012],
+  ],
+  'goal-celebration': [
+    ['sine', 1640, 1980, .16, .103], ['sine', 1860, 2210, .43, .12, .18, .028],
+    ['triangle', 1870, 2219, .39, .042, .19, .043], ['noise', 3850, 2580, .45, .112, .09],
+    ['noise', 350, 1250, .93, .48, .04, .23], ['noise', 1230, 630, .97, .39, .27, .16],
+    ['noise', 2320, 710, .93, .25, .48, .12],
+  ],
+  'basket-swish': [
+    ['noise', 5700, 1600, .21, .49, 0, .019], ['noise', 4100, 740, .27, .38, .052, .033],
+    ['noise', 2080, 3900, .084, .16, .105], ['triangle', 1180, 730, .065, .046, .073],
+    ['noise', 430, 1440, .87, .47, .13, .18], ['noise', 1870, 600, .91, .32, .34, .13],
+  ],
 } satisfies Partial<Record<SoundCue, Layer[]>>
 
 const sounds: Record<SoundId, Layer[]> = {
@@ -95,7 +116,7 @@ const sounds: Record<SoundId, Layer[]> = {
 const recipes: Record<SoundId | SoundCue, Layer[]> = { ...sounds, ...effects }
 const MAX_LAYERS = 48
 
-export class SoundEngine implements ISoundEngine {
+export class SoundEngine implements ISoundEngine, SportsSound {
   private context?: AudioContext
   private master?: GainNode
   private compressor?: DynamicsCompressorNode
@@ -222,6 +243,12 @@ export class SoundEngine implements ISoundEngine {
     this.playCue('mode-start', at)
   }
   playPickupChime(_kind: string, at?: Vec3): void { this.playCue('pickup-chime', at) }
+  playBallKick(at?: Vec3): void { this.playCue('ball-kick', at) }
+  playBallBounce(intensity: number, at?: Vec3): void {
+    if (Number.isFinite(intensity) && intensity > 0) this.play('ball-bounce', at, Math.min(1, intensity))
+  }
+  playGoalCelebration(at?: Vec3): void { this.playCue('goal-celebration', at) }
+  playBasketSwish(at?: Vec3): void { this.playCue('basket-swish', at) }
 
   update(dt = 0): void { this.bgm.update(dt) }
 
@@ -235,7 +262,7 @@ export class SoundEngine implements ISoundEngine {
     this.play(cue, at)
   }
 
-  play(id: SoundId | SoundCue, at?: Vec3): void {
+  play(id: SoundId | SoundCue, at?: Vec3, intensity = 1): void {
     const ctx = this.context
     const master = this.master
     if (!ctx || !master || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume) return
@@ -247,7 +274,7 @@ export class SoundEngine implements ISoundEngine {
       const out = at && typeof ctx.createPanner === 'function' ? this.panner(ctx, master, at) : master
       const now = ctx.currentTime
       const pitch = step ? .93 + Math.random() * .14 : 1
-      const gainVariation = step ? .91 + Math.random() * .18 : 1
+      const gainVariation = step ? .91 + Math.random() * .18 : intensity
       let remaining = layers.length
       for (const [wave, from, to, duration, level, delay = 0, attack = .005] of layers) {
         const start = now + delay

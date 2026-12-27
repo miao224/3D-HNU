@@ -15,6 +15,7 @@ const sounds: SoundId[] = [
 const cues: SoundCue[] = [
   'ui-click', 'c4-place', 'c4-beep', 'rpg-fire', 'grenade-throw', 'prop-morph', 'whistle',
   'tag-hit', 'tag-miss', 'round-win', 'restore',
+  'ball-kick', 'ball-bounce', 'goal-celebration', 'basket-swish',
 ]
 
 const parameter = () => ({
@@ -299,6 +300,13 @@ describe('Procedural sound engine', () => {
     sound.playSettlementFanfare(true)
     sound.playModeStart('hide-and-seek')
     sound.playPickupChime('speed-boost')
+    const sportsStart = sources.length
+    sound.playBallKick([1, 2, 3])
+    sound.playBallBounce(.25, [1, 2, 3])
+    sound.playBallBounce(0, [1, 2, 3])
+    sound.playGoalCelebration([1, 2, 3])
+    sound.playBasketSwish([1, 2, 3])
+    expect(sources.length).toBeGreaterThan(sportsStart)
     expect(sources.length).toBeGreaterThan(0)
     sound.setBgmZone('quiet-dongfanghong')
     expect(context.createGain.mock.results[1].value.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 12)

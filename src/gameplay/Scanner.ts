@@ -1,4 +1,4 @@
-import { Box3, Mesh, Raycaster, Vector3 } from 'three'
+import { Box3, Mesh, Raycaster, Vector3, type Object3D } from 'three'
 import type { AvatarPoseState } from '../types/avatar'
 import type { GameplayContext } from '../types/gameplay'
 import type { PropCatalogItem, Vec3 } from '../types/world'
@@ -35,7 +35,7 @@ export function cameraRay({ camera }: GameplayContext, pose: AvatarPoseState): A
 export function scan(
   ctx: GameplayContext, vfx: Effects, aim: Aim, bots: SoloPropBots | undefined,
   candidates: Map<string, AvatarPoseState | undefined>, catalog: PropCatalogItem[],
-  decorations: Placement[] = [],
+  decorations: Placement[] = [], muzzlePoint?: Object3D,
 ): string | undefined {
   playCue(ctx.sound, 'shotgun-blast', aim.origin)
   playCue(ctx.sound, 'shotgun-pump', aim.origin)
@@ -114,13 +114,17 @@ export function scan(
       vfx.shotgunImpact(hitPoint, !canMarkSurfaceAt(hitPoint), !!pelletTarget)
     }
   }
-  // Aim remains authoritative at eye level. Offset only the visible muzzle
-  // so first-person players see all nine streaks converge on the reticle.
-  const right = new Vector3(-direction.z, 0, direction.x).normalize()
-  const up = right.clone().cross(direction)
-  const muzzle = origin.clone().addScaledVector(direction, .78).addScaledVector(right, .26).addScaledVector(up, -.19)
-  vfx.pelletTracers(muzzle.toArray(), ends)
-  vfx.shotgunMuzzle(muzzle.toArray(), direction.toArray())
+  // An off-screen/streaming avatar can still have a valid shot.
+  const muzzle = new Vector3()
+  if (muzzlePoint) muzzlePoint.getWorldPosition(muzzle)
+  else {
+    const right = new Vector3(-direction.z, 0, direction.x).normalize()
+    const up = right.clone().cross(direction)
+    muzzle.copy(origin).addScaledVector(direction, .78).addScaledVector(right, .26).addScaledVector(up, -.19)
+  }
+  const start = muzzle.toArray()
+  vfx.pelletTracers(start, ends)
+  vfx.shotgunMuzzle(start, direction.toArray(), muzzlePoint)
   if (firstImpact) playCue(ctx.sound, nearest ? 'pellet-impact-hider' : 'pellet-impact', firstImpact)
   return nearest
 }

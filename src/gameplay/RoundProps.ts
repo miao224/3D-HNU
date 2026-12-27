@@ -1,27 +1,60 @@
 import { Group, type Scene } from 'three'
-import type { Vec3 } from '../types/world'
+import type { IPhysicsWorld } from '../types/physics'
+import type { SolidBox, Vec3 } from '../types/world'
 import { disposeTree } from './geometry'
 import type { PropLayout } from './PropLayout'
 import { propModel } from './PropModels'
 
-/** One shared visual per catalog item. A round owns its instances and its
- * scanner volumes, never any of the permanent campus nodes or static bodies. */
+type PropPhysics = Pick<IPhysicsWorld, 'registerStaticBox' | 'registerStaticOrientedBox' | 'removeStaticBody'> & {
+  addStaticBoxes?(boxes: SolidBox[]): void
+  removeStatic?(id: string): void
+}
+type Room = { copies: Group[]; boxes: SolidBox[] }
+
+/** The catalog dimensions are post-scale, with a foot pivot. Keep one exact
+ * oriented box per placement, including on upper floors, never a whole row. */
 export class RoundProps {
   private readonly root = new Group()
   private readonly templates = new Group()
-  private readonly indoor = new Map<string, Group[]>()
+  private readonly indoor = new Map<string, Room>()
+  private readonly outdoor: SolidBox[] = []
   private readonly shapes = new Map<string, { template: Group; instances: Group[] }>()
 
-  constructor(private readonly scene: Scene, private readonly isActive?: (id: string) => boolean) {
+  constructor(
+    private readonly scene: Scene,
+    private readonly isActive?: (id: string) => boolean,
+    private readonly physics?: PropPhysics,
+  ) {
     this.root.name = 'hunt-decorations'
   }
 
+  private register(boxes: SolidBox[]): void {
+    const p = this.physics
+    if (!p || !boxes.length) return
+    if (p.addStaticBoxes && p.removeStatic) return p.addStaticBoxes(boxes)
+    for (const { id, position, halfExtents, rotationY = 0, tag } of boxes) {
+      if (p.registerStaticOrientedBox) p.registerStaticOrientedBox(id, position, halfExtents, rotationY, tag)
+      else {
+        const [w, h, d] = halfExtents
+        const c = Math.abs(Math.cos(rotationY)), s = Math.abs(Math.sin(rotationY))
+        p.registerStaticBox(id, position, [c * w + s * d, h, s * w + c * d], tag)
+      }
+    }
+  }
+
+  private unregister(boxes: SolidBox[]): void {
+    const p = this.physics
+    if (!p) return
+    for (const { id } of boxes) {
+      if (p.addStaticBoxes && p.removeStatic) p.removeStatic(id)
+      else p.removeStaticBody(id)
+    }
+  }
+
   show(layout: PropLayout): void {
-    this.root.clear()
-    this.indoor.clear()
+    this.clear()
     this.root.userData.layoutSeed = layout.seed
-    for (const shape of this.shapes.values()) shape.instances.length = 0
-    for (const { item, position, yaw, zone, radius, indoor } of layout.decorations) {
+    for (const [index, { item, position, yaw, zone, radius, indoor }] of layout.decorations.entries()) {
       let shape = this.shapes.get(item.id)
       if (!shape) {
         const instances: Group[] = []
@@ -38,14 +71,25 @@ export class RoundProps {
       instance.userData = { propId: item.id, zone, radius }
       instance.position.set(...position)
       instance.rotation.y = yaw
+      const [w, h, d] = item.colliderSize
+      const box: SolidBox = {
+        id: `props/round/${layout.seed}/${zone}/${index}/${item.id}`, tag: 'round-prop',
+        position: [position[0], position[1] + h / 2, position[2]],
+        halfExtents: [w / 2, h / 2, d / 2], rotationY: yaw,
+      }
       if (indoor && this.isActive) {
-        const copies = this.indoor.get(zone) ?? []
-        copies.push(instance)
-        this.indoor.set(zone, copies)
-      } else this.root.add(instance)
+        let room = this.indoor.get(zone)
+        if (!room) this.indoor.set(zone, room = { copies: [], boxes: [] })
+        room.copies.push(instance)
+        room.boxes.push(box)
+      } else {
+        this.root.add(instance)
+        this.outdoor.push(box)
+      }
       shape.instances.push(instance)
       attachCopy(instance, shape.template)
     }
+    this.register(this.outdoor)
     this.update()
     if (!this.root.parent) this.scene.add(this.root)
   }
@@ -60,22 +104,36 @@ export class RoundProps {
       }
     }
     if (!this.isActive) return
-    for (const [zone, copies] of this.indoor) {
+    for (const [zone, { copies, boxes }] of this.indoor) {
       const active = this.isActive(zone)
       if (active === (copies[0].parent === this.root)) continue
-      if (active) this.root.add(...copies)
-      else this.root.remove(...copies)
+      if (active) {
+        this.root.add(...copies)
+        this.register(boxes)
+      } else {
+        this.root.remove(...copies)
+        this.unregister(boxes)
+      }
     }
   }
 
-  dispose(): void {
+  /** Remove before surveying a new layout, or old desks can become support
+   * surfaces in the next seed's ground rays. Retain the shared models. */
+  clear(): void {
+    this.unregister(this.outdoor)
+    this.outdoor.length = 0
+    for (const { copies, boxes } of this.indoor.values()) {
+      if (copies[0].parent === this.root) this.unregister(boxes)
+    }
     this.root.removeFromParent()
     this.root.clear()
     this.indoor.clear()
-    for (const { instances, template } of this.shapes.values()) {
-      instances.length = 0
-      disposeTree(template)
-    }
+    for (const { instances } of this.shapes.values()) instances.length = 0
+  }
+
+  dispose(): void {
+    this.clear()
+    for (const { template } of this.shapes.values()) disposeTree(template)
     this.shapes.clear()
   }
 }

@@ -1,9 +1,53 @@
-import { Scene } from 'three'
-import { describe, expect, it } from 'vitest'
+import { CanvasTexture, Scene, Sprite, SpriteMaterial, Vector3 } from 'three'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_HIDE_SEEK_ARENAS, isInsideArena } from './ArenaBoundary'
 import { canMarkSurfaceAt } from './BlastRules'
 import { PowerUps } from './PowerUps'
 import { TeleportCooldown } from './TeleportCooldown'
+import { PickupDisplay, PICKUP_LABELS } from './PickupDisplay'
+import type { PowerUpKind } from '../types/powerups'
+import type { Vec3 } from '../types/world'
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('pools all eight Chinese nameplates and disposes each shared texture once', () => {
+  const pen = { scale: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn(), stroke: vi.fn(), fillText: vi.fn() }
+  const createElement = vi.fn(() => ({ width: 0, height: 0, getContext: () => pen }))
+  vi.stubGlobal('document', { createElement })
+  const textureDispose = vi.spyOn(CanvasTexture.prototype, 'dispose')
+  const materialDispose = vi.spyOn(SpriteMaterial.prototype, 'dispose')
+  const scene = new Scene(), display = new PickupDisplay(scene)
+  const slots = (Object.keys(PICKUP_LABELS) as PowerUpKind[]).map((kind, i) => ({
+    id: String(i), kind, active: true, position: [i, 0, 0] as Vec3, collectedAt: 0, respawnInSec: 0,
+  }))
+  const root = scene.getObjectByName('gameplay-powerups')!
+  const labels = () => root.children.filter((child): child is Sprite => child instanceof Sprite)
+  display.draw(slots, 0, new Vector3())
+  expect(labels()).toHaveLength(48)
+  expect(labels().filter(label => label.visible).map(label => label.userData.text)).toEqual([
+    '⚡ 疾风汽水', '👟 弹簧跑鞋', '🩹 校园急救包', '🛡️ 护盾汽水',
+    '🌀 传送充能器', '💨 彩烟掩护弹', '✨ 战术充能', '🔔 风铃轻响',
+  ])
+  expect(labels()[0].position.y).toBeCloseTo(1.15)
+  expect(new Set(labels().map(label => label.material)).size).toBe(8)
+  expect(createElement).toHaveBeenCalledTimes(8)
+  for (let i = 0; i < 50; i++) {
+    slots[0].active = false
+    display.draw(slots, i)
+    expect(labels()[0].visible).toBe(false)
+    slots[0].active = true
+    display.draw(slots, i)
+  }
+  expect(createElement).toHaveBeenCalledTimes(8)
+  display.draw(slots, 0, new Vector3(45, 1.15, 0))
+  expect(labels()[0].visible).toBe(false)
+  display.draw(slots, 0, new Vector3(40, 1.15, 0))
+  expect(labels()[0].visible).toBe(true)
+  display.dispose()
+  expect(textureDispose).toHaveBeenCalledTimes(8)
+  expect(materialDispose).toHaveBeenCalledTimes(8)
+  expect(scene.children).toHaveLength(0)
+})
 
 describe('balanced power-ups', () => {
   it('spawns deterministic protected-safe pickups inside a hide-and-seek arena', () => {

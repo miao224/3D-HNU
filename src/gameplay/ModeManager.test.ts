@@ -46,14 +46,19 @@ describe('Mode manager', () => {
       expect(f.game.getDebrisMeshes()).toHaveLength(rangeHall.shardCount)
       f.act({ type: 'reset-damage' })
       f.game.setMode('hide-and-seek')
-      expect(f.boxes.size).toBe(0)
+      const decorations = f.scene.getObjectByName('hunt-decorations')!
+      expect(f.boxes.size).toBe(decorations.children.length)
+      expect([...f.boxes.keys()].every(id => id.startsWith('props/round/'))).toBe(true)
       expect(f.game.getDebrisMeshes()).toHaveLength(0)
       expect(f.scene.getObjectByName('destructible-hall')).toBeUndefined()
       f.bus.emit('controls:interact')
       expect(f.controls.at(-1)).toBe(false)
       f.game.setMode('free-roam')
+      expect(f.boxes.size).toBe(0)
       expect(f.controls.at(-1)).toBe(true)
-      expect(f.scene.children).toHaveLength(2)
+      expect(f.scene.children.map(c => c.name)).toEqual(expect.arrayContaining([
+        'free-roam-campus-ambience', 'sports-ball-confetti', 'sports-balls',
+      ]))
       expect(f.game.getRole('local')).toBe('spectator')
       expect(f.game.getState().hideSeek.phase).toBe('lobby')
     }

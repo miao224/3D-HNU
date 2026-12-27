@@ -13,7 +13,16 @@ type Kind = 'edge' | 'parking' | 'curb' | 'vendor' | 'interior'
 type Lane = [kind: Kind, x1: number, z1: number, x2: number, z2: number, slots: number]
 interface Zone { id: string; quota: number; lanes: Lane[] }
 interface Slot { zone: string; kind: Kind; at: Vec3; yaw: number; room?: InteriorZoneSpec }
-type Physics = Pick<IPhysicsWorld, 'raycast'>
+type Physics = Pick<IPhysicsWorld, 'raycast' | 'raycastWithFilter'>
+const transient = ['round-prop', 'sports-ball']
+
+/** Survey permanent support only, even when reconstructing a seed in a
+ * running round. Ordinary movement and weapon rays still hit the props. */
+function survey(physics: Physics, at: Vec3, direction: Vec3, distance: number) {
+  return physics.raycastWithFilter
+    ? physics.raycastWithFilter(at, direction, distance, transient)
+    : physics.raycast(at, direction, distance)
+}
 
 export interface Placement {
   zone: string
@@ -190,7 +199,7 @@ export function supportedPosition(physics: Physics, at: Vec3, yaw: number, size:
   for (const u of [0, -.5, .5]) {
     for (const v of [0, -.5, .5]) {
       const dx = u * w * cos + v * d * sin, dz = -u * w * sin + v * d * cos
-      const hit = physics.raycast([x + dx, y + height, z + dz], [0, -1, 0], height + 2.25)
+      const hit = survey(physics, [x + dx, y + height, z + dz], [0, -1, 0], height + 2.25)
       if (!hit || hit.normal[1] < .9 || Math.abs(hit.point[1] - y) > 2.25) return
       // Some paved forecourts are baked into the library and pavilion meshes.
       if (hit.entityId?.startsWith('campus/') && !/\/(S_(?!Water)|B_Library|B_Zibei)/.test(hit.entityId)) return
@@ -199,7 +208,7 @@ export function supportedPosition(physics: Physics, at: Vec3, yaw: number, size:
       if (Math.abs(hit.point[1] - ground) > .046) return
       if (u || v) {
         const span = Math.hypot(dx, dz)
-        if (physics.raycast([x, ground + h * .46, z], [dx / span, 0, dz / span], span + .15)) return
+        if (survey(physics, [x, ground + h * .46, z], [dx / span, 0, dz / span], span + .15)) return
       }
     }
   }
