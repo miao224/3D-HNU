@@ -24,6 +24,7 @@ const FRAME_PRESSURE_HOLD_MS = 5000
 const FRAME_RECOVERY_HOLD_MS = 10000
 const ADAPTIVE_DPR_STEP = 0.25
 const ADAPTIVE_DPR_FLOOR = 1.0
+const PREWARM_TIMEOUT_MS = 3000
 
 /** Owns the renderer, camera, resize observer and single render loop. Modules own their assets. */
 export class Engine {
@@ -45,6 +46,8 @@ export class Engine {
   private lastFrameError?: string
   private readonly frameSamples: number[] = []
   private frameBurstCount = 0
+  private prewarmCancel?: () => void
+  private lastResize?: { width: number; height: number; pixelRatio: number }
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -94,8 +97,11 @@ export class Engine {
   async prewarmScene(scene: Scene = this.scene, camera: PerspectiveCamera = this.camera): Promise<void> {
     if (this.disposed || this.contextLost) return
     const renderer = this.renderer as WebGLRenderer & {
-      compileAsync?: (scene: Scene, camera: PerspectiveCamera) => Promise<void>
+      compileAsync?: (scene: Scene | Group, camera: PerspectiveCamera, target?: Scene) => Promise<void>
     }
+    let cancelled = false
+    const cancel = () => { cancelled = true }
+    this.prewarmCancel = cancel
     // ExplosionVfx creates these bounded primitive/material variants lazily on
     // the first blast. Compile them separately against the same lights and
     // fog after the main scene is ready, without attaching them to the scene.
@@ -122,17 +128,33 @@ export class Engine {
     warm.add(basic, rubble, sparks, smoke, debris)
     try {
       for (const batch of [scene, warm]) {
-        if (this.disposed || this.contextLost) break
+        if (this.disposed || this.contextLost || cancelled) break
         try {
-          if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(batch, camera, scene)
+          if (typeof renderer.compileAsync === 'function') {
+            const compile = renderer.compileAsync(batch, camera, scene)
+            // compileAsync may never settle after context loss on Three 0.188.
+            // Keep the underlying promise observed while allowing teardown.
+            let timer: ReturnType<typeof globalThis.setTimeout> | undefined
+            let onCancel: (() => void) | undefined
+            const previous: (() => void) | undefined = this.prewarmCancel
+            const cancellation = new Promise<void>(resolve => {
+              timer = globalThis.setTimeout(resolve, PREWARM_TIMEOUT_MS)
+              onCancel = () => { previous?.(); globalThis.clearTimeout(timer); resolve() }
+              this.prewarmCancel = onCancel
+            })
+            await Promise.race([compile, cancellation])
+            if (timer !== undefined) globalThis.clearTimeout(timer)
+            if (this.prewarmCancel === onCancel) this.prewarmCancel = previous
+          }
           else renderer.compile(batch, camera, scene)
         } catch (error) {
-          if (this.disposed || this.contextLost) break
+          if (this.disposed || this.contextLost || cancelled) break
           try { renderer.compile(batch, camera, scene) } catch { /* allow lazy compilation */ }
           if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
         }
       }
     } finally {
+      if (this.prewarmCancel === cancel) this.prewarmCancel = undefined
       for (const mesh of [sparks, smoke, debris]) mesh.dispose()
       for (const geometry of geometries) geometry.dispose()
       for (const material of materials) material.dispose()
@@ -174,6 +196,9 @@ export class Engine {
     const width = Math.max(1, this.canvas.clientWidth)
     const height = Math.max(1, this.canvas.clientHeight)
     const pixelRatio = this.effectivePixelRatio()
+    const previous = this.lastResize
+    if (previous && previous.width === width && previous.height === height && Math.abs(previous.pixelRatio - pixelRatio) < 1e-6) return
+    this.lastResize = { width, height, pixelRatio }
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setDrawingBufferSize(width, height, pixelRatio)
@@ -189,6 +214,7 @@ export class Engine {
     event.preventDefault()
     if (this.disposed || this.contextLost) return
     this.contextLost = true
+    this.prewarmCancel?.()
     this.renderer.setAnimationLoop(null)
     this.resetClock()
     this.bus.emit('app:error', {
@@ -233,9 +259,11 @@ export class Engine {
     if (this.pressureMs < FRAME_PRESSURE_HOLD_MS) return
     this.pressureMs = 0
     const current = this.effectivePixelRatio()
-    if (current <= ADAPTIVE_DPR_FLOOR) return
+    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
+    const floor = Math.min(ADAPTIVE_DPR_FLOOR, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+    if (current <= floor) return
     this.adaptiveMaxPixelRatio = Math.max(
-      ADAPTIVE_DPR_FLOOR,
+      floor,
       Math.round((current - ADAPTIVE_DPR_STEP) * 100) / 100,
     )
     this.resize()
@@ -290,6 +318,8 @@ export class Engine {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.prewarmCancel?.()
+    this.prewarmCancel = undefined
     this.stop()
     this.observer.disconnect()
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)

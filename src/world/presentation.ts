@@ -13,6 +13,7 @@ interface Bin {
   bounds: Box3
   profiles: boolean
   distantCount: number
+  trimmed: boolean
   far: boolean
 }
 
@@ -67,35 +68,34 @@ const TRIM_RANGE = { low: 70, medium: 95, high: 120 }
 const TRIM_HYSTERESIS = 8
 
 function partition(source: InstancedMesh): Bin[] {
-  if (!/^B_Profiles_(box|tube\d+|taper\d+)$/.test(source.name) || !source.parent) return [bin(source)]
+  if (!/^B_Profiles_(?:box|tube.*|taper.*)$/i.test(source.name) || !source.parent) return [bin(source)]
   const matrix = new Matrix4(), center = new Vector3()
-  const groups = new Map<number, { large: number[]; small: number[] }>()
+  const groups = new Map<string, { large: number[]; small: number[] }>()
   source.geometry.computeBoundingBox()
-  const pivot = source.geometry.boundingBox!.getCenter(new Vector3())
-  const size = source.geometry.boundingBox!.getSize(new Vector3())
+  const geometryBox = source.geometry.boundingBox
+  if (!geometryBox) return [bin(source)]
+  const pivot = geometryBox.getCenter(new Vector3())
+  const size = geometryBox.getSize(new Vector3())
   const span = new Vector3()
-  // Smaller tube/taper batches share one draw. Put the long members first
-  // so a distance change only changes the instance count, never the buffers.
-  const dense = source.name === 'B_Profiles_box' || source.count >= 16_000
+  const triangles = Math.max(1, Math.round((source.geometry.index?.count ?? source.geometry.getAttribute('position')?.count ?? 0) / 3))
+  const dense = source.name.toLowerCase() === 'b_profiles_box' || source.count >= 16_000
+  const color = source.instanceColor
   for (let i = 0; i < source.count; i++) {
     source.getMatrixAt(i, matrix)
     matrix.premultiply(source.matrixWorld)
     span.setFromMatrixScale(matrix).multiply(size)
     center.copy(pivot).applyMatrix4(matrix)
-    const large = Math.max(span.x, span.y, span.z) > 4
-    // All long members of a dense source stay together in one uncut batch.
-    const key = dense && !large
-      ? Math.floor(center.x / CELL_METRES) * 65536 + Math.floor(center.z / CELL_METRES) : Infinity
+    const small = triangles <= 64 && Math.max(span.x, span.y, span.z) <= 4
+    const key = dense && !small ? 'large' : `${Math.floor(center.x / CELL_METRES)},${Math.floor(center.z / CELL_METRES)}`
     let group = groups.get(key)
     if (!group) groups.set(key, group = { large: [], small: [] })
-    if (large) group.large.push(i)
-    else group.small.push(i)
+    ;(small ? group.small : group.large).push(i)
   }
+  if (groups.size === 1 && ![...groups.values()][0].small.length) return [bin(source)]
   const batches: Bin[] = []
-  const color = source.instanceColor
   for (const { large, small } of groups.values()) {
-    if (groups.size === 1 && (!large.length || !small.length)) return [bin(source, large.length)]
     const count = large.length + small.length
+    if (!count) continue
     const mesh = new InstancedMesh(source.geometry, source.material, count)
     mesh.name = source.name
     mesh.matrix.copy(source.matrix)
@@ -103,17 +103,14 @@ function partition(source: InstancedMesh): Bin[] {
     mesh.castShadow = source.castShadow
     mesh.receiveShadow = source.receiveShadow
     if (color) {
-      // Preserve both normalized glTF RGBA bytes and ordinary float RGB.
       const values = new (color.array.constructor as any)(count * color.itemSize) as typeof color.array
       mesh.instanceColor = new InstancedBufferAttribute(values, color.itemSize, color.normalized)
     }
     const target = mesh.instanceMatrix.array
-    for (let i = 0; i < count; i++) {
-      const id = i < large.length ? large[i] : small[i - large.length]
-      for (let k = 0; k < 16; k++) target[i * 16 + k] = source.instanceMatrix.array[id * 16 + k]
-      if (color) for (let k = 0; k < color.itemSize; k++) {
-        mesh.instanceColor!.array[i * color.itemSize + k] = color.array[id * color.itemSize + k]
-      }
+    for (let j = 0; j < count; j++) {
+      const id = j < large.length ? large[j] : small[j - large.length]
+      for (let k = 0; k < 16; k++) target[j * 16 + k] = source.instanceMatrix.array[id * 16 + k]
+      if (color) for (let k = 0; k < color.itemSize; k++) mesh.instanceColor!.array[j * color.itemSize + k] = color.array[id * color.itemSize + k]
     }
     source.parent.add(mesh)
     mesh.updateMatrixWorld(true)
@@ -121,14 +118,11 @@ function partition(source: InstancedMesh): Bin[] {
   }
   source.removeFromParent()
   source.dispose()
-  // A detached glTF node can outlive its replacement. Three releases GPU
-  // buffers on dispose but leaves the CPU arrays on the original object.
   source.count = 0
   source.instanceMatrix = new InstancedBufferAttribute(new Float32Array(0), 16)
   source.instanceColor = null
   return batches
 }
-
 function bin(mesh: InstancedMesh, distantCount = mesh.count): Bin {
   // Three tests this local sphere independently for each view and shadow
   // frustum. Fog uses the tighter world AABB, including the full trim extent.
@@ -136,7 +130,7 @@ function bin(mesh: InstancedMesh, distantCount = mesh.count): Bin {
   mesh.boundingSphere = mesh.boundingBox!.getBoundingSphere(new Sphere())
   mesh.frustumCulled = true
   return {
-    mesh, distantCount, bounds: mesh.boundingBox!.clone().applyMatrix4(mesh.matrixWorld),
+    mesh, distantCount, trimmed: false, bounds: mesh.boundingBox!.clone().applyMatrix4(mesh.matrixWorld),
     profiles: mesh.name.startsWith('B_Profiles_'), far: mesh.name.includes('_far_'),
   }
 }
@@ -299,12 +293,21 @@ export class CampusPresentation {
       mesh.visible = bounds.distanceToPoint(this.position) <= range
     }
     const profileRange = Math.min(trim, TRIM_RANGE[this.tier])
-    for (const { mesh, bounds, profiles, distantCount, far } of this.bins) {
+    for (const bin of this.bins) {
+      const { mesh, bounds, profiles, distantCount, far } = bin
       const distance = bounds.distanceToPoint(this.position)
       mesh.visible = distance <= (far ? architecture : effectiveFog * 1.05)
       if (profiles && distantCount < mesh.instanceMatrix.count && mesh.visible) {
-        const margin = mesh.count > distantCount ? TRIM_HYSTERESIS : 0
-        mesh.count = distance <= profileRange + margin ? mesh.instanceMatrix.count : distantCount
+        // Keep a small return hysteresis after a trim batch has been reduced.
+        // This prevents the whole cell from jumping at profileRange while it
+        // crosses the boundary in either direction.
+        const threshold = bin.trimmed ? profileRange + TRIM_HYSTERESIS : profileRange
+        if (distance <= threshold) {
+          mesh.count = mesh.instanceMatrix.count
+        } else {
+          mesh.count = distantCount
+          bin.trimmed = true
+        }
         mesh.visible = mesh.count > 0
       }
       mesh.castShadow = !profiles && !far && this.tier === 'high' && !mesh.name.startsWith('F_Shoots')
@@ -358,3 +361,4 @@ export function disposeTree(root: Object3D): void {
   root.removeFromParent()
   root.clear()
 }
+
