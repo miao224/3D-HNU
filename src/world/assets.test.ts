@@ -42,7 +42,7 @@ it('streams transformed roof faces into Rapier and releases them after landing',
   }
 })
 
-it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings, trees & interiors in Rapier', async () => {
+function serveCampus() {
   vi.stubGlobal('self', globalThis)
   const imageSizes: number[] = []
   vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
@@ -59,6 +59,90 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     const bytes = Uint8Array.from(readFileSync('public' + url.pathname))
     return new Response(bytes, { headers: { 'Content-Length': String(bytes.length) } })
   })
+  return imageSizes
+}
+
+it('matches the mechanical forecourt and climbs from the street through the portal and back', async () => {
+  serveCampus()
+  const bus = new EventBus(), scene = new Scene()
+  const physics = createPhysicsWorld(bus), loader = new CampusLoader(bus)
+  await physics.init()
+  const register = connectWorldPhysics(bus, physics)
+  const rescue = vi.fn()
+  bus.on('physics:void-rescue', rescue)
+  loader.init(scene)
+  try {
+    await loader.loadInitialChunks(() => {})
+    register(loader)
+    const core = scene.getObjectByName('Campus/core_plaza')!
+    const steps = core.getObjectByName('B_Profiles_stoneBox') as InstancedMesh
+    const transform = new Matrix4(), p = new Vector3(), size = new Vector3()
+    let probes = 0, maxError = 0, treads = 0
+    const check = (x: number, y: number, z: number) => {
+      const hit = physics.raycast([x, -3.5, z], [0, -1, 0], 2)
+      const floor = loader.getGroundHeightAt(x, z)
+      if (!hit || floor === null) throw Error('No support at ' + [x,y,z])
+      maxError = Math.max(maxError, Math.abs(hit.point[1]-y), Math.abs(floor-y))
+      probes++
+    }
+    // Probe in each rendered instance's rotated frame. The lower six
+    // stones run under the plaza, with the seventh partly exposed.
+    for (let i=0; i<steps.count; i++) {
+      steps.getMatrixAt(i, transform)
+      transform.premultiply(steps.matrixWorld)
+      size.setFromMatrixScale(transform)
+      p.setFromMatrixPosition(transform)
+      if (Math.abs(p.z-146.74) > .1 || Math.abs(p.x-300) > 2.3 ||
+        Math.abs(size.x-11.58) > .01 || Math.abs(size.y-.779) > .002) continue
+      treads++
+      for (let u=-5.46; u<5.46; u+=.08) for (let v=-.13; v<.16; v+=.04) {
+        p.set(u/size.x, .5, v/size.z).applyMatrix4(transform)
+        const plaza = -4.857 - .01774*(p.x-292.25) - .0053*(p.z-141)
+        check(p.x, Math.max(p.y,plaza), p.z)
+      }
+    }
+    expect(treads).toBe(13)
+    // Both terrace wings, the former trench, the sill and the street apron.
+    for (let z=141.3; z<152.2; z+=.1) {
+      for (let x=292.3; x<297.6; x+=.08) check(x,-4.857-.01774*(x-292.25)-.0053*(z-141),z)
+      for (let x=302.22; x<307.16; x+=.08) check(x,-3.7832,z)
+    }
+    for (let z=145.3; z<148.7; z+=.1) for (let x=307.16; x<309.6; x+=.08) check(x,-3.78,z)
+    expect(probes).toBeGreaterThan(28_000)
+    expect(maxError).toBeLessThan(.03)
+
+    // Start outside the raised apron. Starting on the sill misses the
+    // district wall that previously crossed all lanes at x=301.4.
+    for (const z of [142.3,146,147,148,151.4]) {
+      const end = Math.abs(z-147) < 1.5 ? 309.65 : 305.9
+      const start = 289.95
+      let feet: Vec3 = [start, loader.getGroundHeightAt(start,z)!+.03, z]
+      physics.teleportPlayer(feet)
+      for (const target of [end,start]) {
+        const direction = Math.sign(target-feet[0])
+        for (let i=0; i<260 && direction*(target-feet[0])>.08; i++) {
+          const state = physics.stepPlayer({ forward:direction, right:1.8*(z-feet[2]),
+            yaw:-Math.PI/2, sprint:false, jump:false }, 1/60)
+          expect(state.grounded).toBe(true)
+          expect(Math.abs(state.position[1]-feet[1])).toBeLessThan(.17)
+          feet = state.position
+          expect(feet[1]).toBeGreaterThanOrEqual(loader.getGroundHeightAt(feet[0],feet[2])!-.03)
+          physics.step(1/60)
+          loader.setPlayerPositionForStreaming(feet)
+          loader.update(0)
+        }
+        expect(Math.hypot(target-feet[0], z-feet[2])).toBeLessThan(.12)
+      }
+    }
+    expect(rescue).not.toHaveBeenCalled()
+  } finally {
+    loader.dispose()
+    physics.dispose()
+  }
+}, 30000)
+
+it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings, trees & interiors in Rapier', async () => {
+  const imageSizes = serveCampus()
 
   // Verify minimap.webp exists and meets <= 250 KB budget
   const minimapBytes = statSync('public/assets/campus/minimap.webp').size

@@ -71,14 +71,19 @@ export class Barriers {
     root.traverse(mesh => {
       if (!(mesh instanceof InstancedMesh) || !/^B_Profiles_(tube|taper)/.test(mesh.name)) return
       mesh.geometry.computeBoundingBox()
-      for (let i = 0; i < mesh.count; i++) {
+      // Distance culling changes mesh.count while other chunks stream.
+      // Physics needs the full batch, even when a post is out of view.
+      for (let i = 0; i < mesh.instanceMatrix.count; i++) {
         mesh.getMatrixAt(i, transform)
         box.copy(mesh.geometry.boundingBox!).applyMatrix4(transform.premultiply(mesh.matrixWorld))
         box.getSize(size)
         if (size.x > .34 || size.z > .34 || size.y <= .38 || size.y > 6 || size.x < .04 || size.z < .04) continue
         const { x, y, z } = box.getCenter(center)
         if (surveyed.has(location(x, z))) continue
-        const floor = ground.sample(x, z)
+        // The north flight beside Mechanical has balusters anchored below
+        // the new stone cap. Sample the buried feet on their original slab.
+        const northFlight = x > 290 && x < 291.2 && z > 113.7 && z < 122.2
+        const floor = ground.sample(x, z, northFlight ? box.min.y + .2 : Infinity)
         if (!floor || Math.abs(floor.height - box.min.y) > .2) continue
         const key = [chunk, 'post', x, z, y].join('/')
         if (this.seen.has(key)) continue

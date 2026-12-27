@@ -29,6 +29,8 @@ Invoke-Python 'streams.py'
 if ($LASTEXITCODE) { throw 'Meshopt packaging failed' }
 & node (Join-Path $PSScriptRoot 'streets.mjs')
 if ($LASTEXITCODE) { throw 'Street surface packaging failed' }
+& node (Join-Path $PSScriptRoot 'forecourts.mjs')
+if ($LASTEXITCODE) { throw 'Forecourt stitching failed' }
 if (-not $SkipManifest) {
   & node (Join-Path $PSScriptRoot 'manifest.mjs') --write
   if ($LASTEXITCODE) { throw 'Manifest verification failed' }
