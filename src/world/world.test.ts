@@ -152,9 +152,11 @@ describe('R2 profile boundary cases', () => {
     const batch = fixture.root.children[0] as InstancedMesh
     presentation.setQuality('low'); presentation.follow([400, 0, 0]); presentation.update(0)
     expect(batch.visible).toBe(false)
-    presentation.follow([100, 0, 0]); presentation.update(0)
+    expect((presentation as unknown as { bins: Array<{ trimmed: boolean }> }).bins[0].trimmed).toBe(true)
+    presentation.follow([75, 0, 0]); presentation.update(0)
     expect(batch.count).toBe(0)
     expect(batch.visible).toBe(false)
+    expect((presentation as unknown as { bins: Array<{ trimmed: boolean }> }).bins[0].trimmed).toBe(true)
     presentation.dispose(); disposeTree(fixture.root)
   })
 })

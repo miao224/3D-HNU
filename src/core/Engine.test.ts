@@ -460,9 +460,12 @@ describe('Engine WebGL context recovery & stability', () => {
       rendererState.loop!(t)
     }
     expect(dprs.at(-1)).toBe(1.5)
+    const adaptiveBeforeRestore = (engine as unknown as { adaptiveMaxPixelRatio?: number }).adaptiveMaxPixelRatio
+    expect(adaptiveBeforeRestore).toBe(1.5)
     canvas.dispatch('webglcontextlost', { preventDefault() {} })
     canvas.dispatch('webglcontextrestored')
     expect(dprs.at(-1)).toBe(1.5)
+    expect((engine as unknown as { adaptiveMaxPixelRatio?: number }).adaptiveMaxPixelRatio).toBe(adaptiveBeforeRestore)
 
     // More sustained pressure bottoms out at 1, then fast frames restore detail.
     for (let i = 0; i < 156; i++) {
