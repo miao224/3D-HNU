@@ -1,5 +1,165 @@
 # 3D-HNU · Integration guide
 
+## V5 · Wave 7.0 shared contracts and ownership
+
+This section governs V5. It supersedes the older worktree splits below. Keep
+the existing Three.js, TypeScript and Vite factories and the synchronous local
+event bus. The source models and videos remain read-only. Preserve the
+MITNC-1.0 terms, credits and DigitalHNU provenance.
+
+| Sole writer | Complete path prefixes, including new files and tests | Responsibility |
+| --- | --- | --- |
+| `wt-v5-world-clean-colliders` | `scripts/blender/**`, `public/assets/**`, `src/world/**` | All campus and interior visuals, export, ground, placement, fixture descriptors, active rooms, sky, light-space shadow alignment and culling. |
+| `wt-v5-engine-flicker-sensitivity` | `src/core/**`, `src/physics/**`, `src/controls/**`, `src/avatar/**` | Renderer and camera, frame scheduling, physics registration and movement, input and persisted settings, avatar attachment points. |
+| `wt-v5-shotgun-balls-pickups` | `src/gameplay/**`, `src/audio/**` | Seeker weapon and effects, round props and their solids, ball simulation, goals, pickup labels, prompts, scoring and sound cues. |
+| `wt-v5-ui-settings-sports` | `src/ui/**`, `src/styles/**`, `src/network/**` | Settings slider, sports prompts, touch controls, scores, celebrations and transport compatibility. |
+
+Check relative paths case-insensitively with a trailing slash on each directory
+prefix. On `7f13d7a`, a scan of all 256 NUL-delimited `git ls-files -z` entries
+assigned 96, 42, 50 and 44 tracked files respectively. All six pairwise
+intersections were empty. The coordinator retains the other 24 files and
+all unmatched paths, including `src/types/**`, `src/main.ts`, `tests/**`,
+root files, docs, CI and build configuration. The entire interior pipeline,
+including `InteriorShell.ts`, `InteriorMeshes.ts` and `InteriorStreamer.ts`,
+belongs to world. Gameplay owns `HideAndSeekMode.ts` and `PropLayout.ts`.
+
+### Integration boundaries
+
+- The settings slider emits `ui:settings` with optional `lookSensitivity`.
+  Core owns `3dhnu_look_sensitivity_v1` in localStorage. Treat missing, blank
+  or non-finite values as 1, clamp to 0.2–3.0 and round to the nearest 0.05.
+  Catch storage errors. Publish `controls:sensitivity` with `{ value }` after
+  controls initialize and on change, then publish `ui:settings-changed` with
+  the applied settings. Multiply mouse and touch deltas exactly once before
+  emitting `controls:look`. Preserve absolute poses, zoom and scripted turns.
+- Gameplay handles nearby sports in free roam. Use local `sports:interact`
+  for F and the dedicated touch button. Gameplay routes `controls:primary`
+  once for a click. Keep SOS, revive, chat, menus and mode actions intact.
+  Publish `sports:hud` on changes with optional `prompt`, `sport`, `score`
+  and `holdingBall`. Send null on exit, teardown or lost eligibility. Publish
+  `sports:score` once per accepted crossing with `{ sport, label, score }`.
+  Sport is `football` or `basketball`. UI owns presentation. Scores and ball
+  state are local in this freeze. These events never cross a transport.
+- World retains the surveyed goal, backboard, rim and court transforms.
+  Gameplay reads outdoor support records through `getExtraSolidColliders()`
+  and the indoor court through the `south_gym` zone. Use metres and Three.js
+  yaw in radians. Gameplay owns dynamic spheres and ball contacts. Share
+  room lifetime and keep competitive combat and ghost state independent.
+- Send fixture records through the existing `SolidBox` snapshot and
+  `world:solid-added` / `world:collider-removed` stream. Use stable
+  `campus/<chunk>/box/<source>/<part>` and
+  `campus/<chunk>/cylinder/<source>/<part>` IDs. Engine maps the cylinder
+  segment to a vertical Rapier cylinder with half extents `[r, h/2, r]`.
+  Other IDs keep their existing geometry. Preserve tags and per-collider hit
+  identity. Share one fixed body per chunk. Handle late loads and duplicate
+  snapshots idempotently. Remove and restore only the matching trunk with
+  tree visibility. Keep round props in a separate removable group and clear
+  them on layout or mode change. Preserve gaps, doorways and the open goals.
+- Avatar supplies a right-hand socket through `root.userData.rightHandSocket`
+  on local and visible remote roots. Gameplay owns attached models and
+  releases them on root replacement. Use existing visibility and role state.
+  Only active Seekers in Hide-and-Seek may show the weapon. The first-person
+  model follows the camera and the third-person copy follows the socket.
+  Keep pellet validation and the local or replicated shot effects independent
+  of camera motion. Cache one label texture per power-up kind and reuse the
+  pickup slots across respawns.
+- Retain all red, revolutionary and national-heritage restrictions and
+  Chairman Mao statue dignity, the 55 m Dongfanghong BGM silence, the
+  unskippable first-visit 15 s `SolemnNoticeModal`, lobby-only nicknames,
+  ghost isolation and the multiplayer prohibition on manual restore.
+  Keep V4 routes, room events, rescue, streaming, map and close-up detail.
+  Exercise continuous entry, turning and explosions. Check frame percentiles
+  and counts over 33 and 50 ms, solid contacts, clear aisles, and the 0.04 m
+  maximum support error. Run `npm run typecheck`, `npm test` and
+  `npm run build` before integration.
+
+<details>
+<summary>Tracked file inventory at 7f13d7a, grouped by directory</summary>
+
+**wt-v5-world-clean-colliders**
+
+- `public/assets/campus/` (10) contains `chunk_core_plaza.glb`,
+  `chunk_core_plaza_collider.glb`, `chunk_peach_lake_east.glb`,
+  `chunk_peach_lake_east_collider.glb`, `chunk_south_engineering.glb`,
+  `chunk_south_engineering_collider.glb`, `chunk_yuelu_academy.glb`,
+  `chunk_yuelu_academy_collider.glb`, `manifest.json`, `minimap.webp`.
+- `public/assets/credits/` (3) contains `LICENSE`, `NOTICE.md`, `README.md`.
+- `public/assets/props/` (8) contains `prop_bench.glb`, `prop_bike.glb`,
+  `prop_planter.glb`, `prop_stall.glb`, `tree_camphor.glb`, `tree_courtyard.glb`,
+  `tree_ginkgo.glb`, `tree_willow.glb`.
+- `scripts/blender/` (24) contains `README.md`, `VERIFICATION.md`, `architecture.py`,
+  `campus_ground.py`, `campus_visual.py`, `check_browser.mjs`, `digitalhnu.py`,
+  `extract_digitalhnu.py`, `fit-rooms.mjs`, `geometry_ops.py`, `inspect.mjs`,
+  `manifest.mjs`, `pack.mjs`, `planting.py`, `preview.html`, `render_minimap.py`,
+  `routes.py`, `run_extract.ps1`, `staging.py`, `streams.py`, `surfaces.py`,
+  `vegetation.py`, `walls.py`, `webmesh.py`.
+- `scripts/blender/evidence/` (8) contains `dongfanghong_square_sunset_medium.jpg`,
+  `grand_auditorium.jpg`, `name_stone.jpg`, `portrait.jpg`, `props.jpg`,
+  `red_hall_night_medium.jpg`, `school_arch_morning_high_0.14.jpg`, `yuelu_gate.jpg`.
+- `scripts/blender/survey/` (10) contains `bridgePlanks.json`, `bridgePosts.json`,
+  `entrances.json`, `facilities.json`, `landmarks.json`, `portals.json`,
+  `shore-trees.json`, `sports.json`, `viewpoints.json`, `wire.json`.
+- `src/world/` (33) contains `AnimeAtmosphere.ts`, `CampusFacilities.ts`,
+  `CampusGround.ts`, `CampusLoader.ts`, `FenceMeshes.ts`, `InstancedTrees.ts`,
+  `InteriorAnchors.ts`, `InteriorAtlas.ts`, `InteriorCatalog.ts`,
+  `InteriorClearance.ts`, `InteriorColliders.ts`, `InteriorFurnishings.ts`,
+  `InteriorGenerator.ts`, `InteriorGym.ts`, `InteriorLayout.ts`, `InteriorMeshes.ts`,
+  `InteriorPlan.ts`, `InteriorShell.ts`, `InteriorStreamer.ts`, `LandmarkMarkers.ts`,
+  `Sanctuaries.ts`, `Trees.ts`, `assets.test.ts`, `barriers.ts`, `colliders.ts`,
+  `fallback.ts`, `index.ts`, `interiors.test.ts`, `lampGlow.ts`, `manifest.ts`,
+  `presentation.ts`, `sky.ts`, `world.test.ts`.
+
+**wt-v5-shotgun-balls-pickups**
+
+- `src/audio/` (7) contains `BgmSynthesizer.ts`, `Footsteps.test.ts`, `Footsteps.ts`,
+  `SoundEngine.test.ts`, `SoundEngine.ts`, `cues.ts`, `index.ts`.
+- `src/gameplay/` (43) contains `Architecture.ts`, `ArenaBoundary.ts`,
+  `BlastRules.ts`, `Blindfold.ts`, `DemolitionEffects.test.ts`,
+  `DemolitionMode.test.ts`, `DemolitionMode.ts`, `DemolitionPvp.test.ts`,
+  `DemolitionPvp.ts`, `DestructibleTrees.test.ts`, `DestructibleTrees.ts`,
+  `Effects.ts`, `ExplosionVfx.ts`, `FreeRoam.ts`, `HideAndSeekMode.test.ts`,
+  `HideAndSeekMode.ts`, `ModeIntegration.test.ts`, `ModeManager.test.ts`,
+  `ModeManager.ts`, `Multiplayer.test.ts`, `PickupDisplay.ts`, `PlayerLife.ts`,
+  `PowerUps.test.ts`, `PowerUps.ts`, `PropLayout.test.ts`, `PropLayout.ts`,
+  `PropModels.ts`, `PvpEffects.ts`, `RoundProps.ts`, `Scanner.ts`, `Shotgun.test.ts`,
+  `Shotgun.ts`, `SoloBrawlBots.ts`, `SoloPropBots.ts`, `TeleportCooldown.ts`,
+  `TrajectoryPreview.test.ts`, `TrajectoryPreview.ts`, `VfxPooling.test.ts`,
+  `Weapons.ts`, `WorldLabel.ts`, `geometry.ts`, `index.ts`, `testFixture.ts`.
+
+**wt-v5-engine-flicker-sensitivity**
+
+- `src/avatar/` (14) contains `AnimeCharacterBuilder.ts`, `AvatarLeaks.test.ts`,
+  `AvatarSystem.test.ts`, `AvatarSystemV2.test.ts`, `CameraRig.test.ts`,
+  `CameraRig.ts`, `GhostVisual.ts`, `Nameplate.ts`, `PleatedSkirt.ts`,
+  `PropMorphVisuals.ts`, `SkirtClearance.test.ts`, `SpeechBubble.ts`,
+  `VrmAvatarAdapter.ts`, `index.ts`.
+- `src/controls/` (3) contains `InputManager.test.ts`, `InputManager.ts`, `index.ts`.
+- `src/core/` (15) contains `App.test.ts`, `App.ts`, `Chat.ts`, `Engine.test.ts`,
+  `Engine.ts`, `EventBus.ts`, `Model.ts`, `Monuments.ts`, `Nickname.ts`,
+  `Placement.ts`, `PlayerVisibility.test.ts`, `PlayerVisibility.ts`,
+  `QualityConfig.ts`, `RoundPlacement.test.ts`, `WorldPhysics.ts`.
+- `src/physics/` (10) contains `DebrisPool.ts`, `FixedClock.ts`,
+  `PhysicsHardening.test.ts`, `PhysicsWorld.test.ts`, `PhysicsWorld.ts`,
+  `PlayerMotor.test.ts`, `PlayerMotor.ts`, `Walkability.ts`, `bakeTrimesh.ts`,
+  `index.ts`.
+
+**wt-v5-ui-settings-sports**
+
+- `src/network/` (15) contains `HostElection.test.ts`, `HostElection.ts`,
+  `HuntRound.ts`, `LocalFacing.ts`, `NetworkManager.test.ts`, `NetworkManager.ts`,
+  `OfflineTransport.ts`, `P2PTransport.test.ts`, `P2PTransport.ts`, `PlayerState.ts`,
+  `PoseCodec.ts`, `Protocol.ts`, `RoomCode.test.ts`, `RoomCode.ts`, `index.ts`.
+- `src/styles/` (7) contains `campus.svg`, `dialogs.css`, `hud.css`, `lobby.css`,
+  `main.css`, `mode-guide.css`, `solemn.css`.
+- `src/ui/` (22) contains `AvatarPicker.ts`, `ChatAndEmotePanel.ts`, `CombatHud.ts`,
+  `GhostHud.ts`, `LoadingOverlay.ts`, `LobbyModal.ts`, `MapViewport.ts`,
+  `MobileTouchHud.ts`, `ModeGuide.ts`, `ModeHudPanel.ts`, `SettingsModal.ts`,
+  `SolemnNoticeModal.ts`, `TeleportMapDrawer.ts`, `ToastAndCrosshair.ts`,
+  `TopHudBar.ts`, `UI.test.ts`, `VictoryModal.ts`, `dom.ts`, `icons.ts`, `index.ts`,
+  `landmarkFixture.ts`, `portraits.ts`.
+
+</details>
+
 ## V4 · Wave 6.1 ownership and contracts
 
 This section governs Wave 6.1 and supersedes the V3 ownership, loading and

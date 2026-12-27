@@ -1,9 +1,10 @@
 import type { Mesh } from 'three'
 import type { AvatarPresetId, CameraMode, EmoteId, PlayerProfile } from './avatar'
+import type { LookSensitivityChange } from './controls'
 import type { DemolitionEvent, GameplayState, SoundId, WeaponId } from './gameplay'
 import type { ChatMessage, NetworkSession, RemotePlayerState, RoomAction, RoomStateSnapshot } from './network'
 import type { PlayerPhysicsState } from './physics'
-import type { ToastMessage, UISettings } from './ui'
+import type { Sport, SportsHud, ToastMessage, UISettings } from './ui'
 import type { HideSeekArenaSpec, InteriorZoneStatus, LandmarkId, LandmarkInfo, MinimapConfig, PropCatalogItem, QualityTier, SolidBox, TimeOfDay, Vec3 } from './world'
 
 /**
@@ -45,6 +46,7 @@ export interface AppEventMap {
   'controls:toggle-camera': void
   'controls:move': { forward: number; right: number }
   'controls:look': { yawDelta: number; pitchDelta: number }
+  'controls:sensitivity': LookSensitivityChange
   'controls:jump': void
   'controls:sprint': boolean
   'controls:hold': { control: 'fly-up' | 'fly-down' | 'revive'; held: boolean }
@@ -56,6 +58,12 @@ export interface AppEventMap {
   'avatar:morph': string | null
   'avatar:profile': PlayerProfile
   'avatar:camera': CameraMode
+
+  /** Contextual local action. Gameplay validates the player, mode and ball. */
+  'sports:interact': void
+  /** Publish changes only. Null clears the local prompt and score. */
+  'sports:hud': SportsHud | null
+  'sports:score': { sport: Sport; label: string; score: number }
 
   'gameplay:weapon': WeaponId
   /** Confirmed local disguise heading, or null when the camera turns the prop. */

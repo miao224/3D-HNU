@@ -11,6 +11,17 @@ export interface UISettings {
   volume: number
   bgmVolume?: number
   sfxVolume?: number
+  /** Absent on older saves. Treat as 1×. */
+  lookSensitivity?: number
+}
+
+export type Sport = 'football' | 'basketball'
+
+export interface SportsHud {
+  prompt?: string
+  sport?: Sport
+  score?: number
+  holdingBall?: boolean
 }
 
 export interface UIState {
