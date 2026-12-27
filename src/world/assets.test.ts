@@ -56,18 +56,42 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     expect(error).not.toHaveBeenCalled()
     expect(imageSizes.length).toBeGreaterThan(0)
     expect(Math.min(...imageSizes)).toBeGreaterThan(0)
+    const manifest = JSON.parse(readFileSync('public/assets/campus/manifest.json', 'utf8'))
 
     const surfaces = loader.getColliderMeshes()
     registerCampus(loader)
     expect(new Set(surfaces.map(m => m.name)).size).toBe(surfaces.length)
 
-    // HD fence spans, facility uprights, monument guards and interiors
+    // HD fence spans, facility uprights, surveyed fixture compounds and interiors
     const extraSolids = loader.getExtraSolidColliders()
-    expect(extraSolids.length).toBeLessThanOrEqual(160)
+    // Every source-indexed fixture remains on the existing fixed chunk bodies.
+    expect(extraSolids.length).toBeGreaterThanOrEqual(8_000)
+    expect(extraSolids.length).toBeLessThanOrEqual(10_000)
     expect(extraSolids.filter(box => box.tag === 'chain-link')).toHaveLength(98)
-    expect(extraSolids.filter(box => box.id.startsWith('fence/bridge/'))).toHaveLength(9)
+    expect(extraSolids.filter(box => box.id.startsWith('campus/peach_lake_east/box/fence/bridge/'))).toHaveLength(9)
+    expect(extraSolids.filter(box => box.tag === 'lamp').length).toBeGreaterThanOrEqual(1136)
+    expect(extraSolids.filter(box => box.tag === 'tree-trunk')).toHaveLength(872)
+    expect(new Set(extraSolids.filter(box => box.tag === 'tree-trunk').map(box => box.id)).size).toBe(872)
+    const lampSolids = extraSolids.filter(box => box.tag === 'lamp')
+    expect(lampSolids.filter(box => box.id.includes('/cylinder/4516/')).length).toBe(1136)
+    expect(lampSolids.filter(box => box.id.includes('/fixture/4516/')).length).toBeGreaterThanOrEqual(300)
+    expect(new Set(lampSolids.map(box => box.id)).size).toBe(lampSolids.length)
+    expect(extraSolids.filter(box => box.tag === 'bicycle')).toHaveLength(608)
+    expect(extraSolids.filter(box => box.tag === 'bin').length).toBeGreaterThanOrEqual(40)
+    expect(extraSolids.filter(box => box.tag === 'bench').length).toBeGreaterThanOrEqual(2180)
+    expect(extraSolids.filter(box => box.tag === 'planter').length).toBeGreaterThanOrEqual(270)
+    expect(extraSolids.filter(box => box.tag === 'locker').length).toBeGreaterThanOrEqual(120)
+    expect(extraSolids.filter(box => box.tag === 'sports').length).toBeGreaterThanOrEqual(30)
+    expect(extraSolids.filter(box => box.tag === 'stone-seat').length).toBeGreaterThanOrEqual(1540)
+    expect(extraSolids.filter(box => box.id.includes('/fixture/2109/')).length).toBe(608)
+    expect(manifest.lampAssemblies).toHaveLength(568)
+    expect(manifest.lampSolids).toHaveLength(1136)
+    expect(manifest.lampAssemblies.every((a: number[]) => a.length === 9 &&
+      a.every(Number.isFinite))).toBe(true)
     expect((scene.getObjectByName('Court hoops · frame, rim and net') as InstancedMesh).count).toBe(12)
     expect((scene.getObjectByName('Football goals · tubular frame and cord') as InstancedMesh).count).toBe(2)
+    expect((scene.getObjectByName('Street lamps · grounded feet') as InstancedMesh).count).toBe(568)
+    expect((scene.getObjectByName('Street lamps · heads') as InstancedMesh).count).toBe(568)
     const rescue = vi.fn()
     bus.on('physics:void-rescue', rescue)
 
@@ -185,13 +209,17 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
       expect(ground(x, y, z), id).toBeCloseTo(y, 1)
       expect(loader.getInteriorAt([x, y + height / 2, z]), id).toBeNull()
     }
+    const treeBefore = loader.getExtraSolidColliders().filter(box => box.tag === 'tree-trunk').length
+    loader.setTreeVisible(destructibleTrees[0].id, false)
+    expect(loader.getExtraSolidColliders().filter(box => box.tag === 'tree-trunk')).toHaveLength(treeBefore - 1)
+    loader.restoreAllTreesVisual()
+    expect(loader.getExtraSolidColliders().filter(box => box.tag === 'tree-trunk')).toHaveLength(treeBefore)
     // Verify hiding & restoring an instanced campus tree works cleanly
     loader.setTreeVisible(destructibleTrees[0].id, false)
     loader.restoreAllTreesVisual()
 
     // All 18 modern portals must actually have loaded in their owning chunks.
     const zones = loader.getInteriorZones()
-    const manifest = JSON.parse(readFileSync('public/assets/campus/manifest.json', 'utf8'))
     expect(zones).toHaveLength(18)
     expect(zones.map(b => b.id).sort()).toEqual(loader.getLandmarks().flatMap(l => l.interiorId ?? []).sort())
     expect(manifest.interiors).toHaveLength(18)

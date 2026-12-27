@@ -1,11 +1,11 @@
 import { Group, LoadingManager, Mesh, Raycaster, Vector3 } from 'three'
-import type { Object3D, Scene } from 'three'
+import type { Object3D, Scene, WebGLRenderer } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import type { IEventBus } from '../types/events'
 import type {
   CampusChunkEntry, CampusChunkManifest, DestructibleTreeSpec, HideSeekArenaSpec,
-  InteriorZoneSpec, LoadProgress, MinimapConfig, QualityTier, SurfaceMaterial, Vec3,
+  InteriorZoneSpec, LoadProgress, MinimapConfig, QualityTier, SolidBox, SurfaceMaterial, Vec3,
 } from '../types/world'
 import { CampusColliders } from './colliders'
 import { FALLBACK_MANIFEST, fallbackPlaza } from './fallback'
@@ -41,15 +41,18 @@ export class CampusLoader {
   private interiorRuntime: ReturnType<InteriorCatalog['build']> = []
   private trees: DestructibleTreeSpec[] = []
   private readonly hiddenTrees = new Set<string>()
+  private treeSolids: SolidBox[] = []
+  private lampSolids: SolidBox[] = []
+  private lampAssemblies: import('./CampusFacilities').LampAssembly[] = []
 
   constructor(private readonly bus: IEventBus) {
     this.root.name = 'Campus'
     this.interiors = new InteriorStreamer(bus, this.catalog)
   }
 
-  init(scene: Scene): void {
+  init(scene: Scene, renderer?: WebGLRenderer): void {
     scene.add(this.root)
-    this.interiors.init(scene)
+    this.interiors.init(scene, renderer)
     this.instancedTrees.init(scene)
   }
 
@@ -90,20 +93,36 @@ export class CampusLoader {
   setPlayerPositionForStreaming(pos: Vec3): void { this.interiors.setPlayerPosition(pos) }
   getDestructibleTrees(): DestructibleTreeSpec[] { return this.trees.slice() }
   setTreeVisible(treeId: string, visible: boolean): void {
-    if (visible) this.hiddenTrees.delete(treeId)
-    else this.hiddenTrees.add(treeId)
-    this.instancedTrees.setTreeVisible(treeId, visible)
+    const solid = this.instancedTrees.setTreeVisible(treeId, visible)
+    if (!solid) {
+      // A multiplayer snapshot may arrive before this species finishes loading.
+      if (!this.ready && this.trees.some(tree => tree.id === treeId)) {
+        if (visible) this.hiddenTrees.delete(treeId)
+        else this.hiddenTrees.add(treeId)
+      }
+      return
+    }
+    this.treeSolids = this.instancedTrees.getSolidColliders()
+    if (visible) this.bus.emit('world:solid-added', solid)
+    else this.bus.emit('world:collider-removed', solid.id)
   }
   restoreAllTreesVisual(): void {
     this.hiddenTrees.clear()
-    this.instancedTrees.restoreAllTreesVisual()
+    const restored = this.instancedTrees.restoreAllTreesVisual()
+    if (!restored.length) return
+    this.treeSolids = this.instancedTrees.getSolidColliders()
+    for (const solid of restored) this.bus.emit('world:solid-added', solid)
   }
   getSurfaceAt(pos: Vec3): SurfaceMaterial {
     return this.colliders.ground.surfaceAt(pos, this.getInteriorAt(pos))
   }
   isInsideDongfanghongBgmQuietZone(pos: Vec3): boolean { return isInsideDongfanghongBgmQuietZone(pos) }
   getExtraSolidColliders() {
-    return this.colliders.barriers.solids.slice().concat(this.fenceMeshes?.getSolidColliders() ?? [], this.manifest?.facilityColliders ?? [], this.interiors.getExtraSolidColliders())
+    return this.colliders.barriers.solids.slice().concat(this.fenceMeshes?.getSolidColliders() ?? [],
+      this.manifest?.facilityColliders ?? [],
+      this.lampSolids,
+      this.treeSolids,
+      this.interiors.getExtraSolidColliders())
   }
   getMemoryStats(): { meshes: number; triangles: number; interiorsLoaded: number } {
     const pres = this.presentation.getStats()
@@ -145,6 +164,7 @@ export class CampusLoader {
     this.manifest = undefined
     this.trees = []
     this.hiddenTrees.clear()
+    this.treeSolids = []
   }
 
   private async stream(progress: LoadProgress): Promise<void> {
@@ -157,6 +177,11 @@ export class CampusLoader {
       const manifest = validateManifest(await response.json())
       if (signal.aborted) return
       this.manifest = manifest
+      const data = this.manifest as CampusChunkManifest & {
+        lampSolids?: SolidBox[], lampAssemblies?: import('./CampusFacilities').LampAssembly[],
+      }
+      this.lampSolids = data.lampSolids ?? []
+      this.lampAssemblies = data.lampAssemblies ?? []
       this.trees = manifest.trees?.slice() ?? []
       this.installFences()
     } catch (error) {
@@ -203,6 +228,9 @@ export class CampusLoader {
       if (signal.aborted) return
       this.instancedTrees.setQuality(this.tier)
       for (const id of this.hiddenTrees) this.instancedTrees.setTreeVisible(id, false)
+      this.hiddenTrees.clear()
+      this.treeSolids = this.instancedTrees.getSolidColliders()
+      for (const solid of this.treeSolids) this.bus.emit('world:solid-added', solid)
     } else {
       this.trees = generateCampusTrees(this.colliders.ground)
     }
@@ -266,7 +294,7 @@ export class CampusLoader {
   }
 
   private installFences(): void {
-    if (this.manifest?.facilityColliders?.length) this.root.add(campusFacilities(this.manifest.facilityColliders))
+    if (this.manifest?.facilityColliders?.length) this.root.add(campusFacilities(this.manifest.facilityColliders, this.lampAssemblies))
     if (!this.manifest?.fenceSegments) return
     this.fenceMeshes = new FenceMeshes(this.manifest.fenceSegments)
     for (const chunk of this.manifest.chunks) {

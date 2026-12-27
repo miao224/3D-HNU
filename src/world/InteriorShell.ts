@@ -53,15 +53,12 @@ function railing(p: Paint, r: Rect, y: number, color: number) {
 }
 
 function flight(p: Paint, b: Building, level: number) {
-  const { width, x, start, run, end } = stairPlan(b)
+  const { width, x, start, run, end, count, step, tread: depth } = stairPlan(b)
   const rise = b.floorHeight, h = RAMP_THICKNESS
   const { beam, band } = palettes[designOf(b)]
   p.at(x, level * rise, (start + end) / 2)
   p.box(0, (rise - h) / 2, 0, width + .26, h, run, beam, 'matte', rise)
-  // Finish each tread at its upper endpoint. Risers occupy the space between
-  // the same two samples used by the smooth collision surface.
-  const count = Math.ceil(rise / .172)
-  const step = rise / count, depth = run / count
+  // Finish each tread at the same upper endpoint as the contact surface.
   for (let i = 0; i < count; i++) {
     const y = (i + 1) * step, z = run / 2 - (i + .5) * depth
     p.box(0, y - step / 2, z, width + .24, step, depth, i % 2 ? 0xdab68e : 0xe4c6a0)
@@ -119,9 +116,15 @@ export function shell(b: Building, p: Paint, plans: FloorPlan[]) {
   const wood = style === 'library' || style === 'gymnasium'
   const stair = stairPlan(b)
   p.box(0, height / 2, -d / 2 + .08, w, height, .16, paint)
-  for (const [a, c, y] of [[-w / 2, left, 0], [right, w / 2, 0], [left, right, head]]) {
-    p.box((a + c) / 2, (height + y) / 2, d / 2 - .08, c - a, height - y, .16, paint)
-  }
+  // The projecting jambs and lintel own the three reveals of the portal.
+  // Closing the cut wall panels here would double those planes across the
+  // entire depth of the wall and leave paired end caps above the opening.
+  p.box((left - w / 2) / 2, height / 2, d / 2 - .08, left + w / 2, height, .16,
+    paint, 'matte', 0, ['right'])
+  p.box((right + w / 2) / 2, height / 2, d / 2 - .08, w / 2 - right, height, .16,
+    paint, 'matte', 0, ['left'])
+  p.box(offset, (height + head) / 2, d / 2 - .08, right - left, height - head, .16,
+    paint, 'matte', 0, ['left', 'right', 'bottom'])
   p.box(0, height - SLAB / 2, 0, w, SLAB, d, 0xdad7ce, 'glow')
   const voidRect = atrium(b)
   for (const plan of plans) {

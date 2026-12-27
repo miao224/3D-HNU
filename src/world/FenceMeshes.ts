@@ -11,7 +11,7 @@ function segmentBox(spec: FenceSegmentSpec): SolidBox {
   const length = Math.hypot(b.x - a.x, b.z - a.z)
   const y = (spec.start[1] + spec.end[1]) / 2
   return {
-    id: 'fence/' + spec.id,
+    id: 'campus/' + spec.chunkId + '/box/fence/' + spec.id,
     position: [(a.x + b.x) / 2, y + spec.height / 2, (a.z + b.z) / 2],
     halfExtents: [length / 2, spec.height / 2, spec.thickness / 2],
     rotationY: Math.atan2(a.z - b.z, b.x - a.x),
@@ -21,20 +21,22 @@ function segmentBox(spec: FenceSegmentSpec): SolidBox {
 
 function diamondWire() {
   // One metre per tile, independent of the length of each surveyed bay.
-  const size = 128, pixels = new Uint8Array(size * size * 4).fill(255)
+  const size = 256, pixels = new Uint8Array(size * size * 4).fill(255)
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const distance = Math.min(Math.abs((x + y) % 16 - 8), Math.abs((size + x - y) % 16 - 8))
-    pixels[(y * size + x) * 4 + 3] = distance === 0 ? 226 : distance === 1 ? 43 : 0
+    const distance = Math.min(Math.abs((x + y) % 32 - 16), Math.abs((size + x - y) % 32 - 16))
+    // Feather just the wire edge so the mip chain covers subpixel strands.
+    pixels[(y * size + x) * 4 + 3] = distance < 2 ? 255 : distance === 2 ? 72 : 0
   }
   const map = new DataTexture(pixels, size, size)
   map.wrapS = map.wrapT = RepeatWrapping
   map.minFilter = LinearMipmapLinearFilter
   map.magFilter = LinearFilter
   map.generateMipmaps = true
+  map.anisotropy = 8
   map.needsUpdate = true
   return new MeshBasicMaterial({
-    color: 0x104949, map, side: DoubleSide, transparent: true,
-    forceSinglePass: true, depthWrite: false,
+    color: 0x104949, map, side: DoubleSide, transparent: false,
+    alphaTest: .45, alphaToCoverage: true, forceSinglePass: true, depthWrite: true,
   })
 }
 

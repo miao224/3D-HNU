@@ -4,8 +4,8 @@ import {
 } from 'three'
 import type { Scene } from 'three'
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import type { DestructibleTreeSpec, QualityTier, TreePrototypeSpec } from '../types/world'
-import { assetURL } from './manifest'
+import type { DestructibleTreeSpec, QualityTier, SolidBox, TreePrototypeSpec } from '../types/world'
+import { assetURL, campusChunk } from './manifest'
 import { disposeTree } from './presentation'
 
 interface TreeSlot {
@@ -13,6 +13,26 @@ interface TreeSlot {
   index: number
   baseMatrix: Matrix4
   visible: boolean
+  solid: SolidBox
+}
+
+const trunkRadius = (radius: number) => Math.max(.18, Math.min(.32, radius))
+
+/** Measure the lower bark only, using the indexed prototype after glTF
+ * dequantization. The 98th percentile rejects stray branches and root tips. */
+function barkRadius(geometry: BufferGeometry): number {
+  const positions = geometry.getAttribute('position'), index = geometry.index
+  const widths: number[] = []
+  for (let j = 0; j < (index?.count ?? positions.count); j++) {
+    const i = index?.getX(j) ?? j
+    if (positions.getY(i) >= 2.4) continue
+    const radius = Math.hypot(positions.getX(i), positions.getZ(i))
+    if (radius < .85) widths.push(radius)
+  }
+  if (!widths.length) return .22
+  widths.sort((a, b) => a - b)
+  const at = .98 * (widths.length - 1), a = widths[Math.floor(at)], b = widths[Math.ceil(at)]
+  return trunkRadius(a + (b - a) * (at - Math.floor(at)))
 }
 
 const ZERO_MATRIX = new Matrix4().makeScale(0, 0, 0)
@@ -222,7 +242,7 @@ export class InstancedTrees {
       instanced.name = 'F_Trees_' + protoId
       instanced.castShadow = true
       instanced.receiveShadow = true
-      instanced.frustumCulled = false
+      const bark = barkRadius(geometry)
 
       const hasVertexColors = Boolean(geometry.getAttribute('color'))
       for (let i = 0; i < list.length; i++) {
@@ -243,7 +263,12 @@ export class InstancedTrees {
         } else {
           instanced.setColorAt(i, tint.set(tree.colorHex))
         }
-        this.slots.set(tree.id, { mesh: instanced, index: i, baseMatrix, visible: true })
+        const radius = trunkRadius(bark * s), halfHeight = Math.max(.1, tree.height * .44)
+        const solid: SolidBox = {
+          id: 'campus/' + campusChunk(pos.x, pos.z) + '/tree/' + tree.id, tag: 'tree-trunk',
+          position: [pos.x, pos.y + halfHeight, pos.z], halfExtents: [radius, halfHeight, radius],
+        }
+        this.slots.set(tree.id, { mesh: instanced, index: i, baseMatrix, visible: true, solid })
       }
       instanced.instanceMatrix.needsUpdate = true
       if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true
@@ -262,25 +287,28 @@ export class InstancedTrees {
     }
   }
 
-  setTreeVisible(treeId: string, visible: boolean): void {
+  getSolidColliders(): SolidBox[] {
+    const result: SolidBox[] = []
+    for (const slot of this.slots.values()) if (slot.visible) result.push(slot.solid)
+    return result
+  }
+
+  setTreeVisible(treeId: string, visible: boolean): SolidBox | undefined {
     const slot = this.slots.get(treeId)
     if (!slot || slot.visible === visible) return
     slot.visible = visible
     slot.mesh.setMatrixAt(slot.index, visible ? slot.baseMatrix : ZERO_MATRIX)
+    slot.mesh.instanceMatrix.addUpdateRange(slot.index * 16, 16)
     slot.mesh.instanceMatrix.needsUpdate = true
+    return slot.solid
   }
 
-  restoreAllTreesVisual(): void {
-    const dirty = new Set<InstancedMesh>()
-    for (const slot of this.slots.values()) {
-      if (slot.visible) continue
-      slot.visible = true
-      slot.mesh.setMatrixAt(slot.index, slot.baseMatrix)
-      dirty.add(slot.mesh)
+  restoreAllTreesVisual(): SolidBox[] {
+    const restored: SolidBox[] = []
+    for (const [id, slot] of this.slots) {
+      if (!slot.visible) restored.push(this.setTreeVisible(id, true)!)
     }
-    for (const mesh of dirty) {
-      mesh.instanceMatrix.needsUpdate = true
-    }
+    return restored
   }
 
   getStats(): { meshes: number; triangles: number } {

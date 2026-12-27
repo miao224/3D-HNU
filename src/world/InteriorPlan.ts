@@ -81,7 +81,8 @@ export function stairPlan(b: Building) {
   const end = start - run
   const x = b.width / 2 - width / 2 - .48
   const well = around(x, (start + end) / 2, width + .26, run)
-  return { x, start, end, run, width, well }
+  const count = Math.ceil(b.floorHeight / .172)
+  return { x, start, end, run, width, well, count, step: b.floorHeight / count, tread: run / count }
 }
 
 /** The gym floor stays open to the trusses. The library gallery stops at both

@@ -129,11 +129,11 @@ describe('daylight, instanced trees, and wayfinding', () => {
     expect(geometryDispose).toHaveBeenCalledOnce()
   })
 
-  it('restores culled grove instances after moving back across the campus', () => {
+  it('culls whole static bins without moving or uploading instances during travel and fog changes', () => {
     const presentation = new CampusPresentation()
     const root = new Group()
     const trees = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 3)
-    trees.name = 'F_park_near_1'
+    trees.name = 'B_Profiles_box'
     trees.instanceColor = new InstancedBufferAttribute(
       Uint8Array.of(21, 101, 51, 255, 23, 124, 67, 255, 45, 85, 26, 255), 4, true)
     const matrix = new Matrix4()
@@ -142,19 +142,29 @@ describe('daylight, instanced trees, and wayfinding', () => {
     presentation.add(root)
     presentation.setQuality('low')
     presentation.update(0, 0, 340)
-    expect(trees.count).toBe(2)
-    presentation.follow([975, -15, 53])
-    presentation.update(0, 0, 340)
-    expect(trees.count).toBe(1)
-    trees.getMatrixAt(0, matrix)
-    expect(matrix.elements[12]).toBe(980)
-    expect(Array.from(trees.instanceColor.array.slice(0, 4))).toEqual([45, 85, 26, 255])
+    const bins = root.children as InstancedMesh[]
+    expect(bins.map(m => m.count)).toEqual([2, 1])
+    expect(bins.map(m => m.visible)).toEqual([true, false])
+    const arrays = bins.map(m => [m.instanceMatrix.array.slice(), m.instanceColor!.array.slice()])
+    expect([...arrays[0][1]]).toEqual([21, 101, 51, 255, 23, 124, 67, 255])
+    expect([...arrays[1][1]]).toEqual([45, 85, 26, 255])
+    for (let x = 0; x < 980; x += 4) {
+      presentation.follow([x, -15, 53])
+      presentation.update(0, 1 / 60, x % 8 ? 340 : 400)
+    }
+    expect(bins.map(m => m.visible)).toEqual([false, true])
     presentation.follow([0, 0, 0])
     presentation.update(0, 0, 340)
-    expect(trees.count).toBe(2)
-    trees.getMatrixAt(0, matrix)
-    expect(matrix.elements[12]).toBe(0)
-    expect(Array.from(trees.instanceColor.array.slice(0, 4))).toEqual([21, 101, 51, 255])
+    expect(bins.map(m => m.visible)).toEqual([true, false])
+    for (const [i, mesh] of bins.entries()) {
+      expect(mesh.frustumCulled && mesh.boundingBox && mesh.boundingSphere).toBeTruthy()
+      expect(mesh.instanceColor!.normalized).toBe(true)
+      expect(mesh.instanceMatrix.version).toBe(0)
+      expect(mesh.instanceColor!.version).toBe(0)
+      expect([mesh.instanceMatrix.array, mesh.instanceColor!.array]).toEqual(arrays[i])
+      mesh.getMatrixAt(0, matrix)
+      expect(matrix.elements[12]).toBe(i ? 980 : 0)
+    }
     presentation.dispose()
     disposeTree(root)
   })
@@ -216,10 +226,20 @@ describe('daylight, instanced trees, and wayfinding', () => {
       expect(atmosphere.evening).toBeCloseTo(Math.min(1, target.stars * 2.4))
     }
     atmosphere.follow([975, -15.5, 53])
-    expect(light.target.position.x).toBe(975)
     expect(light.position.distanceTo(light.target.position)).toBeCloseTo(120)
     for (const [detail, tier] of (['low', 'medium', 'high'] as const).entries()) {
       atmosphere.setQuality(tier)
+      const { camera, mapSize } = light.shadow
+      const texel = (camera.right - camera.left) / mapSize.width
+      const direction = light.position.clone().sub(light.target.position).normalize()
+      const right = camera.up.clone().cross(direction).normalize()
+      const up = direction.clone().cross(right)
+      for (const axis of [right, up]) {
+        const expected = Math.round(new Vector3(975, -15.5, 53).dot(axis) / texel)
+        for (const point of [light.target.position, light.position]) {
+          expect(point.dot(axis) / texel).toBeCloseTo(expected, 6)
+        }
+      }
       expect(light.shadow.mapSize.width).toBe(QUALITY_CONFIG[tier].shadowMapSize)
       expect(light.castShadow).toBe(QUALITY_CONFIG[tier].shadows)
       expect(sky.material.uniforms.detail.value).toBe(detail)

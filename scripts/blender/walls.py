@@ -158,8 +158,6 @@ def build():
             continue
         if name == "S_Courtyard":
             name = "B_AcademyCourt"
-        if name in ('B_RiversideArch', 'B_SecondGate', 'B_Fulin', 'B_Stadium', 'B_Gym', 'B_Academy', 'B_AcademyCourt'):
-            continue
         if "District" in name:
             name = "B_District"
         x1, _, z1, x2, _, z2 = r["bounds"]

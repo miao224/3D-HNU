@@ -17,8 +17,10 @@ export function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingC
 export type Artwork = 'sign' | 'exit' | 'menu' | 'chalk' | 'whiteboard' | 'notice' | 'score'
   | 'books' | 'sky' | 'window' | 'scope' | 'draft' | 'monitor' | 'tiles' | 'mail' | 'lockers'
 
-const W = 512, H = 128, SIZE = 2048
-const COLS = SIZE / W, SLOTS = COLS * (SIZE / H)
+// The largest union of two active rooms and one prepared room is 68
+// distinct labels. Keep a single texture and stable UVs for all three.
+const W = 512, H = 128, COLS = 4, ROWS = 18
+const WIDTH = W * COLS, HEIGHT = H * ROWS, SLOTS = COLS * ROWS
 const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif'
 const blue = '#15425b', cream = '#fff6d5', gold = '#f9cd76', aqua = '#86dfce'
 
@@ -234,7 +236,7 @@ export class InteriorAtlas {
       if (slot === undefined) throw new Error('Interior atlas is full')
       this.cells.set(key, entry = { slot, refs: 0 })
       if (this.cells.size === 1) {
-        this.material.map = canvasTexture(SIZE, SIZE, ctx => { this.context = ctx })
+        this.material.map = canvasTexture(WIDTH, HEIGHT, ctx => { this.context = ctx })
         this.material.needsUpdate = true
       }
       const c = this.context
@@ -254,7 +256,7 @@ export class InteriorAtlas {
       entry.refs++
     }
     const x = (entry.slot % COLS) * W, y = Math.floor(entry.slot / COLS) * H
-    return [(x + 4) / SIZE, 1 - (y + H - 4) / SIZE, (x + W - 4) / SIZE, 1 - (y + 4) / SIZE]
+    return [(x + 4) / WIDTH, 1 - (y + H - 4) / HEIGHT, (x + W - 4) / WIDTH, 1 - (y + 4) / HEIGHT]
   }
 
   get size() { return this.cells.size }

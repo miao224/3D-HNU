@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry, Group, InstancedMesh, Mesh, Scene, Texture } from 'three'
+import { BoxGeometry, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Scene, Texture, Vector3 } from 'three'
 import type { MeshBasicMaterial } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
@@ -74,12 +74,14 @@ describe('enterable interior generation', () => {
     expect(streamer.activeCount).toBe(INTERIOR_MAX_ACTIVE)
     expect(INTERIOR_MAX_ACTIVE).toBe(2)
     expect(INTERIOR_STREAM_RADIUS).toBe(35)
-    // Move beyond 35m from all buildings -> all unload and labels dispose
+    // Only a detached slot retains leases beyond the eviction radius.
     streamer.setPlayerPosition([400, 0, 120])
     streamer.update()
     expect(streamer.activeCount).toBe(0)
-    expect(streamer.activeLabelCount).toBe(0)
+    expect(streamer.activeLabelCount).toBeGreaterThan(0)
+    expect(streamer.preparedId).toBeDefined()
     streamer.dispose()
+    expect(streamer.activeLabelCount).toBe(0)
     expect(streamer.activeCount).toBe(0)
   })
 
@@ -288,7 +290,8 @@ describe('static geometry and furnished floor plans', () => {
       expect(triangles, b.id).toBeLessThanOrEqual(20_000)
       expect(triangles, b.id).toBeGreaterThan(3000)
       const prisms = 1 + 3 * (b.floors - 1) + fixtures.filter(f => f.kind === 'aisle').length
-      expect(g.collision.geometry.index!.count / 3).toBe(prisms * 12)
+      const treads = (b.floors - 1) * (4 + 6 * stairPlan(b).count)
+      expect(g.collision.geometry.index!.count / 3).toBe(prisms * 12 + treads)
       expect(new Set(g.extraColliders.map(c => c.id)).size).toBe(g.extraColliders.length)
       for (const plan of g.plans) {
         for (const [i, f] of plan.fixtures.entries()) {
@@ -366,6 +369,54 @@ async function withPhysics(check: (b: Building, g: ReturnType<typeof generateInt
 }
 
 describe('V4 Rapier clearance and connectivity', () => {
+  it('has one structural face at each doorway reveal and a single transparent glass pass', () => {
+    const pool = new InteriorResources()
+    expect(pool.materials.glass).toMatchObject({ forceSinglePass: true, transparent: true, depthWrite: false })
+    for (const b of modern()) {
+      const g = generateInterior(b, pool)
+      const matte = g.visual.getObjectByName(g.visual.name + '/matte') as Mesh
+      g.visual.updateMatrixWorld()
+      const { offset, doorWidth, depth } = b
+      const height = b.portal!.height
+      for (const inset of [.02, .081, .14]) {
+        const origin = new Vector3(...worldPoint(b, offset + .17, height * .43, depth / 2 - inset))
+        for (const side of [-1, 0, 1]) {
+          const direction = new Vector3(side, side ? 0 : 1, 0).applyQuaternion(g.visual.quaternion)
+          const distance = side ? doorWidth / 2 - side * .17 : height * .57
+          const ray = new Raycaster(origin, direction, distance - .001, distance + .001)
+          expect(ray.intersectObject(matte), b.id + '/reveal/' + side).toHaveLength(1)
+        }
+      }
+      g.dispose()
+    }
+    pool.dispose()
+  })
+
+  it('matches visible nosings and treads across every flight within 4 cm', async () => {
+    let samples = 0, flights = 0
+    await withPhysics((b, g, physics) => {
+      const stair = stairPlan(b)
+      for (const { level } of g.plans.slice(0, -1)) {
+        flights++
+        for (let i = 0; i < stair.count; i++) for (const f of [.02, .25, .5, .75, .98]) {
+          const top = level * b.floorHeight + (i + 1) * stair.step
+          const z = stair.start - (i + f) * stair.tread
+          for (const lane of [-.34, 0, .34]) {
+            const p = worldPoint(b, stair.x + lane * stair.width, top + .15, z)
+            const hit = physics.raycast(p, [0, -1, 0], 1.1)
+            const finish = f * stair.tread < .035 ? .0005 : 0
+            if (!hit || Math.abs(.15 - hit.distance - finish) > .04) {
+              throw new Error('Tread grade ' + [b.id, level, i, f, lane, hit?.distance].join('/'))
+            }
+            samples++
+          }
+        }
+      }
+    })
+    expect(flights).toBe(26)
+    expect(samples).toBe(8715)
+  })
+
   it('supports the full floor grid, stair seams and anchors, with fitted 1.045 m rails and clear air above them', async () => {
     let grid = 0, profiles = 0, anchors = 0
     await withPhysics((b, g, physics) => {
@@ -394,7 +445,12 @@ describe('V4 Rapier clearance and connectivity', () => {
             const x = stair.x + side * stair.width / 2
             const top = h + (side ? RAIL_HEIGHT : 0)
             const hit = cast(x, top + .32, z, .62)
-            if (!hit || Math.abs(hit.distance - .32) > .0002) {
+            const actual = hit ? top + .32 - hit.distance : -Infinity
+            // An exact riser seam can belong to either neighbouring tread.
+            const edge = t * stair.count
+            const levels = [Math.ceil(edge - .0001), Math.ceil(edge + .0001)]
+            if (side ? Math.abs(actual - top) > .0002
+              : !levels.some(n => Math.abs(actual - y - n * stair.step) <= .04)) {
               throw new Error('Stair or rail profile ' + [b.id, plan.level, t, side, hit?.distance].join('/'))
             }
             if (side && cast(x, h + 1.5, z, .35)) throw new Error('Tall stair wall ' + [b.id, plan.level, t].join('/'))
@@ -558,6 +614,53 @@ describe('local streaming and lifetime', () => {
     streamer.dispose()
   })
 
+  it('prepares without visible objects or events and reuses the same GPU resources on every tier', () => {
+    previewCanvas()
+    const bus = new EventBus(), streamer = new InteriorStreamer(bus)
+    const added = vi.fn(), removed = vi.fn(), events = vi.fn()
+    bus.on('world:collider-added', added)
+    bus.on('world:collider-removed', removed)
+    bus.on('world:interior-zone', events)
+    bus.on('audio:play', events)
+    const [b, other] = modern()
+    try {
+      streamer.register([b, other])
+      expect(streamer.prewarm('unknown')).toBe(false)
+      expect(streamer.prewarm(b.id)).toBe(true)
+      expect(streamer.group.children).toHaveLength(0)
+      expect(streamer.getExtraSolidColliders()).toHaveLength(0)
+      expect(added).not.toHaveBeenCalled()
+      expect(events).not.toHaveBeenCalled()
+      move(streamer, b.entrancePosition)
+      const room = streamer.group.getObjectByName('interior/' + b.id)!
+      const atlas = (room.getObjectByName(room.name + '/atlas') as Mesh<BufferGeometry, MeshBasicMaterial>).material.map!
+      const version = atlas.version
+      const release = vi.fn()
+      room.children.forEach(child => (child as Mesh).geometry.addEventListener('dispose', release))
+      const count = room.children.length
+      for (const tier of ['low', 'medium', 'high'] as const) {
+        streamer.setQuality(tier)
+        move(streamer, [1500, 0, 1500])
+        expect(removed).toHaveBeenCalled()
+        expect(streamer.getExtraSolidColliders()).toHaveLength(0)
+        expect(room.parent).toBeNull()
+        expect(streamer.preparedId).toBe(b.id)
+        move(streamer, b.entrancePosition)
+        expect(streamer.group.children).toContain(room)
+        expect(atlas.version).toBe(version)
+        expect(release).not.toHaveBeenCalled()
+      }
+      move(streamer, [1500, 0, 1500])
+      expect(streamer.prewarm(other.id)).toBe(true)
+      expect(release).toHaveBeenCalledTimes(count)
+      streamer.dispose()
+      expect(streamer.prewarm(b.id)).toBe(false)
+    } finally {
+      streamer.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('loads at the plan edge radius and releases only after the outer hysteresis radius', () => {
     const b = modern()[0], streamer = new InteriorStreamer(new EventBus())
     streamer.register([b])
@@ -573,8 +676,10 @@ describe('local streaming and lifetime', () => {
     }
     at(INTERIOR_EVICT_RADIUS + .01)
     expect(streamer.activeCount).toBe(0)
-    expect(streamer.activeLabelCount).toBe(0)
+    expect(streamer.activeLabelCount).toBeGreaterThan(0)
+    expect(streamer.preparedId).toBeDefined()
     streamer.dispose()
+    expect(streamer.activeLabelCount).toBe(0)
   })
 
   it('emits a single local HUD value per change, including climb hysteresis, room, exit, eviction and teardown', () => {
@@ -693,18 +798,20 @@ describe('local streaming and lifetime', () => {
         move(streamer, [1500, 0, 1500])
         physics.step(1 / 60)
         expect(streamer.group.children).toHaveLength(0)
-        expect(streamer.activeLabelCount).toBe(0)
+        expect(streamer.activeLabelCount).toBeGreaterThan(0)
+        expect(streamer.preparedId).toBe(b.id)
         expect(ids.size).toBe(0)
-        expect(liveGeometry.size).toBe(0)
-        expect(textures.size).toBeLessThanOrEqual(2) // Only the shared wood and tile finishes.
-        expect(freedMaps).toBe(i + 1)
+        expect(liveGeometry.size).toBeGreaterThan(0)
+        expect(liveGeometry.size).toBeLessThanOrEqual(13)
+        expect(textures.size).toBeLessThanOrEqual(3) // One shared atlas and the wood and tile finishes.
+        expect(freedMaps).toBe(0)
         expect(physics.getColliderStats()).toEqual({ bodies: 0, colliders: 0, triangles: 0 })
       }
       streamer.dispose()
       expect(disposed).toBe(created)
       expect(disposed).toBeGreaterThanOrEqual(600)
       expect(textures.size).toBe(0)
-      expect(freedMaps).toBe(102)
+      expect(freedMaps).toBe(3)
       expect(scene.children).toHaveLength(0)
     } finally {
       streamer.dispose()

@@ -94,6 +94,30 @@ export function interiorColliders(b: Building, plans: FloorPlan[], pool: Interio
     for (const rail of landingRails(b, level)) solid('interior-railing', rail, y, RAIL_HEIGHT)
     if (level + 1 < floors) {
       prism(stair.well, y - RAMP_THICKNESS, floorHeight, RAMP_THICKNESS)
+      // A joined tread strip sits on the inclined stringer. The shallow
+      // bevel lifts the capsule before its leading edge reaches each riser.
+      // Both edges stay within 35 mm of the horizontal finish.
+      const bevel = .035
+      const begin = vertices.length / 3
+      const edge = (z: number, h: number) => {
+        for (const side of [-.5, .5]) {
+          vertices.push(...worldPoint(b, stair.x + side * (stair.width + .24), y + h, z))
+        }
+      }
+      edge(stair.start + .65, 0)
+      edge(stair.start + .34, bevel)
+      edge(stair.start, bevel)
+      for (let i = 0; i < stair.count; i++) {
+        const top = (i + 1) * stair.step
+        const z = stair.start - i * stair.tread
+        const back = i + 1 === stair.count ? floorHeight : top + bevel
+        edge(z, top - bevel)
+        edge(z - .1, back)
+        edge(z - stair.tread, back)
+      }
+      for (let i = begin; i < vertices.length / 3 - 2; i += 2) {
+        indices.push(i, i + 1, i + 3, i, i + 3, i + 2)
+      }
       for (const s of [-1, 1]) {
         const x = stair.x + s * stair.width / 2
         prism({ ...stair.well, x1: x - RAIL_WIDTH / 2, x2: x + RAIL_WIDTH / 2 }, y, floorHeight, RAIL_HEIGHT)

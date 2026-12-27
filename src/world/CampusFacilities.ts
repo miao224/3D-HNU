@@ -1,10 +1,11 @@
 import {
   BoxGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, TorusGeometry,
+  MeshBasicMaterial, Quaternion, TorusGeometry, Vector3,
 } from 'three'
 import type { BufferGeometry, Material } from 'three'
 import { Model } from '../core/Model'
 import type { SolidBox, Vec3 } from '../types/world'
+export type LampAssembly = readonly [number, number, number, number, number, number, number, number, number]
 
 const white = 0xfffdf5, navy = 0x144566, blue = 0x137c9a, steel = 0x54727c
 const orange = 0xff5724, warm = 0xfff3b1, dark = 0x263b47
@@ -133,8 +134,47 @@ function benches(group: Group, sites: Site[]) {
   place(group, model.build('Sideline slatted benches'), sites)
 }
 
+function streetLamps(group: Group, assemblies: readonly LampAssembly[]) {
+  if (!assemblies.length) return
+  const footGeo = new CylinderGeometry(.9, 1, 1, 10)
+  const shaftGeo = new CylinderGeometry(1, 1.12, 1, 10)
+  const armGeo = new CylinderGeometry(1, 1, 1, 8)
+  const housingGeo = new BoxGeometry(1, 1, 1)
+  const headGeo = new BoxGeometry(1, 1, 1)
+  const footMat = new MeshBasicMaterial({ color: steel })
+  const shaftMat = new MeshBasicMaterial({ color: dark })
+  const armMat = new MeshBasicMaterial({ color: steel })
+  const housingMat = new MeshBasicMaterial({ color: dark })
+  const headMat = new MeshBasicMaterial({ color: warm })
+  const foot = new InstancedMesh(footGeo, footMat, assemblies.length)
+  const shaft = new InstancedMesh(shaftGeo, shaftMat, assemblies.length)
+  const arm = new InstancedMesh(armGeo, armMat, assemblies.length)
+  const housing = new InstancedMesh(housingGeo, housingMat, assemblies.length)
+  const head = new InstancedMesh(headGeo, headMat, assemblies.length)
+  foot.name = 'Street lamps · grounded feet'
+  shaft.name = 'Street lamps · tapered shafts'
+  arm.name = 'Street lamps · curved arms'
+  housing.name = 'Street lamps · housings'
+  head.name = 'Street lamps · heads'
+  const a = new Vector3(), b = new Vector3(), d = new Vector3(), mid = new Vector3()
+  const q = new Quaternion(), matrix = new Matrix4()
+  for (const [i, lamp] of assemblies.entries()) {
+    const [x, ground, z, height, radius, hx, hy, hz, footRadius] = lamp
+    matrix.makeScale(footRadius / .9, .18, footRadius / .9).setPosition(x, ground + .09, z)
+    foot.setMatrixAt(i, matrix)
+    matrix.makeScale(radius, height, radius).setPosition(x, ground + height / 2, z)
+    shaft.setMatrixAt(i, matrix)
+    a.set(x, ground + height, z); b.set(hx, hy - .08, hz); d.subVectors(b, a)
+    mid.copy(a).add(b).multiplyScalar(.5); q.setFromUnitVectors(new Vector3(0, 1, 0), d.clone().normalize())
+    matrix.compose(mid, q, new Vector3(.055, d.length(), .055)); arm.setMatrixAt(i, matrix)
+    matrix.makeScale(.34, .18, .25).setPosition(hx, hy - .08, hz); housing.setMatrixAt(i, matrix)
+    matrix.makeScale(.34, .07, .52).setPosition(hx, hy, hz); head.setMatrixAt(i, matrix)
+  }
+  group.add(foot, shaft, arm, housing, head)
+}
+
 /** Every instance is anchored by its measured physical counterpart. */
-export function campusFacilities(boxes: SolidBox[]) {
+export function campusFacilities(boxes: SolidBox[], assemblies: readonly LampAssembly[] = []) {
   const group = new Group()
   group.name = 'South Campus sports facilities'
   function sites(tag: string, aimX?: number, aimZ = 0): Site[] {
@@ -147,5 +187,6 @@ export function campusFacilities(boxes: SolidBox[]) {
   lights(group, sites('light-pole', 239, -47), false)
   lights(group, sites('floodlight-tower', 161, -91), true)
   benches(group, sites('bench'))
+  streetLamps(group, assemblies)
   return group
 }

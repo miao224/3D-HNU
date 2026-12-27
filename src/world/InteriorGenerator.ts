@@ -5,7 +5,7 @@ import { interiorColliders } from './InteriorColliders'
 import { furnish } from './InteriorFurnishings'
 import { planFloor, type FloorPlan } from './InteriorLayout'
 import {
-  buildingGroup, INTERIOR_DRAW_BUDGET, INTERIOR_TRIANGLE_BUDGET,
+  attachBatches, buildingGroup, INTERIOR_DRAW_BUDGET, INTERIOR_TRIANGLE_BUDGET,
   InteriorResources, Paint, releaseBatch,
 } from './InteriorMeshes'
 import type { Building } from './InteriorPlan'
@@ -28,26 +28,33 @@ export interface GeneratedInterior {
 
 /** Static, open-sided vestibules share the same material batches as the rooms.
  * The collision mesh is world-space and is never added to the visible scene. */
-export function generateInterior(b: Building, pool: InteriorResources): GeneratedInterior {
+export function prepareInterior(b: Building) {
   if (isHeritageName(b.name) || protectedBounds(b.bounds) || (b.portal && protectedBounds(b.portal.cutoutBounds))) {
     throw new Error('Protected interior ' + b.id)
   }
   if (!b.propAnchors.length) b = { ...b, propAnchors: indoorAnchors(b) }
   const plans = Array.from({ length: b.floors }, (_, level) => planFloor(b, level))
+  const paint = new Paint(b.floorHeight)
+  shell(b, paint, plans)
+  furnish(b, paint, plans)
+  return { building: b, plans, recipe: paint.pack() }
+}
+
+export function generateInterior(building: Building, pool: InteriorResources,
+  prepared = prepareInterior(building)): GeneratedInterior {
+  const { building: b, plans, recipe } = prepared
   const { collision, extraColliders } = interiorColliders(b, plans, pool)
   const visual = buildingGroup(b, 'interior')
-  const paint = new Paint(pool, b.floorHeight)
+  const lease = new Set<string>()
   let disposed = false
   function dispose() {
     if (disposed) return
     disposed = true
     releaseBatch(visual)
     collision.geometry.dispose()
-    pool.atlas.release(paint.lease)
+    pool.atlas.release(lease)
   }
   try {
-    shell(b, paint, plans)
-    furnish(b, paint, plans)
     const doors: Mesh[] = []
     if (!b.portal) for (const s of [-1, 1]) {
       const geometry = new PlaneGeometry(b.doorWidth / 2, 2.65)
@@ -58,7 +65,7 @@ export function generateInterior(b: Building, pool: InteriorResources): Generate
       doors.push(pane)
       visual.add(pane)
     }
-    const triangles = paint.flush(visual) + 2 * doors.length
+    const triangles = attachBatches(recipe, visual, pool, lease) + 2 * doors.length
     const drawCalls = visual.children.length
     if (triangles > INTERIOR_TRIANGLE_BUDGET || drawCalls > INTERIOR_DRAW_BUDGET) {
       throw new Error(b.id + ' exceeds the interior budget with ' + triangles + ' triangles and ' + drawCalls + ' draws')

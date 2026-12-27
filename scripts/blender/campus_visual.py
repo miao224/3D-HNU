@@ -68,7 +68,18 @@ def prep(i):
     if not len(s.faces):
         return None
     s.components()
-    keep = ((s.high[:, 0] >= -950) & (s.low[:, 0] <= 1020) &
+    if i == 4516:
+        # The chalk heads are a separate source component. Remove the exact
+        # surveyed set before profile instancing, leaving every other chalk
+        # marking intact.
+        heads = np.asarray([row[1] for row in read(SURVEY / "orphan_lights.json")])
+        # Match after material filtering by surveyed world-space component
+        # centres. The source component numbering is not stable under select().
+        distance = np.linalg.norm(s.center[:, None, [0, 2]] - heads[None, :, [0, 2]], axis=2)
+        keep = distance.min(1) > .06
+    else:
+        keep = np.ones(len(s.first), bool)
+    keep &= ((s.high[:, 0] >= -950) & (s.low[:, 0] <= 1020) &
             (s.high[:, 2] >= -470) & (s.low[:, 2] <= 440))
     if i in (2550, 4520):
         # Only top faces are exposed on the inset flagstones. Their enclosed

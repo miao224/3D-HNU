@@ -24,7 +24,7 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
   return {
     async init(scene, renderer) {
       atmosphere.init(scene, renderer)
-      loader.init(scene)
+      loader.init(scene, renderer)
       scene.add(markers.group)
     },
     async loadInitialChunks(onProgress) {

@@ -1,15 +1,17 @@
-import { Group } from 'three'
-import type { Scene } from 'three'
+import { Group, OrthographicCamera, Scene, WebGLRenderTarget } from 'three'
+import type { WebGLRenderer } from 'three'
 import type { IEventBus } from '../types/events'
 import type { InteriorZoneStatus, QualityTier, Vec3 } from '../types/world'
+import { indoorAnchors } from './InteriorAnchors'
 import { interiorAt, localPoint, type InteriorCatalog, type Building } from './InteriorCatalog'
-import { generateInterior, type GeneratedInterior } from './InteriorGenerator'
+import { generateInterior, prepareInterior, type GeneratedInterior } from './InteriorGenerator'
 import { roomAt } from './InteriorLayout'
 import { InteriorResources } from './InteriorMeshes'
 
 export const INTERIOR_STREAM_RADIUS = 35
 export const INTERIOR_MAX_ACTIVE = 2
 export const INTERIOR_EVICT_RADIUS = 41
+const PREPARE_RADIUS = 65
 const SWITCH_MARGIN = 3
 const FLOOR_MARGIN = .18
 
@@ -19,6 +21,12 @@ export class InteriorStreamer {
   readonly group = new Group()
   private readonly pool = new InteriorResources()
   private readonly active = new Map<string, GeneratedInterior>()
+  private cached?: GeneratedInterior
+  private readonly recipes = new Map<Building, ReturnType<typeof prepareInterior>>()
+  private scene?: Scene
+  private renderer?: WebGLRenderer
+  private idle?: number
+  private predicted?: Building
   private player?: Vec3
   private status: InteriorZoneStatus | null = null
   private buildings: Building[] = []
@@ -30,10 +38,23 @@ export class InteriorStreamer {
     this.group.name = 'Enterable interiors'
   }
 
-  init(scene: Scene): void { scene.add(this.group) }
+  init(scene: Scene, renderer?: WebGLRenderer): void {
+    this.scene = scene
+    this.renderer = renderer
+    scene.add(this.group)
+  }
 
   register(buildings: Building[]): void {
-    this.buildings = buildings.slice()
+    if (this.disposed) return
+    this.buildings = buildings.map(b => b.propAnchors.length ? b : { ...b, propAnchors: indoorAnchors(b) })
+    const current = new Set(this.buildings)
+    for (const b of this.recipes.keys()) if (!current.has(b)) this.recipes.delete(b)
+    if (this.cached && !current.has(this.cached.building)) {
+      this.cached.dispose()
+      this.cached = undefined
+    }
+    this.predicted = undefined
+    this.schedule()
     this.dirty = true
   }
 
@@ -98,17 +119,57 @@ export class InteriorStreamer {
       const live = this.active.has(building.id)
       const priority = occupied === building ? -Infinity : distance - (live ? SWITCH_MARGIN : 0)
       return { building, priority, distance, live }
-    }).filter(item => item.distance <= (item.live ? INTERIOR_EVICT_RADIUS : INTERIOR_STREAM_RADIUS))
-      .sort((a, b) => a.priority - b.priority || a.building.id.localeCompare(b.building.id))
+    }).sort((a, b) => a.priority - b.priority || a.building.id.localeCompare(b.building.id))
 
     const cap = this.tier === 'low' ? 1 : INTERIOR_MAX_ACTIVE
-    const wanted = nearest.slice(0, cap)
-    for (const id of this.active.keys()) if (!wanted.some(item => item.building.id === id)) this.unload(id)
-    for (const { building } of wanted) if (!this.active.has(building.id)) this.load(building)
+    const wanted = nearest.filter(item =>
+      item.distance <= (item.live ? INTERIOR_EVICT_RADIUS : INTERIOR_STREAM_RADIUS)).slice(0, cap)
+    // Rescue a returning slot before an outgoing room replaces it. All old
+    // solids are removed before the destination is registered.
+    const reuse = wanted.find(item => item.building === this.cached?.building) && this.cached
+    if (reuse) this.cached = undefined
+    for (const [id, slot] of this.active) {
+      if (!wanted.some(item => item.building === slot.building)) this.unload(id)
+    }
+    for (const { building } of wanted) if (!this.active.has(building.id)) {
+      this.load(building, building === reuse?.building ? reuse : undefined)
+    }
+    const next = wanted.length < cap ? nearest.find(item =>
+      !this.active.has(item.building.id) && item.distance <= PREPARE_RADIUS) : undefined
+    const retained = nearest.find(item => item.building === this.cached?.building)
+    this.predicted = next && (!retained || next.distance + SWITCH_MARGIN < retained.distance)
+      ? next.building : undefined
+    this.schedule()
   }
 
-  private load(building: Building) {
-    const interior = generateInterior(building, this.pool)
+  private recipe(building: Building) {
+    const ready = this.recipes.get(building)
+    if (ready) return ready
+    const recipe = prepareInterior(building)
+    this.recipes.set(building, recipe)
+    return recipe
+  }
+
+  // Build at most one packed CPU recipe per idle slice. Read the latest
+  // prediction inside the callback so a teleport cannot start a stale job.
+  private schedule() {
+    if (this.disposed || this.idle !== undefined || typeof requestIdleCallback === 'undefined') return
+    if (!this.predicted && this.recipes.size === this.buildings.length) return
+    this.idle = requestIdleCallback(() => {
+      this.idle = undefined
+      if (this.disposed) return
+      const b = this.predicted ?? this.buildings.find(b => !this.recipes.has(b))
+      if (!b) return
+      if (this.recipes.has(b)) {
+        this.predicted = undefined
+        this.prewarm(b.id)
+      } else this.recipe(b)
+      this.schedule()
+    }, { timeout: this.predicted ? 180 : 1500 })
+  }
+
+  private load(building: Building, reuse?: GeneratedInterior) {
+    const interior = reuse ?? generateInterior(building, this.pool, this.recipe(building))
     this.group.add(interior.visual)
     this.active.set(building.id, interior)
     this.bus.emit('world:collider-added', { id: interior.collision.name, mesh: interior.collision })
@@ -122,7 +183,17 @@ export class InteriorStreamer {
     this.bus.emit('world:collider-removed', slot.collision.name)
     for (const collider of slot.extraColliders) this.bus.emit('world:collider-removed', collider.id)
     this.active.delete(id)
-    slot.dispose()
+    slot.visual.removeFromParent()
+    for (const [i, pane] of slot.doors.entries()) {
+      pane.position.x = slot.building.offset + (i ? 1 : -1) * slot.building.doorWidth / 4
+      pane.userData.opened = false
+    }
+    if (this.disposed || !this.buildings.includes(slot.building)) {
+      slot.dispose()
+      return
+    }
+    this.cached?.dispose()
+    this.cached = slot
   }
 
   dispose(): void {
@@ -130,6 +201,11 @@ export class InteriorStreamer {
     this.disposed = true
     this.leave()
     for (const id of [...this.active.keys()]) this.unload(id)
+    this.cached?.dispose()
+    this.cached = undefined
+    if (this.idle !== undefined) cancelIdleCallback(this.idle)
+    this.predicted = this.scene = this.renderer = undefined
+    this.recipes.clear()
     this.group.removeFromParent()
     this.group.clear()
     this.buildings = []
@@ -140,7 +216,49 @@ export class InteriorStreamer {
   isActive(id: string): boolean { return this.active.has(id) }
   get activeCount(): number { return this.active.size }
   get activeLabelCount(): number { return this.pool.activeLabelCount }
+  get preparedId(): string | undefined { return this.cached?.building.id }
   getExtraSolidColliders() {
     return [...this.active.values()].flatMap(slot => slot.extraColliders)
+  }
+
+  /** Build a detached room ahead of a predicted approach without registering
+   * physics, emitting events, or adding visible geometry. */
+  prewarm(buildingId: string): boolean {
+    if (this.disposed) return false
+    if (this.active.has(buildingId) || this.preparedId === buildingId) return true
+    const building = this.buildings.find(b => b.id === buildingId)
+    if (!building) return false
+    this.cached?.dispose()
+    this.cached = undefined
+    const slot = generateInterior(building, this.pool, this.recipe(building))
+    this.cached = slot
+    const renderer = this.renderer, scene = this.scene
+    if (renderer?.compileAsync && scene) {
+      // Prepare the on-screen program with the live fog. A separate tiny
+      // draw uploads all buffer and texture data without touching the canvas.
+      const camera = new OrthographicCamera(-90, 90, 90, -90, .1, 220)
+      camera.position.set(...building.center)
+      camera.position.y += 100
+      camera.rotation.x = -Math.PI / 2
+      void renderer.compileAsync(slot.visual, camera, scene).then(() => {
+        if (this.cached !== slot || renderer.xr.isPresenting) return
+        const stage = new Scene(), target = new WebGLRenderTarget(4, 4)
+        stage.fog = scene.fog
+        stage.add(slot.visual)
+        const prior = renderer.getRenderTarget()
+        const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel()
+        try {
+          renderer.setRenderTarget(target)
+          renderer.render(stage, camera)
+        } finally {
+          renderer.setRenderTarget(prior, face, mip)
+          slot.visual.removeFromParent()
+          target.dispose()
+        }
+      }).catch(error => {
+        if (!this.disposed) this.bus.emit('app:error', { source: 'world', message: String(error) })
+      })
+    }
+    return true
   }
 }
