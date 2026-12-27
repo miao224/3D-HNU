@@ -10,6 +10,8 @@ import { MIGRATION_NOTICE } from './HostElection'
 import type { HuntRound, HuntStanding } from './HuntRound'
 import { createNetworkManager } from './index'
 import { localFacing } from './LocalFacing'
+import { flushRelay, relayFixture } from './relayFixture'
+import { P2PTransport } from './P2PTransport'
 import { NetworkManager } from './NetworkManager'
 import { validAction, validHunt, validId } from './Protocol'
 
@@ -127,6 +129,64 @@ afterEach(() => {
 })
 
 describe('NetworkManager', () => {
+  it('migrates a live round over MQTT alone and syncs the preserved state to a late joiner', async () => {
+    relayFixture()
+    const members = [0, 1, 2].map(() => {
+      const bus = new EventBus()
+      const manager = new NetworkManager(bus, new P2PTransport())
+      const snapshots: RoomStateSnapshot[] = []
+      bus.on('network:snapshot', snapshot => snapshots.push(snapshot))
+      return { bus, manager, snapshots }
+    })
+    const [host, guest, late] = members
+    for (const member of members) await member.manager.init(profile)
+    const code = await host.manager.createRoom()
+    await guest.manager.joinRoom(code)
+    await flushRelay()
+    const hostId = host.manager.getSession().localId
+    expect(guest.manager.getSession()).toMatchObject({ hostId, isHost: false, path: 'relay' })
+    host.manager.publishState(round(), 'sunset')
+    await flushRelay()
+    const last = guest.snapshots.at(-1)!
+    expect(last.timeOfDay).toBe('sunset')
+    await host.manager.leaveRoom()
+    await flushRelay()
+    expect(guest.manager.getSession()).toMatchObject({ isHost: true, peerIds: [] })
+    await late.manager.joinRoom(code)
+    await flushRelay()
+    expect(late.snapshots.at(-1)).toEqual({ ...last, hostId: guest.manager.getSession().localId, revision: last.revision + 1 })
+    for (const member of members) member.manager.dispose()
+  })
+
+  it('accepts the first lobby name after a faster binary pose, then locks that name', async () => {
+    const { peer } = fixture()
+    const host = await peer('z')
+    await host.manager.createRoom()
+    const wire = host.transport.handlers!
+    wire.onPeerJoin('b')
+    wire.onMessage('b', { type: 'pose', player: {
+      peerId: 'b', nickname: '湖大学子', presetId: 'hnu-sakura', pose: pose(), updatedAt: Date.now(),
+    } })
+    for (const nickname of ['湘江乙', '冒名']) {
+      wire.onMessage('b', { type: 'profile', profile: { peerId: 'b', presetId: 'hnu-sakura', nickname } })
+      expect(host.manager.getRemotePlayers()[0].nickname).toBe('湘江乙')
+    }
+    host.manager.dispose()
+  })
+
+  it('offers the absent creator code only to an isolated guest after ten seconds', async () => {
+    const { peer } = fixture()
+    const guest = await peer('guest')
+    await guest.manager.joinRoom('HNU2')
+    guest.bus.emit('room:claim')
+    expect(guest.manager.getSession().isHost).toBe(false)
+    guest.manager.update(10)
+    guest.bus.emit('room:claim')
+    expect(guest.manager.getSession()).toMatchObject({ isHost: true, roomCode: 'HNU2', hostId: 'guest' })
+    expect(guest.manager.getSession().retry).toBeUndefined()
+    guest.manager.dispose()
+  })
+
   it('keeps all 32 teleport intents, interior updates and rescue feedback local, including pose extensions', async () => {
     const { host, guest } = await room()
     const actions = vi.fn()
@@ -319,7 +379,7 @@ describe('NetworkManager', () => {
     const { host, guest, code } = await room()
     expect(host.manager.getSession()).toMatchObject({ isHost: true, localId: 'z', hostId: 'z', peerIds: ['b'] })
     expect(guest.manager.getSession()).toEqual({
-      status: 'connected', isHost: false, localId: 'b', roomCode: code, hostId: 'z', peerIds: ['z'],
+      status: 'connected', isHost: false, path: 'relay', localId: 'b', roomCode: code, hostId: 'z', peerIds: ['z'],
     })
     expect(guest.snapshots).toHaveLength(1)
     expect(guest.snapshots[0]).toMatchObject({ roomCode: code, revision: 0, hostId: 'z' })
@@ -923,7 +983,7 @@ describe('NetworkManager', () => {
     const manager = new NetworkManager(new EventBus(), { connect, disconnect, send: vi.fn() })
     const started = manager.createRoom()
     const { roomCode } = manager.getSession()
-    const failed = expect(started).rejects.toThrow(/信令超时/)
+    const failed = expect(started).rejects.toThrow(/无法连接公共中继/)
     await vi.advanceTimersByTimeAsync(25_000)
     await failed
     expect(disconnect).toHaveBeenCalledOnce()

@@ -35,14 +35,14 @@ the models. The in-game settings panel links to the credits.
 
 ### 联机安全与权益联系
 
-联机采用纯前端 WebRTC P2P。请只向可信的人分享房间码，切勿在聊天中输入个人隐私或敏感信息。若任何素材、名称或内容涉及版权或其他权益疑虑，请通过 [GitHub Issue](https://github.com/miao224/3D-HNU/issues/new) 联系仓库维护者，注明相关内容及位置。维护者将第一时间核查并移除侵权内容。
+大厅会匿名预连公共 MQTT 中继，进房后通过中继同步房间数据，移动可自动切换到 WebRTC 直连。房间码不提供访问控制，中继上的聊天与游戏数据没有端到端加密。请只向可信的人分享房间码，切勿在聊天中输入个人隐私或敏感信息。若任何素材、名称或内容涉及版权或其他权益疑虑，请通过 [GitHub Issue](https://github.com/miao224/3D-HNU/issues/new) 联系仓库维护者，注明相关内容及位置。维护者将第一时间核查并移除侵权内容。
 
 ## 致谢（Acknowledgements）
 
 **特别致敬并感谢 [RiverFloodCity/DigitalHNU](https://github.com/RiverFloodCity/DigitalHNU)（`MITNC-1.0`）**。感谢原作者无私开源高精度湖南大学数字化三维校园模型。从南校区的教学楼、岳麓书院古建群，到东方红广场、体育馆与桃子湖，本项目中的这些校园场景均源自 DigitalHNU 的开源建模。原作者对校园细节的用心，也启发了这次网页漫游的创作。
 
 - **基础地理与开源材质**　感谢 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)（ODbL 1.0）提供地理数据，Copernicus DEM 提供高程数据，以及 [Poly Haven](https://polyhaven.com/) 与 [Tevy](https://tevy.dev/) 提供 CC0 PBR 贴图与配景资源。
-- **开源技术生态**　感谢 Three.js、Vite、Rapier（`@dimforge/rapier3d-compat`）、`@pixiv/three-vrm`、Trystero 等项目的开发者与维护者，让浏览器中的三维渲染、物理模拟、角色展示与多人联机成为可能。
+- **开源技术生态**　感谢 Three.js、Vite、Rapier（`@dimforge/rapier3d-compat`）、`@pixiv/three-vrm` 等项目的开发者与维护者，让浏览器中的三维渲染、物理模拟、角色展示与多人联机成为可能。
 
 ## Campus and geographic data
 

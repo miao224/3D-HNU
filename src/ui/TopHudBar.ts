@@ -39,7 +39,8 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   people.append(count)
   const crown = el('span', 'host-badge', '👑')
   label(crown, '房主')
-  summary.append(status, crown, phase, people)
+  const separator = el('span', 'room-separator', ' · ')
+  summary.append(status, separator, phase, people, crown)
   const fallback = el('div', 'glass copy-fallback')
   const manual = el('input', 'manual-invite')
   manual.readOnly = true
@@ -77,8 +78,10 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   }, 'copy')
   const enter = button('建房 / 进房', 'room-enter', () => open('room'))
   const retry = button('重试', 'room-retry', () => bus.emit('room:retry'))
+  const claim = button('开房', 'room-claim', () => bus.emit('room:claim'))
+  claim.title = '暂未发现该房间房主，请核对房间号或点此作为新房主开房'
   const leave = button('退房', 'room-leave', () => bus.emit('room:leave'), 'exit')
-  room.append(summary, retry, invite, enter, leave)
+  room.append(summary, retry, claim, invite, enter, leave)
 
   const modes = segment<GameModeId>('游戏模式', [
     ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'],
@@ -128,15 +131,17 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
     const online = session.status === 'connected' && !!session.hostId
     status.textContent = code || '离线'
     status.classList.toggle('online', online)
-    phase.hidden = !code
+    separator.hidden = phase.hidden = !code
     phase.textContent = !code ? '' : session.status === 'offline' ? '连接失败'
-      : session.status === 'connecting' ? '正在连接信令…'
+      : session.status === 'connecting' ? '连接中…'
       : session.status === 'reconnecting' ? '重连中…'
-      : !session.hostId ? '寻找房主…' : session.isHost ? '房主 · ' : '已联机 · '
+      : !session.hostId ? '寻主中…' : session.peerIds.length ? '' : '房主 '
     people.hidden = !online
-    count.textContent = online ? (session.peerIds.length + 1) + '人在线' : ''
+    const path = session.path === 'direct' ? '直连' : session.path === 'mixed' ? '直连+中继' : '中继'
+    count.textContent = !online ? '' : session.peerIds.length ? (session.peerIds.length + 1) + '人 · ' + path : '1人'
     crown.hidden = !online || !session.isHost
-    retry.hidden = !session.retry
+    claim.hidden = !session.retry || session.status !== 'connected' || !!session.hostId || !!session.peerIds.length
+    retry.hidden = !session.retry || session.status !== 'offline'
     invite.hidden = !code
     if (invite.hidden) hideFallback()
     enter.hidden = !!code

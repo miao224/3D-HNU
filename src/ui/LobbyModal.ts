@@ -12,7 +12,7 @@ function roomOptions({ bus, state, open }: Context, enter: () => void) {
     open(null)
     bus.emit('room:create')
   }, 'people')
-  create.append(el('small', '', '0元 P2P 房主'))
+  create.append(el('small', '', '免费中继 · 自动直连'))
   const form = el('form', 'join-form')
   const code = el('input', 'room-code')
   label(code, '4–6 位房间码或邀请链接')
@@ -113,7 +113,7 @@ export function createLobbyModal(context: Context) {
 
   const room = modal(context, '联机大厅', 'room-modal')
   room.append(
-    el('p', 'hint', '创建房间后复制邀请链接，或输入同学的 4–6 位房间码、粘贴邀请链接。'),
+    el('p', 'hint', '复制邀请链接，或输入同学的 4–6 位房间码、粘贴邀请链接。通过公共中继联机，请勿发送隐私信息。'),
     roomOptions(context, () => {}),
   )
   return { element, room, refresh: avatar.refresh }

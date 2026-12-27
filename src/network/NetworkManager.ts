@@ -9,6 +9,7 @@ import type {
 import type { TimeOfDay } from '../types/world'
 import { electHost, migrateHost, MIGRATION_NOTICE } from './HostElection'
 import { localFacing } from './LocalFacing'
+import { P2PTransport } from './P2PTransport'
 import { OfflineTransport } from './OfflineTransport'
 import { localLife, roundLife } from './PlayerState'
 import { displayText, isNetworkMessage, MAX_TOPPLED_TREE_IDS, validAction, validHunt, validId } from './Protocol'
@@ -21,6 +22,7 @@ const DISCOVERY_MS = 5000
 const CONNECT_TIMEOUT_MS = 25_000
 
 interface Peer {
+  direct?: boolean
   lastSeen: number
   lastPose: number
   lastSync: number
@@ -90,6 +92,11 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     super()
     this.facing = localFacing(bus)
     this.subscriptions = [
+      bus.on('room:claim', () => {
+        if (!this.connected || this.session.hostId || this.peers.size || !this.session.retry) return
+        delete this.session.retry
+        this.elect()
+      }),
       bus.on('gameplay:state', state => this.updateVitals(state)),
       bus.on('avatar:life-state', ({ peerId, state }) => {
         if (peerId === 'local' || peerId === this.session.localId) this.setLife(state)
@@ -140,7 +147,10 @@ export class NetworkManager extends EventTarget implements INetworkManager {
   }
 
   getSession(): NetworkSession {
-    return { ...this.session, peerIds: [...this.peers.keys()].sort() }
+    const peerIds = [...this.peers.keys()].sort()
+    const direct = peerIds.filter(id => this.peers.get(id)?.direct).length
+    const path = !direct ? 'relay' : direct === peerIds.length ? 'direct' : 'mixed'
+    return { ...this.session, peerIds, ...(peerIds.length && { path }) }
   }
 
   /** Public profile names are available before a peer sends their first pose. */
@@ -192,11 +202,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const connect = async () => {
       await closed
       if (!current()) return
-      // The MQTT library and its sockets are never loaded by a solo player.
-      const transport = this.adapter ?? new (await import('./P2PTransport').catch(() => {
-        throw new Error('联机组件加载失败，请检查网络并刷新页面。')
-      })).P2PTransport()
-      if (!current()) return
+      // A room subscription always requires explicit entry.
+      const transport = this.adapter ?? new P2PTransport()
       this.transport = transport
 
       // Some transports fire peer callbacks synchronously inside connect().
@@ -210,6 +217,13 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       const handlers: TransportHandlers = {
         onPeerJoin: id => deliver(() => this.addPeer(id)),
         onPeerLeave: id => deliver(() => this.removePeers([id])),
+        onPeersExpired: ids => deliver(() => this.removePeers(ids)),
+        onPath: (id, direct) => deliver(() => {
+          const peer = this.peers.get(id)
+          if (!peer || peer.direct === direct) return
+          peer.direct = direct
+          this.emitSession()
+        }),
         onMessage: (id, data) => deliver(() => this.receive(id, data)),
         onError: error => deliver(() => this.warn(error)),
         onStatus: status => deliver(() => {
@@ -228,7 +242,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     // Leave/supersede also settles the caller if an adapter never resolves.
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('连接信令超时，请检查网络或切换热点后点「重试」。')), CONNECT_TIMEOUT_MS)
+      timer = setTimeout(() => reject(new Error('无法连接公共中继，请检查网络后点「重试」。')), CONNECT_TIMEOUT_MS)
       this.cancelOpen = () => reject(new Error('已取消连接'))
     })
     try {
@@ -244,7 +258,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       }
       this.profile = publicProfile(this.profile, id)
       if (creating) this.snapshot = initialSnapshot(code, id)
-      this.watchVisibility()
+      if (!this.transport.managesPresence) this.watchVisibility()
       updateRoomUrl(code)
       this.emitSession()
       const callbacks = pending
@@ -446,12 +460,14 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     this.clock = Math.max(Date.now(), this.clock + (Number.isFinite(dt) && dt > 0 ? dt * 1000 : 0))
     if (this.clock < this.heartbeatDue) return
     this.heartbeatDue = this.clock + HEARTBEAT_MS
-    const stale: string[] = []
-    for (const [id, peer] of this.peers) {
-      if (this.clock - peer.lastSeen >= STALE_MS) stale.push(id)
+    if (!this.transport.managesPresence) {
+      const stale: string[] = []
+      for (const [id, peer] of this.peers) {
+        if (this.clock - peer.lastSeen >= STALE_MS) stale.push(id)
+      }
+      if (stale.length) this.removePeers(stale)
+      this.send({ type: 'heartbeat', timestamp: Date.now() })
     }
-    if (stale.length) this.removePeers(stale)
-    this.send({ type: 'heartbeat', timestamp: Date.now() })
     if (!this.session.hostId) {
       // Give an existing creator time to answer before electing among guests.
       // An isolated invitee keeps looking for the room instead of taking it over.
@@ -462,7 +478,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
           this.discoveryDue = Infinity
           this.session.retry = { roomCode: this.session.roomCode, creating: false }
           this.emitSession()
-          this.bus.emit('ui:toast', { level: 'warning', text: '仍在寻找房主，请核对房间码。若无法直连，可切换热点后点「重试」。', durationMs: 6000 })
+          this.bus.emit('ui:toast', { level: 'warning', text: '暂未发现该房间房主，请核对房间号或点「开房」作为新房主。', durationMs: 6000 })
         }
       }
     } else if (!this.session.isHost && this.snapshot?.hostId !== this.session.hostId) {
@@ -530,7 +546,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     }
     if (!this.fresh('chat:' + message.senderId + ':' + message.id)) return
     this.deliverChat(message)
-    // Chat is peer-to-peer. A living host must never have to forward ghost speech.
+    // Address ghost speech only to other ghosts. A living host never forwards it.
     const packet: NetworkMessage = action
       ? { type: 'action', action: { type: 'chat-bubble', message } }
       : { type: 'chat', message }
@@ -612,7 +628,9 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     switch (data.type) {
       case 'heartbeat': break
       case 'profile': {
-        const nickname = peer.profile?.nickname ?? peer.player?.nickname ?? data.profile.nickname
+        // Binary movement can arrive before the reliable lobby profile. Its
+        // placeholder name must never become the player's locked nickname.
+        const nickname = peer.profile?.nickname ?? data.profile.nickname
         peer.profile = publicProfile({ ...data.profile, nickname }, id)
         if (peer.player) {
           peer.player = { ...peer.player, ...peer.profile }

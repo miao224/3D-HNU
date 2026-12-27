@@ -50,6 +50,7 @@ export interface NetworkSession {
   /** True for the local solo simulation and the elected room host. */
   isHost: boolean
   peerIds: string[]
+  path?: 'relay' | 'direct' | 'mixed'
   /** Preserve the original invite and role without granting host authority. */
   retry?: Readonly<{ roomCode: string; creating: boolean }>
 }
@@ -74,6 +75,8 @@ export type NetworkMessage =
 export interface TransportHandlers {
   onPeerJoin(peerId: string): void
   onPeerLeave(peerId: string): void
+  onPeersExpired?(peerIds: string[]): void
+  onPath?(peerId: string, direct: boolean): void
   /** Validate untrusted data before treating it as a NetworkMessage. */
   onMessage(senderId: string, data: unknown): void
   onStatus(status: ConnectionStatus): void
@@ -82,6 +85,7 @@ export interface TransportHandlers {
 
 /** The same interface serves browser P2P and a future server-backed adapter. */
 export interface ITransport {
+  readonly managesPresence?: boolean
   /** Resolves to the transport-assigned local peer ID. */
   connect(roomCode: string, handlers: TransportHandlers): Promise<string>
   /** Omit peerId to broadcast. */

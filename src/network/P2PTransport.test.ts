@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getRelaySockets, joinRoom } from '@trystero-p2p/mqtt'
-import type { Room } from '@trystero-p2p/mqtt'
-import type { RemotePlayerState, TransportHandlers } from '../types/network'
-import { P2PTransport, RELAY_URLS, RTC_CONFIG } from './P2PTransport'
+import type { NetworkMessage, RemotePlayerState, TransportHandlers } from '../types/network'
+import { prepareRelay, RELAY_URLS } from './MqttRelayTransport'
+import { flushRelay, relayFixture } from './relayFixture'
+import { P2PTransport } from './P2PTransport'
 import { decodePose, encodePose, MAX_POSE_BYTES } from './PoseCodec'
 import { CHANNELS, EMOTES, isNetworkMessage, LIFE_STATES, ROLES } from './Protocol'
 
-vi.mock('@trystero-p2p/mqtt', () => ({ joinRoom: vi.fn(), getRelaySockets: vi.fn() }))
 afterEach(() => {
-  vi.resetAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -90,168 +89,202 @@ describe('PoseCodec', () => {
     expect(decodePose(new Uint8Array(MAX_POSE_BYTES + 1), 'peer')).toBeNull()
   })
 })
-
-function mqtt(socket: EventTarget, ...bytes: number[]) {
-  socket.dispatchEvent(new MessageEvent('message', { data: new Uint8Array(bytes).buffer }))
-}
-
-function fakeRoom(subscribe = true) {
-  const socket = new EventTarget() as WebSocket
-  vi.mocked(getRelaySockets).mockImplementationOnce(() => {
-    if (subscribe) queueMicrotask(() => mqtt(socket, 0x90, 4, 0, 1, 0, 0))
-    return { [RELAY_URLS[0]]: socket }
-  })
-  const channels = new Map<string, ReturnType<typeof channel>>()
-  function channel() {
-    return { send: vi.fn(async () => {}), onMessage: vi.fn(), onReceive: vi.fn() }
-  }
-  const room = {
-    leave: vi.fn(async () => {}), getSelf: vi.fn(async () => ({ peerId: 'transport-id' })),
-    onPeerJoin: vi.fn(), onPeerLeave: vi.fn(), onError: vi.fn(),
-    makeAction: (name: string) => {
-      const next = channel()
-      channels.set(name, next)
-      return next
-    },
-  }
-  vi.mocked(joinRoom).mockReturnValueOnce(room as unknown as Room)
-  return { room, channels, socket }
-}
-
 function listeners(): TransportHandlers {
-  return { onStatus: vi.fn(), onPeerJoin: vi.fn(), onPeerLeave: vi.fn(), onError: vi.fn(), onMessage: vi.fn() }
+  return { onStatus: vi.fn(), onPath: vi.fn(), onPeerJoin: vi.fn(), onPeerLeave: vi.fn(), onError: vi.fn(), onMessage: vi.fn() }
 }
 
-describe('P2PTransport', () => {
-  it('waits beyond local identity and CONNACK until one healthy relay acknowledges discovery', async () => {
+async function pair() {
+  const a = new P2PTransport(), b = new P2PTransport()
+  const left = listeners(), right = listeners()
+  const id = await a.connect('hnu2', left)
+  const other = await b.connect('HNU2', right)
+  await flushRelay()
+  return { a, b, left, right, id, other }
+}
+
+describe('hybrid transport', () => {
+  it('uses parallel anonymous sockets, waits for a matching SUBACK, parses split frames and retries failed brokers', async () => {
     vi.useFakeTimers()
-    const { socket } = fakeRoom(false)
-    const backup = new EventTarget() as WebSocket
-    vi.mocked(getRelaySockets).mockReturnValue({ [RELAY_URLS[1]]: backup })
-    const adapter = new P2PTransport()
-    const handlers = listeners()
-    const started = adapter.connect('HNU66', handlers)
-    await vi.advanceTimersByTimeAsync(0)
-    mqtt(socket, 0x20, 2, 0, 0)
-    mqtt(socket, 0x90, 4, 0, 1, 0, 128)
-    await vi.advanceTimersByTimeAsync(500)
+    const sockets = relayFixture(false)
+    prepareRelay()
+    await flushRelay()
+    expect(sockets.map(s => s.url)).toEqual(RELAY_URLS)
+    for (const socket of sockets) expect(socket.sent.map(p => p[0])).toEqual([16])
+    const transport = new P2PTransport(), handlers = listeners()
+    const ready = transport.connect('hnu2', handlers)
+    for (const socket of sockets) socket.receive(32, 2, 0, 0)
+    expect(new TextDecoder().decode(sockets[0].sent[1].subarray(6, -1))).toBe('3dhnu/v2/7f75b75e/HNU2')
+    sockets[0].receive(144, 3, 0, 1, 128)
+    sockets[1].receive(144, 3, 0, 2, 0)
+    sockets[2].receive(144, 3, 0)
     expect(handlers.onStatus).not.toHaveBeenCalledWith('connected')
-    mqtt(backup, 0x90, 4, 0, 2, 0, 0)
-    await expect(started).resolves.toBe('transport-id')
+    sockets[2].receive(1, 1, 208, 0)
+    await ready
     expect(handlers.onStatus).toHaveBeenCalledWith('connected')
+    expect(sockets[2].sent.at(-1)![0]).toBe(0x32)
+    sockets[2].onclose?.()
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sockets.length).toBe(6)
+    sockets[3].receive(32, 2, 0, 0, 144, 3, 0, 1, 0)
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('connected')
+    await transport.disconnect()
     expect(vi.getTimerCount()).toBe(0)
-    await adapter.disconnect()
   })
 
-  it('reports all-relay failure and cancels pending discovery on leave without leaking timers', async () => {
+  it('cancels stalled startup and never reuses an old subscription', async () => {
     vi.useFakeTimers()
-    for (const failure of [true, false]) {
-      const { room } = fakeRoom(false)
-      const adapter = new P2PTransport()
-      const handlers = listeners()
-      const started = adapter.connect('HNU666', handlers)
-      await vi.advanceTimersByTimeAsync(0)
-      if (failure) {
-        for (const [listener] of room.onError.mock.calls) listener({ code: 'relay-failed' })
-      } else await adapter.disconnect()
-      await expect(started).rejects.toThrow(failure ? /信令/ : /取消/)
-      expect(handlers.onStatus).not.toHaveBeenCalledWith('connected')
-      expect(room.leave).toHaveBeenCalledOnce()
-      expect(vi.getTimerCount()).toBe(0)
+    const sockets = relayFixture(false)
+    const transport = new P2PTransport()
+    const failed = expect(transport.connect('HNU2', listeners())).rejects.toThrow(/取消/)
+    await vi.advanceTimersByTimeAsync(22000)
+    await transport.disconnect()
+    await failed
+    expect(sockets.every(s => s.readyState === 3)).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('deduplicates announcements, targeted events, and bye across brokers including delayed copies', async () => {
+    const sockets = relayFixture()
+    const { a, b, left, right, other } = await pair()
+    expect(left.onPeerJoin).toHaveBeenCalledExactlyOnceWith(other)
+    expect(right.onPeerJoin).toHaveBeenCalledOnce()
+    const third = new P2PTransport(), observer = listeners()
+    const id = await third.connect('HNU2', observer)
+    await flushRelay()
+    a.send({ type: 'sync-request' })
+    await flushRelay()
+    b.send({ type: 'action', action: { type: 'detonate' } })
+    third.send({ type: 'action', action: { type: 'detonate' } })
+    await flushRelay()
+    expect(left.onMessage).toHaveBeenCalledTimes(2)
+    expect(left.onMessage).toHaveBeenCalledWith(id, { type: 'action', action: { type: 'detonate' } })
+    const previous = sockets[3].sent.at(-1)!
+    const message = { id: 'chat', text: '你好', senderId: 'a', senderName: '甲', timestamp: 123 }
+    a.send({ type: 'chat', message }, other)
+    await flushRelay()
+    expect(right.onMessage).toHaveBeenCalledWith(expect.any(String), { type: 'chat', message })
+    expect(observer.onMessage).not.toHaveBeenCalledWith(expect.any(String), { type: 'chat', message })
+    await b.disconnect()
+    sockets[0].receive(...previous)
+    expect(left.onPeerLeave).toHaveBeenCalledExactlyOnceWith(other)
+    expect(left.onPeerJoin).toHaveBeenCalledTimes(2)
+    expect(left.onMessage).toHaveBeenCalledTimes(2)
+    await a.disconnect()
+    await third.disconnect()
+  })
+
+  it('refreshes every 3 seconds and expires a silent peer after 10 seconds', async () => {
+    vi.useFakeTimers()
+    const sockets = relayFixture()
+    const { a, b, left, other } = await pair()
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(left.onPeerLeave).not.toHaveBeenCalled()
+    for (const s of sockets.slice(3)) s.silent = true
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(left.onPeerLeave).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(left.onPeerLeave).toHaveBeenCalledExactlyOnceWith(other)
+    await a.disconnect()
+    await b.disconnect()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('caps moving relay poses at 10 Hz, idles at 1 Hz, preserves extended poses and never delays events', async () => {
+    vi.useFakeTimers()
+    const sockets = relayFixture()
+    const { a, b, right, id } = await pair()
+    for (let i = 0; i < 40; i++) {
+      a.send({ type: 'pose', player: { ...base, pose: { ...base.pose, yaw: Math.min(18, i) }, updatedAt: base.updatedAt + i } })
+      await vi.advanceTimersByTimeAsync(50)
     }
+    expect(right.onMessage).toHaveBeenCalledTimes(11)
+    const frames = sockets[0].sent.filter(p => p[0] === 0x30)
+    expect(frames).toHaveLength(11)
+    expect(frames[0].length).toBeLessThan(100)
+    const pose = { ...base.pose, hp: 0, lifeState: 'ghost' as const, speechBubble: {
+      id: 'msg', text: '幽灵', channel: 'ghost' as const, expiresAt: Date.now() + 5000,
+    } }
+    a.send({ type: 'pose', player: { ...base, pose } })
+    a.send({ type: 'action', action: { type: 'detonate' } })
+    await flushRelay()
+    expect(right.onMessage).toHaveBeenNthCalledWith(12, id, expect.objectContaining({ player: expect.objectContaining({ pose }) }))
+    expect(right.onMessage).toHaveBeenLastCalledWith(id, { type: 'action', action: { type: 'detonate' } })
+    await a.disconnect()
+    await b.disconnect()
   })
 
-  it('sends V2 pose, speech and combat fields over the bounded WebRTC channels', async () => {
-    const { channels } = fakeRoom()
-    const adapter = new P2PTransport()
-    const handlers = listeners()
-    await adapter.connect('HNU2', handlers)
-    const speechBubble = { id: 'note', text: '悄'.repeat(240), channel: 'ghost' as const, expiresAt: Date.now() + 5000 }
-    const pose = { ...base.pose, lifeState: 'ghost' as const, hp: 0, maxHp: 100, downedTimeLeft: 0, speechBubble }
-    const message = { ...speechBubble, senderId: 'peer', senderName: '同学', timestamp: Date.now(), bubble: true }
-    adapter.send({ type: 'pose', player: { ...base, pose } })
-    adapter.send({ type: 'chat', message })
-    adapter.send({ type: 'action', action: { type: 'pvp-sos', activeUntil: Date.now() + 5000 } }, 'host')
-    for (const name of ['pose', 'chat', 'action']) {
-      const channel = channels.get(name)!
-      const [payload, options] = channel.send.mock.calls[0] as unknown as [Uint8Array, { target?: string }]
-      if (name === 'pose') {
-        expect(payload.byteLength).toBeGreaterThan(545)
-        expect(channel.onReceive.mock.calls[0][0]({ byteLength: payload.byteLength })).toBe(true)
-      }
-      if (name === 'action') expect(options.target).toBe('host')
-      channel.onMessage.mock.calls[0][0](payload, { peerId: 'peer' })
-    }
-    expect(handlers.onMessage).toHaveBeenNthCalledWith(1, 'peer', expect.objectContaining({
-      type: 'pose', player: expect.objectContaining({ pose }),
-    }))
-    expect(handlers.onMessage).toHaveBeenNthCalledWith(2, 'peer', { type: 'chat', message })
-    expect(handlers.onMessage).toHaveBeenNthCalledWith(3, 'peer', { type: 'action', action: expect.objectContaining({ type: 'pvp-sos' }) })
-    await adapter.disconnect()
-  })
-  it('uses the installed room API and routes targeted binary and typed data on five channels', async () => {
-    const { channels } = fakeRoom()
-    const handlers = listeners()
-    const adapter = new P2PTransport()
-    await expect(adapter.connect('ab2z', handlers)).resolves.toBe('transport-id')
-    expect(joinRoom).toHaveBeenCalledWith(expect.objectContaining({
-      appId: '3d-hnu-campus-v1', relayConfig: expect.objectContaining({ urls: RELAY_URLS }), rtcConfig: RTC_CONFIG,
-    }), 'AB2Z')
-    expect([...channels.keys()]).toEqual(['pose', 'profile', 'chat', 'state', 'action'])
-    adapter.send({ type: 'pose', player: base }, 'target')
-    adapter.send({ type: 'sync-request' })
-    adapter.send({ type: 'action', action: { type: 'detonate' } })
-    const pose = channels.get('pose')!
-    expect(pose.send).toHaveBeenCalledWith(encodePose(base), expect.objectContaining({ target: 'target' }))
-    expect(channels.get('state')?.send).toHaveBeenCalledWith({ type: 'sync-request' }, expect.anything())
-    expect(channels.get('action')?.send).toHaveBeenCalledTimes(1)
-    expect(pose.onReceive.mock.calls[0][0]({ byteLength: 60000 })).toBe(false)
-    pose.onMessage.mock.calls[0][0](encodePose(base), { peerId: 'sender' })
-    expect(handlers.onMessage).toHaveBeenCalledExactlyOnceWith('sender', expect.objectContaining({ type: 'pose' }))
-    channels.get('state')!.onMessage.mock.calls[0][0]({ type: 'action' }, { peerId: 'sender' })
-    expect(handlers.onMessage).toHaveBeenCalledOnce()
-    await adapter.disconnect()
+  it('fragments large snapshots below 16 KiB and assembles the event only once without CompressionStream', async () => {
+    const sockets = relayFixture()
+    vi.stubGlobal('CompressionStream', undefined)
+    const { a, b, right, id } = await pair()
+    const snapshot = { toppledTreeIds: Array.from({ length: 1000 }, (_, n) => 'campus-tree-very-long-id-' + n) }
+    a.send({ type: 'snapshot', snapshot } as NetworkMessage)
+    await flushRelay()
+    expect(sockets[0].sent.length).toBeGreaterThan(5)
+    expect(sockets.every(s => s.sent.every(p => p.length < 16384))).toBe(true)
+    expect(right.onMessage).toHaveBeenCalledExactlyOnceWith(id, { type: 'snapshot', snapshot })
+    await a.disconnect()
+    await b.disconnect()
   })
 
-  it('aborts every subscription and leaves each room once including partial setups', async () => {
-    const first = fakeRoom()
-    const second = fakeRoom()
-    const adapter = new P2PTransport()
-    const handlers = listeners()
-    await adapter.connect('HNU2', handlers)
-    await adapter.connect('HNU3', handlers)
-    expect(first.room.leave).toHaveBeenCalledOnce()
-    const channel = first.channels.get('pose')!
-    expect(channel.onMessage.mock.calls[0][1].signal.aborted).toBe(true)
-    channel.onMessage.mock.calls[0][0](encodePose(base), { peerId: 'late' })
-    expect(handlers.onMessage).not.toHaveBeenCalled()
-    await adapter.disconnect()
-    await adapter.disconnect()
-    expect(second.room.leave).toHaveBeenCalledOnce()
-
-    const partial = fakeRoom()
-    partial.room.getSelf.mockRejectedValueOnce(new Error('identity failed'))
-    await expect(adapter.connect('HNU4', handlers)).rejects.toThrow('identity failed')
-    expect(partial.room.leave).toHaveBeenCalledOnce()
+  it('compresses large snapshots when supported and decodes the original state once', async () => {
+    const sockets = relayFixture()
+    const { a, b, right, id } = await pair()
+    const snapshot = { toppledTreeIds: Array.from({ length: 1000 }, (_, n) => 'tree-' + n) }
+    const before = sockets[0].sent.length
+    a.send({ type: 'snapshot', snapshot } as NetworkMessage)
+    await vi.waitFor(() => expect(right.onMessage).toHaveBeenCalledExactlyOnceWith(id, { type: 'snapshot', snapshot }))
+    const published = sockets[0].sent.slice(before).filter(packet => packet[0] === 0x32)
+    expect(published).toHaveLength(1)
+    expect(published[0].length).toBeLessThan(4096)
+    await a.disconnect()
+    await b.disconnect()
   })
 
-  it('coalesces congested poses and continues to send reliable actions', async () => {
-    const { channels } = fakeRoom()
-    const adapter = new P2PTransport()
-    await adapter.connect('HNU2', listeners())
-    const channel = channels.get('pose')!
-    let resolve!: () => void
-    const busy = new Promise<void>(done => { resolve = done })
-    channel.send.mockReturnValueOnce(busy)
-    for (let i = 0; i < 100; i++) {
-      adapter.send({ type: 'pose', player: { ...base, updatedAt: base.updatedAt + i } })
-    }
-    adapter.send({ type: 'action', action: { type: 'detonate' } })
-    expect(channels.get('action')?.send).toHaveBeenCalledTimes(1)
-    expect(channel.send).toHaveBeenCalledOnce()
-    resolve()
-    await vi.waitFor(() => expect(channel.send).toHaveBeenCalledTimes(2))
-    expect(channel.send).toHaveBeenLastCalledWith(encodePose({ ...base, updatedAt: base.updatedAt + 99 }), expect.anything())
-    await adapter.disconnect()
+  it('keeps the relay usable through an ICE setup error and skips old replays beyond the dedup window', async () => {
+    const sockets = relayFixture()
+    vi.stubGlobal('RTCPeerConnection', class {
+      constructor() { throw new Error('blocked') }
+    })
+    const { a, b, right } = await pair()
+    a.send({ type: 'action', action: { type: 'detonate' } })
+    const delayed = sockets[0].sent.at(-1)!
+    for (let i = 0; i < 512; i++) a.send({ type: 'sync-request' })
+    await flushRelay()
+    sockets[3].receive(...delayed)
+    expect(right.onMessage).toHaveBeenCalledTimes(513)
+    expect(right.onError).not.toHaveBeenCalled()
+    expect(right.onPeerLeave).not.toHaveBeenCalled()
+    await a.disconnect()
+    await b.disconnect()
+  })
+
+  it('upgrades only movement and immediately restores relay poses on channel failure', async () => {
+    relayFixture()
+    const channel = { label: 'pose', readyState: 'open', bufferedAmount: 0, send: vi.fn(), close: vi.fn(), onopen: () => {}, onclose: () => {} }
+    vi.stubGlobal('RTCPeerConnection', class {
+      createDataChannel() { return channel }
+      async setLocalDescription() {}
+      close() {}
+    })
+    const { a, b, left, right, id, other } = await pair()
+    const [out, sender, receiver] = id < other ? [a, left, right] as const : [b, right, left] as const
+    channel.onopen()
+    expect(sender.onPath).toHaveBeenCalledWith(expect.any(String), true)
+    out.send({ type: 'pose', player: base })
+    out.send({ type: 'pose', player: base })
+    out.send({ type: 'action', action: { type: 'detonate' } })
+    await flushRelay()
+    expect(channel.send).toHaveBeenCalledTimes(2)
+    expect(receiver.onMessage).toHaveBeenCalledOnce()
+    channel.onclose()
+    expect(sender.onPath).toHaveBeenLastCalledWith(expect.any(String), false)
+    out.send({ type: 'pose', player: base })
+    await flushRelay()
+    expect(receiver.onMessage).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ type: 'pose' }))
+    expect(sender.onError).not.toHaveBeenCalled()
+    await a.disconnect()
+    await b.disconnect()
   })
 })

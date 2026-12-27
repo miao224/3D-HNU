@@ -11,6 +11,7 @@ import { activeHuntArena, arenaAllowsLandmark, demolitionView, guestArrival } fr
 import { loadPlayableCampus } from './WorldPhysics'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
+import { cancelPreparation, prepareRelay } from '../network/MqttRelayTransport'
 import { localFacing } from '../network/LocalFacing'
 import { sanctuaryId } from './Monuments'
 import { createPhysicsWorld } from '../physics'
@@ -109,6 +110,13 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
     bus.on('world:interior-zone', status => { uiState.interiorZone = status })
     ui.mount(root, uiState)
+    prepareRelay()
+    listeners.signal.addEventListener('abort', cancelPreparation)
+    bus.on('controls:enabled', enabled => {
+      if (enabled) queueMicrotask(() => {
+        if (network.getSession().status === 'offline') cancelPreparation()
+      })
+    })
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
     physics.registerStaticBox('protected-monument-plinth', [0, 2.5, 0], [3.2, 2.5, 3.2], 'protected')
     if (listeners.signal.aborted) return
@@ -448,6 +456,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       renderOnce: () => renderer.render(scene, camera),
     }
   }
+  prepareRelay()
   bus.emit('app:ready')
 
   function frame(dt: number) {

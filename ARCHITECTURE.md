@@ -145,7 +145,7 @@ belongs to world. Gameplay owns `HideAndSeekMode.ts` and `PropLayout.ts`.
 
 **wt-v5-ui-settings-sports**
 
-- `src/network/` (15) contains `HostElection.test.ts`, `HostElection.ts`,
+- `src/network/` (18) contains `DirectPeer.ts`, `MqttRelayTransport.ts`, `relayFixture.ts`, `HostElection.test.ts`, `HostElection.ts`,
   `HuntRound.ts`, `LocalFacing.ts`, `NetworkManager.test.ts`, `NetworkManager.ts`,
   `OfflineTransport.ts`, `P2PTransport.test.ts`, `P2PTransport.ts`, `PlayerState.ts`,
   `PoseCodec.ts`, `Protocol.ts`, `RoomCode.test.ts`, `RoomCode.ts`, `index.ts`.
@@ -362,15 +362,19 @@ distinguishes existing core wiring from work that belongs to features.
 | Touch UI | Controls consumes `controls:move`, `controls:look`, `controls:jump` and `controls:sprint`. Keyboard and touch share the same sampled frame. |
 | Controls or UI | Gameplay consumes `controls:primary`, `controls:secondary`, `controls:interact` and `gameplay:weapon`. Send resolved requests via `room:action`. UI handles its menu, chat and toast events. |
 | Room or chat UI | Core forwards `room:create`, `room:join`, `room:retry`, `room:leave` and `chat:send`. Network emits `network:session`, `network:players`, `network:peer-left` and `chat:message`. |
-| Solo or host | Core applies `room:action` locally. A guest sends it to the host. Network authenticates the sender, validates input and emits `network:action` only to the authority. The host resolves hits and mode changes. |
+| Solo or host | Core applies `room:action` locally. A guest sends it to the host. Network checks the advertised sender ID, validates input and emits `network:action` only to the authority. The host resolves hits and mode changes. |
 | Gameplay | Emit `gameplay:state` after state changes and `gameplay:demolition` once per explosion. Core forwards these to the connected host's manager for replication. |
 | Replica | Network emits validated `network:snapshot` and `network:demolition`. Core applies snapshots for state and separate deduplicated events for effects. Avoid echoing received effects. |
 
 Solo play has `isHost: true` and `status: 'offline'`. The network manager owns
 pose throttling, identity, cached snapshots, host election and monotonically
-increasing revisions. Accept snapshots from the elected host only. Use
-`@trystero-p2p/mqtt` for the [Trystero MQTT adapter](https://github.com/dmotz/trystero/blob/main/docs/api.md)
-with WSS signaling and WebRTC/STUN. Preserve `ITransport` for future adapters.
+increasing revisions. Accept snapshots from the elected host only.
+`P2PTransport` implements `ITransport` over three public MQTT 3.1.1 WSS brokers.
+The lobby briefly prepares anonymous connections, then explicit room entry subscribes
+to `3dhnu/v2/7f75b75e/<code>`. Peers need a common broker. Sender IDs and room codes
+are public routing information and provide no authentication or confidentiality.
+Events and WebRTC negotiation use QoS 1. Poses use QoS 0 at about 10 Hz or a
+per-peer WebRTC channel at 20 Hz. Presence runs independently of game frames.
 Keep chat as text and user-supplied VRM files local.
 
 ## Assets and static deployment

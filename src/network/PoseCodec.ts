@@ -12,7 +12,7 @@ export const MAX_POSE_BYTES = 2048
 const utf8 = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
-export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8Array {
+export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8Array<ArrayBuffer> {
   const prop = pose.morphedPropId ? utf8.encode(pose.morphedPropId) : null
   const bubble = pose.speechBubble
   const id = bubble && utf8.encode(bubble.id)
