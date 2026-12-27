@@ -1,4 +1,7 @@
-# 3D-HNU third-party notices
+# 3D-HNU license and third-party notices
+
+3D-HNU © 2026 miao224 is distributed under [MITNC-1.0](./LICENSE).
+Third-party software, datasets and assets retain their respective licenses.
 
 The three campus chunks and four extracted prop models ship with their
 [asset-specific credits](public/assets/credits/README.md), [license](public/assets/credits/LICENSE)
