@@ -974,7 +974,7 @@ describe('campus UI lifecycle', () => {
 
     const durationGroup = root.find('duration-presets')
     expect(durationGroup.children.map(c => c.dataset.preset)).toEqual(['quick', 'standard', 'long'])
-    expect(durationGroup.children.map(c => c.text)).toEqual(['快局 120s/12分', '标准 180s/20分(默认)', '持久 240s/30分'])
+    expect(durationGroup.children.map(c => c.text)).toEqual(['快局 藏60s/搜12分', '标准 藏90s/搜20分(默认)', '持久 藏120s/搜30分'])
     expect(durationGroup.children[1].attributes.get('aria-pressed')).toBe('true')
 
     arenaGroup.children[1].click()
@@ -987,7 +987,7 @@ describe('campus UI lifecycle', () => {
       { type: 'set-duration', preset: 'quick' },
       { type: 'set-duration', preset: 'long' },
     ])
-    expect(root.find('mode-guide').text).toContain('180 秒')
+    expect(root.find('mode-guide').text).toContain('90 秒')
     expect(root.find('mode-guide').text).toContain('20 分钟')
     expect(root.find('mode-guide').text).toContain('14 种')
     ui.dispose()

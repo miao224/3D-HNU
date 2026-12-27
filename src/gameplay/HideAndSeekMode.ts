@@ -21,9 +21,9 @@ import type { Aim } from './Scanner'
 import { botId, SoloPropBots } from './SoloPropBots'
 
 export const HIDE_SEEK_PRESETS = {
-  quick: { hidingDurationSec: 120, seekingDurationSec: 720 },
-  standard: { hidingDurationSec: 180, seekingDurationSec: 1200 },
-  long: { hidingDurationSec: 240, seekingDurationSec: 1800 },
+  quick: { hidingDurationSec: 60, seekingDurationSec: 720 },
+  standard: { hidingDurationSec: 90, seekingDurationSec: 1200 },
+  long: { hidingDurationSec: 120, seekingDurationSec: 1800 },
 } as const
 
 export const DEFAULT_ARENA_ID: HideSeekArenaId = 'core-academic'

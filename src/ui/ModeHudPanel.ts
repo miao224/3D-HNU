@@ -18,9 +18,9 @@ const arenaChoices: readonly [HideSeekArenaId, string, string][] = [
   ['full-campus', '桃子湖全图', '桃子湖全图'],
 ]
 const durationChoices: readonly ['quick' | 'standard' | 'long', string][] = [
-  ['quick', '快局 120s/12分'],
-  ['standard', '标准 180s/20分(默认)'],
-  ['long', '持久 240s/30分'],
+  ['quick', '快局 藏60s/搜12分'],
+  ['standard', '标准 藏90s/搜20分(默认)'],
+  ['long', '持久 藏120s/搜30分'],
 ]
 export interface ActiveBuff {
   id: string

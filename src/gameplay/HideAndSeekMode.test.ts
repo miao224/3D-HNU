@@ -79,7 +79,7 @@ describe('multi-seeker hunt and public settlement', () => {
     const older = decorations()
     expect(older.length).toBeGreaterThan(0)
     const local = pose([135, 0, 80])
-    f.advance(180, local)
+    f.advance(90, local)
     expect(f.controls.at(-1)).toBe(true)
     f.game.handleAction({ type: 'tag', targetId: 'b' }, 'b')
     expect(read().scores.b).toBe(25)
@@ -285,24 +285,24 @@ describe('surveyed arenas and room layouts', () => {
 })
 
 describe('Prop Hunt', () => {
-  it('defaults to core-academic arena and 180s / 1200s standard timers, blinds solo seeker, and completes a five-bot win', async () => {
+  it('defaults to core-academic arena and 90s / 1200s standard timers, blinds solo seeker, and completes a five-bot win', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
     expect(f.game.getState().hideSeek).toMatchObject({
       phase: 'lobby',
       arenaId: 'core-academic',
-      hidingDurationSec: 180,
+      hidingDurationSec: 90,
       seekingDurationSec: 1200,
       durationPreset: 'standard',
     })
     f.bus.emit('controls:interact')
     expect(f.game.getRole('local')).toBe('seeker')
     expect(f.game.getState().hideSeek).toMatchObject({
-      phase: 'hiding', timeLeft: 180, soloBotsCount: 5, arenaId: 'core-academic',
+      phase: 'hiding', timeLeft: 90, soloBotsCount: 5, arenaId: 'core-academic',
     })
     expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeDefined()
     expect(f.controls).toEqual([false])
-    f.advance(179)
+    f.advance(89)
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeDefined()
     f.bus.emit('controls:primary')
     expect(f.actions).toHaveLength(1)
@@ -334,13 +334,13 @@ describe('Prop Hunt', () => {
     expect(f.controls).toEqual([false, true, false, true])
   })
 
-  it('supports 12m / 20m / 30m duration presets (120/720, 180/1200, 240/1800)', async () => {
+  it('keeps 60s / 90s / 120s hiding and 12m / 20m / 30m seeking presets', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
     expect(HIDE_SEEK_PRESETS).toEqual({
-      quick: { hidingDurationSec: 120, seekingDurationSec: 720 },
-      standard: { hidingDurationSec: 180, seekingDurationSec: 1200 },
-      long: { hidingDurationSec: 240, seekingDurationSec: 1800 },
+      quick: { hidingDurationSec: 60, seekingDurationSec: 720 },
+      standard: { hidingDurationSec: 90, seekingDurationSec: 1200 },
+      long: { hidingDurationSec: 120, seekingDurationSec: 1800 },
     })
     for (const preset of ['quick', 'standard', 'long'] as const) {
       f.act({ type: 'set-duration', preset })
@@ -352,8 +352,8 @@ describe('Prop Hunt', () => {
     }
     f.act({ type: 'set-duration', preset: 'quick' })
     f.act({ type: 'start-round' })
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 120 })
-    f.advance(120)
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 60 })
+    f.advance(60)
     expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 720 })
     f.game.dispose()
   })
@@ -470,7 +470,7 @@ describe('Prop Hunt', () => {
     expect(Math.hypot(ix, iz)).toBeGreaterThan(0)
 
     // Advance into seeking and into the final 90s window -> periodic soft pulse fires.
-    f.advance(180, pose([30, 0, 10]))
+    f.advance(90, pose([30, 0, 10]))
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.sound.play.mockClear()
     f.advance(1111, pose([30, 0, 10])) // timeLeft now 89s (inside final 90s)
@@ -523,7 +523,7 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [], true, [], [])
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(180)
+    f.advance(90)
     f.advance(44.99)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle')).toHaveLength(5)
     f.advance(15.01)
@@ -594,7 +594,7 @@ describe('Prop Hunt', () => {
     f.game.setMode('hide-and-seek')
     vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(180)
+    f.advance(90)
     f.bus.emit('controls:secondary')
     expect(f.scene.getObjectByName('notes')).toBeDefined()
     expect(f.game.getState().hideSeek.scores.local).toBe(25)
@@ -629,7 +629,7 @@ describe('Prop Hunt', () => {
     f.game.setMode('hide-and-seek')
     vi.spyOn(Math, 'random').mockReturnValueOnce(0)
     f.act({ type: 'start-round' })
-    f.advance(180)
+    f.advance(90)
     f.act({ type: 'tag', targetId: 'peer' })
     expect(f.game.getState().hideSeek.caughtIds).toEqual([])
     expect(f.sound.playCue).toHaveBeenCalledWith('tag-miss', expect.any(Array))
@@ -662,7 +662,7 @@ describe('Prop Hunt', () => {
     f.game.setMode('hide-and-seek')
     vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(180, pose([0, 0, -7]))
+    f.advance(90, pose([0, 0, -7]))
     f.act({ type: 'morph', propId: 'stall' })
     f.game.handleAction(fire, 'seeker')
     expect(f.game.getRole('local')).toBe('spectator')
@@ -689,7 +689,7 @@ describe('Prop Hunt', () => {
     f.game.applySnapshot(snapshot(updated, 2))
     expect(f.game.getState().hideSeek.scores.local).toBe(25)
     expect(f.scene.getObjectByName('notes')).toBeDefined()
-    f.advance(180)
+    f.advance(90)
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.game.applySnapshot(snapshot({ ...updated, hideSeek: {
       ...updated.hideSeek, phase: 'round-end', winner: 'seekers', caughtIds: ['local'], timeLeft: 0,
