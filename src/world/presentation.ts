@@ -309,10 +309,9 @@ export class CampusPresentation {
       mesh.visible = distance <= (far ? architecture : effectiveFog * 1.05)
       if (profiles && distantCount < mesh.instanceMatrix.count) {
         if (!mesh.visible) {
-          // A fog-out must not leave the bin in its trimmed state when the
-          // camera returns from beyond the fog horizon.
+          // Restore the structural prefix while keeping hysteresis state so a
+          // fog excursion cannot cause a detail pop at the 70/78m boundary.
           mesh.count = mesh.instanceMatrix.count
-          bin.trimmed = false
           continue
         }
         // Keep a small return hysteresis after a trim batch has been reduced.
