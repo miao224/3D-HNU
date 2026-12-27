@@ -1,18 +1,22 @@
 import { Mesh, MeshBasicMaterial, PlaneGeometry } from 'three'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import type { MoveInput } from '../types/physics'
 import type { Vec3 } from '../types/world'
 import { FIXED_DT } from './FixedClock'
+import type { Walkability } from './Walkability'
 import { PhysicsWorld } from './PhysicsWorld'
 
 const idle: MoveInput = { right: 0, forward: 0, jump: false, sprint: false, yaw: 0 }
 const sprint = { forward: 1, sprint: true }
 let physics: PhysicsWorld
+let bus: EventBus
 
 beforeEach(async () => {
-  physics = new PhysicsWorld(new EventBus())
+  bus = new EventBus()
+  physics = new PhysicsWorld(bus)
   await physics.init()
+  physics.registerStaticBox('plaza-floor', [0, -.5, 0], [64, .5, 64], 'stone')
   physics.teleportPlayer([0, .03, 0])
 })
 afterEach(() => physics.dispose())
@@ -69,8 +73,9 @@ describe('fixed character timing', () => {
     expect(half.stepDistance).toBe(0)
     expect(end.stepDistance).toBeCloseTo(.16, 5)
     tick(sprint, FIXED_DT / 2)
+    physics.registerStaticBox('upper-hall', [5, 3.5, -10], [3, .5, 3], 'tile')
     physics.teleportPlayer([5, 4, -10])
-    expect(tick({}, .001).position).toEqual([5, 4, -10])
+    expect(tick({}, .001).position).toEqual([5, 4.03, -10])
   })
 
   it('drops whole excess ticks on a stall, retaining the fractional tick without extrapolating', () => {
@@ -85,7 +90,7 @@ describe('fixed character timing', () => {
 
   it('maintains short seam grace while gravity still acts and reports a single landing impact', () => {
     advance(10)
-    physics.removeStaticBody('__safety_ground')
+    physics.removeStaticBody('plaza-floor')
     for (let i = 0; i < 4; i++) expect(tick().grounded).toBe(true)
     expect(tick().grounded).toBe(false)
     physics.registerStaticBox('hall', [0, -3.5, 0], [10, .5, 10], 'wood')
@@ -206,10 +211,113 @@ describe('life states', () => {
     [[1179, 219, 449], [1180, 220, 450], 1],
     [[-419, -23, -449], [-420, -24, -450], -1],
   ])('clamps every flight axis near %j', (start, end, sign) => {
+    physics.setGhostMode(true)
     physics.teleportPlayer(start)
     const state = advance(90, { ghostMode: true, sprint: true, right: sign, forward: -sign, flyUp: sign })
     expect(state.position).toEqual(end)
     expect(state.velocity).toEqual([0, 0, 0])
     expect(state.landedImpact).toBe(0)
+  })
+})
+
+describe('campus traversal boundaries', () => {
+  it.each([.25, .3, .35])('does not cross a %s m wire fence at sprint speed during oblique hitches', width => {
+    const yaw = .51
+    const x = Math.sin(yaw), z = Math.cos(yaw)
+    physics.registerStaticOrientedBox('campus/plaza/wire', [0, 1.8, 0], [18, 1.8, width / 2], yaw, 'chain-link')
+    for (const sign of [-1, 1]) {
+      physics.teleportPlayer([sign * 9 * x, .03, sign * 9 * z])
+      const input = { ...sprint, yaw: yaw + (sign > 0 ? 0 : Math.PI) + .18 }
+      const approach = advance(42, input)
+      expect(Math.hypot(approach.velocity[0], approach.velocity[2])).toBeCloseTo(9.6, 3)
+      for (let i = 0; i < 45; i++) {
+        const { position: [px, , pz] } = tick({ ...input, jump: i === 0 }, i % 2 ? 1 / 120 : .24)
+        expect(sign * (px * x + pz * z)).toBeGreaterThan(width / 2 + .345)
+      }
+    }
+  })
+
+  it.each([.32, .52, .8, 1, Math.tan(47.5 * Math.PI / 180)])(
+    'follows both halves of a sloped stair mesh at grade %s, including the diagonal seam', grade => {
+      const ramp = new Mesh(new PlaneGeometry(4, Math.hypot(4, grade * 4))
+        .rotateX(-Math.PI / 2 + Math.atan(grade)), new MeshBasicMaterial())
+      ramp.position.set(0, 2 * grade, -4)
+      physics.registerStaticTrimesh('interior/a/stairs', ramp)
+      physics.registerStaticBox('interior/a/landing', [0, 4 * grade - .4, -11], [2, .4, 5])
+      expect(physics.findLanding([0, 2 * grade + .03, -4])?.[2]).toBe(-4)
+      const rescue = vi.fn()
+      bus.on('physics:void-rescue', rescue)
+      for (const forward of [1, -1]) {
+        let state = tick({ ...sprint, forward })
+        for (let i = 0; i < 120 && (forward > 0 ? state.position[2] > -8 : state.position[2] < 0); i++) {
+          state = tick({ ...sprint, forward })
+          expect(state.grounded).toBe(true)
+          expect(Math.abs(state.position[0])).toBeLessThan(.04)
+        }
+        expect(state.position[1]).toBeCloseTo((forward > 0 ? 4 * grade : 0) + .03, 2)
+      }
+      expect(rescue).not.toHaveBeenCalled()
+      ramp.geometry.dispose()
+      ramp.material.dispose()
+    },
+  )
+
+  it('rejects a 49 degree landing even with a valid storey underneath', () => {
+    const incline = new Mesh(new PlaneGeometry(15, 18).rotateX(-Math.PI / 2 + 49 * Math.PI / 180), new MeshBasicMaterial())
+    incline.position.y = 5
+    physics.registerStaticTrimesh('steep', incline)
+    expect(physics.findLanding([0, 5.03, 0])).toBeUndefined()
+    incline.geometry.dispose()
+    incline.material.dispose()
+  })
+
+  it.each(['unloaded', 'out-of-bounds'] as const)('recovers once at an %s edge and allows turning away', reason => {
+    let loaded = false
+    physics.bindCampus({
+      getChunkColliderReady: (_, z) => reason !== 'unloaded' || loaded || z > -4,
+      getMinimapConfig: () => ({
+        bounds: { minX: -50, minZ: reason === 'unloaded' ? -50 : -4, maxX: 50, maxZ: 50 },
+        northUp: true, url: 'map.webp',
+      }),
+    })
+    const rescue = vi.fn()
+    bus.on('physics:void-rescue', rescue)
+    const safe = advance(180, sprint)
+    expect(rescue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: safe.position, reason }))
+    expect(safe).toMatchObject({ grounded: true, velocity: [0, 0, 0], landedImpact: 0, stepDistance: 0 })
+    if (reason === 'unloaded') {
+      expect(physics.streamingTarget?.[2]).toBeLessThanOrEqual(-4)
+      loaded = true
+      expect(advance(30, sprint).position[2]).toBeLessThan(-5)
+    }
+    expect(advance(90, { forward: -1 }).position[2]).toBeGreaterThan(0)
+    expect(rescue).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses an indoor lower storey even when the outdoor height query is stale', () => {
+    physics.bindCampus({ getGroundHeightAt: () => -1 })
+    physics.registerStaticBox('interior/hall/basement', [0, -9.5, 0], [6, .5, 6], 'tile')
+    const rescue = vi.fn()
+    bus.on('physics:void-rescue', rescue)
+    physics.removeStaticBody('plaza-floor')
+    expect(advance(150)).toMatchObject({ grounded: true, position: [0, -8.97, 0], surface: 'tile' })
+    expect(rescue).not.toHaveBeenCalled()
+  })
+
+  it('rescues on the catch itself if the long probe falsely reports a floor, with no damage or extra steps', () => {
+    const { safety } = physics as unknown as { safety: Walkability }
+    vi.spyOn(safety, 'hasFloorBelow').mockReturnValue(true)
+    physics.registerStaticBox('platform', [100, -.5, 0], [2, .5, 2])
+    physics.teleportPlayer([100, .03, 0])
+    physics.removeStaticBody('platform')
+    const rescue = vi.fn()
+    bus.on('physics:void-rescue', rescue)
+    let maxImpact = 0
+    for (let i = 0; i < 360; i++) maxImpact = Math.max(maxImpact, tick().landedImpact ?? 0)
+    expect(rescue).toHaveBeenCalledExactlyOnceWith({
+      reason: 'void', from: [100, expect.closeTo(-24, 0), 0], to: [0, .03, 0],
+    })
+    expect(maxImpact).toBe(0)
+    expect(tick()).toMatchObject({ grounded: true, velocity: [0, 0, 0], stepDistance: 0 })
   })
 })

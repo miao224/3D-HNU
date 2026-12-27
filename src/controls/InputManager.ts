@@ -77,6 +77,7 @@ export class InputManager implements IControls {
       }),
       bus.on('avatar:life-state', ({ peerId, state }) => { if (peerId === 'local') this.ghost = state === 'ghost' }),
       bus.on('physics:teleported', () => this.cameraRig?.resetFollow()),
+      bus.on('physics:void-rescue', () => this.cameraRig?.resetFollow()),
     )
   }
 

@@ -9,6 +9,7 @@ describe('Rapier physics world', () => {
   it.each([.006, 1 / 60, 1 / 30])('leaves the floor and lands again on every jump at dt=%s', async dt => {
     const physics = createPhysicsWorld(new EventBus())
     await physics.init()
+    physics.registerStaticBox('ground', [0, -.5, 0], [10, .5, 10], 'stone')
     physics.teleportPlayer([1, .03, 1])
     for (let i = 0; i < 3; i++) {
       let peak = 0
@@ -24,16 +25,16 @@ describe('Rapier physics world', () => {
     physics.dispose()
   })
 
-  it('removes the temporary floor for terrain at -20 m and recovers a fall at the last safe spot', async () => {
+  it('supports terrain at -20 m and recovers early, once, even with movement held', async () => {
     const bus = new EventBus()
     const physics = createPhysicsWorld(bus)
     await physics.init()
-    expect(physics.raycast([0, 2, 0], [0, -1, 0], 25)?.tag).toBe('safety-ground')
+    expect(physics.raycast([0, 2, 0], [0, -1, 0], 250)).toBeNull()
     const floor = new Mesh(new BoxGeometry(8, 1, 8), new MeshBasicMaterial())
     floor.position.y = -20.5
     physics.registerStaticTrimesh('river', floor)
     expect(physics.raycast([0, 2, 0], [0, -1, 0], 25)?.entityId).toBe('river')
-    physics.teleportPlayer([0, -19, 0])
+    physics.teleportPlayer([0, -19.97, 0])
     for (let i = 0; i < 60; i++) {
       physics.stepPlayer(idle, 1 / 60)
       physics.step(1 / 60)
@@ -41,16 +42,23 @@ describe('Rapier physics world', () => {
     const before = physics.stepPlayer(idle, 0)
     expect(before.grounded).toBe(true)
     expect(before.position[1]).toBeCloseTo(-19.97, 2)
-    let rescued = false
-    bus.once('physics:teleported', () => { rescued = true })
+    let rescued = 0, teleports = 0
+    bus.on('physics:void-rescue', ({ reason, from, to }) => {
+      expect(reason).toBe('void')
+      expect(from[1]).toBeGreaterThan(-21)
+      expect(to[1]).toBeCloseTo(-19.97)
+      rescued++
+    })
+    bus.on('physics:teleported', () => { teleports++ })
     let minimum = 0
-    for (let i = 0; i < 160 && !rescued; i++) {
+    for (let i = 0; i < 480; i++) {
       const { position } = physics.stepPlayer({ ...idle, forward: 1 }, 1 / 60)
       minimum = Math.min(position[1], minimum)
       physics.step(1 / 60)
     }
-    expect(minimum).toBeLessThan(-44)
-    expect(rescued).toBe(true)
+    expect(minimum).toBeGreaterThan(-21)
+    expect(rescued).toBe(1)
+    expect(teleports).toBe(0)
     expect(physics.stepPlayer(idle, 0).position[1]).toBeCloseTo(-19.97, 1)
     physics.dispose()
     floor.geometry.dispose()
@@ -62,6 +70,7 @@ describe('Rapier physics world', () => {
     const first = createPhysicsWorld(bus)
     const second = createPhysicsWorld(bus)
     await Promise.all([first.init(), second.init()])
+    first.registerStaticBox('ground', [0, -.5, 0], [10, .5, 10], 'stone')
     first.registerStaticBox('target', [0, 1, 0], [1, 1, 1], 'destructible')
     first.teleportPlayer([0, 0, 3])
     const state = first.stepPlayer({ forward: 0, right: 0, jump: false, sprint: false, yaw: 0 }, 1 / 60)
@@ -70,7 +79,7 @@ describe('Rapier physics world', () => {
     expect(hit?.entityId).toBe('target')
     expect(hit?.tag).toBe('destructible')
     first.teleportPlayer([1, 2, 3])
-    expect(first.stepPlayer({ forward: 0, right: 0, jump: false, sprint: false, yaw: 0 }, 1 / 60).position).toEqual([1, 2, 3])
+    expect(first.stepPlayer(idle, 1 / 60).position).toEqual([0, .03, 3])
     first.dispose()
     second.dispose()
   })

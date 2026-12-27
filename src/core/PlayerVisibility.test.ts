@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { peerVisibility, resolveNameplateVisibility, sightCheck } from './PlayerVisibility'
-import { player } from '../gameplay/testFixture'
+import { fixture, player, pose } from '../gameplay/testFixture'
 import type { GameplayState } from '../types/gameplay'
 
 const alive = { lifeState: 'alive', role: 'spectator' } as const
@@ -59,6 +59,36 @@ describe('nameplate and map privacy', () => {
     expect(peerVisibility(state, 'h2', 'alive', [0, 0, 0], peer)).toMatchObject(visible)
     expect(peerVisibility(state, 'g', 'ghost', [0, 0, 0], peer)).toMatchObject(visible)
     expect(peerVisibility(state, 's', 'alive', [0, 0, 0], player('g')).avatar).toBe(false)
+  })
+
+  it.each(['free-roam', 'demolition'] as const)('shows distant living peers on the %s map independently of old roles', mode => {
+    const peer = player('far', [800, 0, 50])
+    peer.role = 'hider'
+    const visibleTo = (life: 'alive' | 'ghost') => peerVisibility({ ...state, mode }, 's', life, [0, 0, 0], peer)
+    expect(visibleTo('alive').mapDot).toBe(true)
+    peer.pose.lifeState = 'ghost'
+    expect(visibleTo('alive').mapDot).toBe(false)
+    expect(visibleTo('ghost').mapDot).toBe(true)
+  })
+
+  it('keeps whistle and late-game positional cues for a hider hidden on the seeker map', async () => {
+    const h = player('runner', [40, 0, 10])
+    const f = await fixture([], [h])
+    f.game.setMode('hide-and-seek')
+    f.act({ type: 'start-round' })
+    const viewer = pose([30, 0, 10])
+    f.advance(90, viewer)
+    const visibility = () => peerVisibility(f.game.getState(), 'local', 'alive', viewer.position, h)
+    expect(f.game.getRole('local')).toBe('seeker')
+    expect(visibility()).toMatchObject({ avatar: true, mapDot: false })
+    f.game.handleAction({ type: 'tag', targetId: h.peerId }, h.peerId)
+    expect(f.sound.playCue).toHaveBeenCalledWith('whistle', h.pose.position)
+    expect(f.game.getState().hideSeek.scores[h.peerId]).toBe(25)
+    f.sound.play.mockClear()
+    f.advance(511, viewer)
+    expect(f.sound.play).toHaveBeenCalledWith('chat-bubble', h.pose.position)
+    expect(visibility().mapDot).toBe(false)
+    f.game.dispose()
   })
 
   it('checks walls at eye height before showing a nearby seeker on either surface', () => {

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IEventBus } from '../types/events'
 import type { GameplayAction, GameplayContext, GameplayState } from '../types/gameplay'
-import type { HideSeekArenaSpec, LandmarkInfo, MinimapConfig, Vec3 } from '../types/world'
+import type { HideSeekArenaSpec, IWorldSystem, LandmarkInfo, MinimapConfig, SolidBox } from '../types/world'
 import { localFacing } from '../network/LocalFacing'
-import { landmarkHeading } from './App'
+import { bootstrap, landmarkHeading } from './App'
+import { arenaAllowsLandmark } from './Placement'
 
 const testMinimap: MinimapConfig = {
   url: 'assets/campus/minimap.webp',
@@ -42,6 +43,17 @@ const testLandmarks: LandmarkInfo[] = [
   },
 ]
 
+const floors = testLandmarks.map(({ id, position: [x, y, z] }): SolidBox => ({
+  id: 'campus/core/' + id, position: [x, y - .53, z], halfExtents: [5, .5, 5], tag: 'stone',
+}))
+let overrides: Partial<IWorldSystem> = {}
+const streaming = vi.fn()
+const runLoop = vi.fn<(frame: (dt: number) => void) => void>()
+function start() {
+  vi.stubGlobal('window', { performance, addEventListener: vi.fn(), matchMedia: () => ({ matches: false }) })
+  return bootstrap({} as HTMLCanvasElement, {} as HTMLElement)
+}
+
 const captured: {
   bus?: IEventBus
   controlsSetLook: ReturnType<typeof vi.fn<(yaw: number, pitch: number) => void>>
@@ -71,7 +83,7 @@ vi.mock('./Engine', () => ({
       captured.bus = bus
     }
     setQuality = vi.fn()
-    start = vi.fn()
+    start = runLoop
     stop = vi.fn()
     dispose = vi.fn()
   },
@@ -87,31 +99,15 @@ vi.mock('../world', () => ({
     getDestructibleSpecs: () => [],
     getPropCatalog: () => [],
     getColliderMeshes: () => [],
-    getExtraSolidColliders: () => [],
+    getExtraSolidColliders: () => floors,
     getMinimapConfig: () => testMinimap,
     getHideSeekArenas: () => testArenas,
     setTreeVisible: captured.worldSetTreeVisible,
     restoreAllTreesVisual: captured.worldRestoreAllTreesVisual,
-    setPlayerPositionForStreaming: vi.fn(),
+    setPlayerPositionForStreaming: streaming,
     update: vi.fn(),
     dispose: vi.fn(),
-  }),
-}))
-
-vi.mock('../physics', () => ({
-  createPhysicsWorld: (bus: IEventBus) => ({
-    init: vi.fn(async () => {}),
-    registerStaticTrimesh: vi.fn(),
-    registerStaticBox: vi.fn(),
-    registerStaticOrientedBox: vi.fn(),
-    removeStaticBody: vi.fn(),
-    stepPlayer: vi.fn(() => ({ position: [0, 0, 0] as Vec3, velocity: [0, 0, 0] as Vec3, grounded: true })),
-    teleportPlayer: vi.fn((pos: Vec3) => bus.emit('physics:teleported', [...pos])),
-    raycast: vi.fn(() => null),
-    spawnDebris: vi.fn(),
-    clearDebris: vi.fn(),
-    step: vi.fn(),
-    dispose: vi.fn(),
+    ...overrides,
   }),
 }))
 
@@ -220,6 +216,9 @@ vi.mock('../ui', () => ({
 }))
 
 afterEach(() => {
+  captured.gameplayInit.mock.calls[0]?.[0].physics.dispose()
+  overrides = {}
+  vi.useRealTimers()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
   uiWorldReadyEvents.length = 0
@@ -229,15 +228,7 @@ afterEach(() => {
 
 describe('App V3 world:ready wiring & instant teleport heading sync', () => {
   it('forwards minimap and hideSeekArenas in world:ready and syncs yaw immediately on spawn & teleport', async () => {
-    const win = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      matchMedia: () => ({ matches: false }),
-    }
-    vi.stubGlobal('window', win)
-
-    const { bootstrap } = await import('./App')
-    await bootstrap({} as HTMLCanvasElement, {} as HTMLElement)
+    await start()
 
     // 1. world:ready forwards minimap and hideSeekArenas
     expect(uiWorldReadyEvents).toHaveLength(1)
@@ -276,5 +267,110 @@ describe('App V3 world:ready wiring & instant teleport heading sync', () => {
     const arenaAction: GameplayAction = { type: 'set-arena', arenaId: 'yuelu-hall' }
     captured.bus!.emit('room:action', arenaAction)
     expect(captured.gameplayHandleAction).toHaveBeenCalledWith(arenaAction, 'local')
+  })
+})
+
+describe('App streamed arrivals, zones and local recovery', () => {
+  it('starts at the plaza only after both readiness and registration, while three other chunks still stream', async () => {
+    let ready = false, release!: () => void
+    const loading = new Promise<void>(resolve => { release = resolve })
+    const decoded = vi.fn(() => ready)
+    overrides = {
+      getChunkColliderReady: decoded, loadInitialChunks: () => loading,
+      getExtraSolidColliders: () => [],
+    }
+    const boot = start()
+    await vi.waitFor(() => expect(decoded).toHaveBeenCalled())
+    expect(captured.gameplayInit).not.toHaveBeenCalled()
+    ready = true
+    decoded.mockClear()
+    await vi.waitFor(() => expect(decoded).toHaveBeenCalled())
+    expect(uiWorldReadyEvents).toHaveLength(0)
+    expect(captured.networkSendPose).not.toHaveBeenCalled()
+    captured.bus!.emit('world:solid-added', floors[0])
+    await boot
+    expect(captured.networkSendPose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ position: testLandmarks[0].position, grounded: true }), 'spectator')
+    const physics = captured.gameplayInit.mock.calls[0][0].physics
+    expect(physics.raycast([-185, 4, -70], [0, -1, 0], 5)).toBeNull()
+    captured.bus!.emit('world:solid-added', floors[1])
+    release()
+    await loading
+    expect(physics.raycast([-185, 4, -70], [0, -1, 0], 5)?.entityId).toBe(floors[1].id)
+    expect(uiWorldReadyEvents).toHaveLength(1)
+  })
+
+  it('keeps the old camera, position and facing until an asynchronous landing, then publishes once', async () => {
+    let ready = false
+    overrides = { getChunkColliderReady: x => x > 0 || ready }
+    await start()
+    const bus = captured.bus!
+    bus.emit('controls:enabled', true)
+    const frame = runLoop.mock.calls[0][0]
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(streaming).toHaveBeenLastCalledWith(testLandmarks[1].position)
+    expect(captured.controlsSetLook).toHaveBeenCalledTimes(1)
+    expect(captured.networkSendPose).toHaveBeenCalledTimes(1)
+    frame(.2)
+    expect(captured.networkSendPose.mock.calls.at(-1)?.[0]).toMatchObject({ position: testLandmarks[0].position })
+    expect(uiTeleportYawSnapshots).toHaveLength(1)
+    ready = true
+    frame(.2)
+    const gate = testLandmarks[1]
+    const heading = landmarkHeading(gate.position, gate.lookAt)
+    expect(captured.networkSendPose).toHaveBeenCalledTimes(3)
+    expect(captured.networkSendPose.mock.calls.at(-1)?.[0]).toMatchObject({ position: gate.position, ...heading })
+    expect(uiTeleportYawSnapshots).toHaveLength(2)
+    expect(uiTeleportYawSnapshots[1]).toBe(heading.yaw)
+    expect(streaming).toHaveBeenLastCalledWith(gate.position)
+  })
+
+  it('updates the UI zone and streaming position without broadcasting a rescue or synthesizing travel', async () => {
+    await start()
+    const bus = captured.bus!, state = uiMount.mock.calls[0][1]
+    const zone = { buildingId: 'library', buildingName: '图书馆', floor: 3, roomLabel: '阅览室' }
+    expect(state.interiorZone).toBeNull()
+    bus.emit('world:interior-zone', zone)
+    expect(state.interiorZone).toEqual(zone)
+    bus.emit('world:interior-zone', null)
+    expect(state.interiorZone).toBeNull()
+    bus.emit('physics:void-rescue', { from: [82, -12, 0], to: [42, .03, 0], reason: 'void' })
+    expect(streaming).toHaveBeenLastCalledWith([42, .03, 0])
+    const { network } = captured.gameplayInit.mock.calls[0][0]
+    expect(network.sendAction).not.toHaveBeenCalled()
+    expect(network.publishState).not.toHaveBeenCalled()
+    expect(network.broadcastDemolition).not.toHaveBeenCalled()
+    expect(captured.networkSendPose).toHaveBeenCalledTimes(1)
+    expect(uiTeleportYawSnapshots).toHaveLength(1)
+  })
+
+  it('blocks out-of-arena seeker pins even on a stale allowlist or during an in-flight transfer', async () => {
+    let ready = false
+    overrides = { getChunkColliderReady: x => x > 0 || ready }
+    await start()
+    const bus = captured.bus!, warning = vi.fn()
+    bus.on('ui:toast', warning)
+    const seek: GameplayState = {
+      ...defaultGameplayState, mode: 'hide-and-seek',
+      hideSeek: { ...defaultGameplayState.hideSeek, phase: 'seeking', seekerIds: ['local'] },
+    }
+    bus.emit('world:teleport', 'yuelu_gate')
+    bus.emit('gameplay:state', seek)
+    ready = true
+    bus.emit('controls:enabled', true)
+    runLoop.mock.calls[0][0](.1)
+    expect(uiTeleportYawSnapshots).toHaveLength(1)
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(warning).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'warning', text: expect.stringContaining('活动圈') }))
+    expect(captured.controlsSetLook).toHaveBeenCalledTimes(1)
+    bus.emit('world:teleport', 'dongfanghong_square')
+    expect(uiTeleportYawSnapshots).toHaveLength(2)
+    const arena = testArenas[0], square = testLandmarks[0]
+    expect(arenaAllowsLandmark(arena, square, [224, 0, 55])).toBe(true)
+    expect(arenaAllowsLandmark(arena, square, [224.01, 0, 55])).toBe(false)
+    expect(arenaAllowsLandmark(arena, { ...square, id: 'unlisted' })).toBe(false)
+    bus.emit('gameplay:state', { ...seek, hideSeek: { ...seek.hideSeek, arenaId: 'full-campus' } })
+    bus.emit('world:teleport', 'yuelu_gate')
+    expect(uiTeleportYawSnapshots).toHaveLength(3)
   })
 })

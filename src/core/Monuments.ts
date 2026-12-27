@@ -47,13 +47,20 @@ export function sanctuaryId([x, y, z]: Vec3, reach = 0): string | undefined {
   }
   return undefined
 }
-export function inSanctuary(point: Vec3, reach = 0): boolean { return sanctuaryId(point, reach) !== undefined }
+/** Static placement also protects the building footprint, which can extend
+ * well beyond the circular exclusion around its public viewpoint. */
+export function inSanctuary(point: Vec3, reach = 0): boolean {
+  if (sanctuaryId(point, reach)) return true
+  const [x, , z] = point
+  return HERITAGE_BOUNDS.some(([, x1, x2, z1, z2]) =>
+    Math.hypot(Math.max(x1 - x, 0, x - x2), Math.max(z1 - z, 0, z - z2)) <= reach)
+}
 
 /** Closest approach of a swept disc, including both ends and tangencies. */
 export function crossesSanctuary(from: Vec3, to: Vec3, reach = 0): boolean {
   const dx = to[0] - from[0], dz = to[2] - from[2]
   const lengthSq = dx * dx + dz * dz
-  if (inSanctuary(from, reach) || inSanctuary(to, reach)) return true
+  if (sanctuaryId(from, reach) || sanctuaryId(to, reach)) return true
   // Segment crossing the mountain boundary. The mountain is a protected
   // western half-plane, so this cannot be bypassed by a long projectile step.
   if ((from[0] < -195 + reach) !== (to[0] < -195 + reach)) return true
