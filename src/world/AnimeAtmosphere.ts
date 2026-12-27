@@ -74,6 +74,9 @@ function state(preset: Preset) {
 export class AnimeAtmosphere {
   private readonly current = state(ATMOSPHERE_PRESETS.noon)
   private readonly sun = new DirectionalLight()
+  private readonly focus = new Vector3()
+  private readonly right = new Vector3()
+  private readonly up = new Vector3()
   private readonly fill = new HemisphereLight()
   private readonly fog = new Fog(0xffffff, 150, 560)
   private readonly sky = new Mesh(new SphereGeometry(1, 36, 18), new ShaderMaterial({
@@ -147,11 +150,24 @@ export class AnimeAtmosphere {
   }
 
   /** The player may be a kilometre from the square. Keep the shadow frustum local. */
-  follow([x, y, z]: Vec3): void {
-    const focus = this.sun.target.position
-    if (Math.abs(focus.x - x) < 1 && Math.abs(focus.z - z) < 1 && Math.abs(focus.y - y) < 1) return
-    focus.set(Math.round(x), Math.round(y), Math.round(z))
-    this.sun.position.copy(focus).addScaledVector(this.current.direction, 120)
+  follow(position: Vec3): void {
+    this.focus.fromArray(position)
+    this.alignShadow()
+  }
+
+  private alignShadow(): void {
+    const { shadow, target } = this.sun
+    const direction = this.current.direction
+    // Match the orthographic camera's lookAt basis. Leave depth continuous,
+    // moving both ends by the same projected displacement to preserve aim.
+    this.right.crossVectors(shadow.camera.up, direction).normalize()
+    this.up.crossVectors(direction, this.right)
+    const texelSize = (shadow.camera.right - shadow.camera.left) / shadow.mapSize.width
+    const x = this.focus.dot(this.right), y = this.focus.dot(this.up)
+    target.position.copy(this.focus)
+      .addScaledVector(this.right, Math.round(x / texelSize) * texelSize - x)
+      .addScaledVector(this.up, Math.round(y / texelSize) * texelSize - y)
+    this.sun.position.copy(target.position).addScaledVector(direction, 120)
   }
 
   update(dt: number): void {
@@ -193,7 +209,7 @@ export class AnimeAtmosphere {
     this.sky.material.uniforms.stars.value = preset.stars
     this.sun.color.copy(preset.sun)
     this.sun.intensity = preset.sunIntensity
-    this.sun.position.copy(this.sun.target.position).addScaledVector(preset.direction, 120)
+    this.alignShadow()
     this.fill.color.copy(preset.skyFill)
     this.fill.groundColor.copy(preset.ground)
     this.fill.intensity = preset.hemiIntensity

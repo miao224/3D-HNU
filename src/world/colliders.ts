@@ -7,7 +7,7 @@ import { CampusGround } from './CampusGround'
 
 /**
  * Decode normalized Meshopt attributes to metre-space floats once from dedicated
- * low-poly collider GLBs (<= 44K tris total across all 4 chunks).
+ * low-poly collider GLBs (<= 55K tris total across all 4 chunks).
  * These meshes stay outside the render scene and have identity world matrices.
  */
 export class CampusColliders {

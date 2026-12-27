@@ -1,6 +1,6 @@
 import {
-  Box3, Color, InstancedMesh, Material, Matrix4, Mesh, MeshStandardMaterial,
-  Texture, Vector3,
+  Box3, Color, InstancedBufferAttribute, InstancedMesh, Material, Matrix4, Mesh, MeshStandardMaterial,
+  Sphere, Texture, Vector3,
 } from 'three'
 import type { Object3D } from 'three'
 import type { QualityTier, Vec3 } from '../types/world'
@@ -8,12 +8,10 @@ import { FOG_FAR_BY_TIER } from './AnimeAtmosphere'
 import { lampGlow } from './lampGlow'
 import { InteriorClearance } from './InteriorClearance'
 
-interface Grove {
+interface Bin {
   mesh: InstancedMesh
-  matrices: Float32Array
-  centers: Float32Array
-  radii: Float32Array
-  colors?: ArrayLike<number>
+  bounds: Box3
+  profiles: boolean
   far: boolean
 }
 
@@ -61,21 +59,66 @@ function prepare(material: Material, leaves: boolean): void {
   }
 }
 
-function grove(mesh: InstancedMesh): Grove {
-  const matrices = new Float32Array(mesh.instanceMatrix.array)
-  const centers = new Float32Array(mesh.count * 3)
-  const colors = mesh.instanceColor?.array.slice()
-  const radii = new Float32Array(mesh.count)
-  mesh.geometry.computeBoundingSphere()
-  const shape = mesh.geometry.boundingSphere!
-  const matrix = new Matrix4()
-  const center = new Vector3()
-  for (let i = 0; i < mesh.count; i++) {
-    matrix.fromArray(matrices, i * 16).premultiply(mesh.matrixWorld)
-    center.copy(shape.center).applyMatrix4(matrix).toArray(centers, i * 3)
-    radii[i] = shape.radius * matrix.getMaxScaleOnAxis()
+// Only the very dense box profiles span enough cells to pay for additional
+// draw calls. The remaining material/prototype batches already form local bins.
+const CELL_METRES = 400
+
+function partition(source: InstancedMesh): InstancedMesh[] {
+  if (source.name !== 'B_Profiles_box' || !source.parent) return [source]
+  const matrix = new Matrix4(), center = new Vector3()
+  const groups = new Map<number, number[]>()
+  source.geometry.computeBoundingBox()
+  const pivot = source.geometry.boundingBox!.getCenter(new Vector3())
+  for (let i = 0; i < source.count; i++) {
+    source.getMatrixAt(i, matrix)
+    center.copy(pivot).applyMatrix4(matrix).applyMatrix4(source.matrixWorld)
+    const key = Math.floor(center.x / CELL_METRES) * 65536 + Math.floor(center.z / CELL_METRES)
+    let group = groups.get(key)
+    if (!group) groups.set(key, group = [])
+    group.push(i)
   }
-  return { mesh, matrices, centers, colors, radii, far: mesh.name.includes('_far_') }
+  if (groups.size <= 1) return [source]
+  const batches: InstancedMesh[] = []
+  const color = source.instanceColor
+  for (const ids of groups.values()) {
+    const mesh = new InstancedMesh(source.geometry, source.material, ids.length)
+    mesh.name = source.name
+    mesh.matrix.copy(source.matrix)
+    mesh.matrixAutoUpdate = false
+    mesh.castShadow = source.castShadow
+    mesh.receiveShadow = source.receiveShadow
+    if (color) {
+      // Preserve both normalized glTF RGBA bytes and ordinary float RGB.
+      const values = new (color.array.constructor as any)(ids.length * color.itemSize) as typeof color.array
+      mesh.instanceColor = new InstancedBufferAttribute(values, color.itemSize, color.normalized)
+    }
+    const target = mesh.instanceMatrix.array
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
+      for (let k = 0; k < 16; k++) target[i * 16 + k] = source.instanceMatrix.array[id * 16 + k]
+      if (color) for (let k = 0; k < color.itemSize; k++) {
+        mesh.instanceColor!.array[i * color.itemSize + k] = color.array[id * color.itemSize + k]
+      }
+    }
+    source.parent.add(mesh)
+    mesh.updateMatrixWorld(true)
+    batches.push(mesh)
+  }
+  source.removeFromParent()
+  source.dispose()
+  return batches
+}
+
+function bin(mesh: InstancedMesh): Bin {
+  // Three tests this local sphere independently for each view and shadow
+  // frustum. Fog uses the tighter world AABB, including the full trim extent.
+  mesh.computeBoundingBox()
+  mesh.boundingSphere = mesh.boundingBox!.getBoundingSphere(new Sphere())
+  mesh.frustumCulled = true
+  return {
+    mesh, bounds: mesh.boundingBox!.clone().applyMatrix4(mesh.matrixWorld),
+    profiles: mesh.name.startsWith('B_Profiles_'), far: mesh.name.includes('_far_'),
+  }
 }
 
 /**
@@ -85,23 +128,22 @@ function grove(mesh: InstancedMesh): Grove {
 export class CampusPresentation {
   readonly clearance = new InteriorClearance()
   private readonly waveTime = { value: 0 }
-  private readonly groves: Grove[] = []
+  private readonly bins: Bin[] = []
   private readonly tiles: Array<{ mesh: Mesh, bounds: Box3, detail: boolean }> = []
   private readonly materials = new Set<Material>()
   private readonly glow = new Map<MeshStandardMaterial, number>()
   private readonly halos: Array<NonNullable<ReturnType<typeof lampGlow>>> = []
   private readonly fading: FadeBatch[] = []
-  private readonly last = new Vector3(Infinity, Infinity, Infinity)
   private readonly position = new Vector3()
   private tier: QualityTier = 'medium'
   private evening = 0
-  private lastFogFar = FOG_FAR_BY_TIER.medium
   private meshCount = 0
   private triangleCount = 0
 
   add(root: Object3D, replaced?: Set<Mesh>, smoothFade = false): void {
     root.updateWorldMatrix(true, true)
     const variants = new Map<Material, Map<string, Material>>()
+    const instanced: InstancedMesh[] = []
     const fadeMaterials: MeshStandardMaterial[] = []
     const variant = (original: Material, role: string): Material => {
       let cache = variants.get(original)
@@ -118,6 +160,14 @@ export class CampusPresentation {
       if (material instanceof MeshStandardMaterial) {
         if (role === 'water') waterSurface(material, this.waveTime)
         else if (root.userData.interiorZones?.length) this.clearance.apply(material)
+        if (role === 'glass') {
+          material.transparent = material.forceSinglePass = true
+          material.depthWrite = false
+        }
+        if (role === 'paint') {
+          material.polygonOffset = true
+          material.polygonOffsetFactor = material.polygonOffsetUnits = -1
+        }
         if (role === 'lamp' || role === 'window') {
           const gain = role === 'lamp' ? 1.7 : .68
           material.emissive = new Color(role === 'lamp' ? 0xffac4d : 0xffbf79)
@@ -136,6 +186,7 @@ export class CampusPresentation {
     root.traverse(mesh => {
       if (!(mesh instanceof Mesh) || replaced?.has(mesh)) return
       const role = mesh.name === 'S_Water' ? 'water' : /^D_(Glow|Lantern)/.test(mesh.name) ? 'lamp'
+        : mesh.name === 'B_Glazing' ? 'glass' : mesh.name === 'D_Markings' ? 'paint'
         : /^B_.*_Glow/.test(mesh.name) ? 'window' : foliage.test(mesh.name) ? 'leaves' : 'base'
       mesh.material = Array.isArray(mesh.material)
         ? mesh.material.map(m => variant(m, role)) : variant(mesh.material, role)
@@ -144,12 +195,19 @@ export class CampusPresentation {
       this.meshCount++
       const idxCount = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0
       this.triangleCount += Math.round(idxCount / 3)
-      if (mesh instanceof InstancedMesh) this.groves.push(grove(mesh))
+      if (mesh instanceof InstancedMesh) instanced.push(mesh)
       else this.tiles.push({
         mesh, bounds: new Box3().setFromObject(mesh),
         detail: /^[DF]_/.test(mesh.name),
       })
     })
+    // Mutate the scene graph only after traversal. No spare matrix/colour
+    // arrays are kept once the immutable GPU batches have been constructed.
+    for (const source of instanced) {
+      const batches = partition(source)
+      this.meshCount += batches.length - 1
+      for (const mesh of batches) this.bins.push(bin(mesh))
+    }
     for (const [original, cache] of variants) if (!cache.has('base')) original.dispose()
 
     if (fadeMaterials.length) {
@@ -162,12 +220,10 @@ export class CampusPresentation {
       halo.visible = this.evening > 0
       halo.material.uniforms.strength.value = this.evening
     }
-    this.last.x = Infinity
   }
 
   setQuality(tier: QualityTier): void {
     this.tier = tier
-    this.last.x = Infinity
     for (const m of this.materials) {
       if (m instanceof MeshStandardMaterial && m.map) {
         const anisotropy = { low: 1, medium: 4, high: 8 }[tier]
@@ -214,12 +270,6 @@ export class CampusPresentation {
     }
 
     const effectiveFog = fogFar ?? FOG_FAR_BY_TIER[this.tier]
-    const fogChanged = Math.abs(effectiveFog - this.lastFogFar) > 8
-    if (!fogChanged && this.position.distanceToSquared(this.last) < 16) return
-    this.last.copy(this.position)
-    this.lastFogFar = effectiveFog
-
-    const { x, y, z } = this.position
     // Architecture dissolves 100% into mist BEFORE culling (1.15x fogFar) -> ZERO pop-in!
     const architecture = effectiveFog * 1.15
     const surfaceRange = effectiveFog * 1.25
@@ -228,35 +278,9 @@ export class CampusPresentation {
       const range = detail ? trim : mesh.name.startsWith('S_') ? surfaceRange : architecture
       mesh.visible = bounds.distanceToPoint(this.position) <= range
     }
-    const trimRange = { low: 105, medium: 160, high: 225 }[this.tier]
-    for (const { mesh, matrices, centers, colors, radii, far } of this.groves) {
-      // The architectural shell remains visible through the full fog range.
-      // Sub-metre window mouldings don't need a second shadow-map draw.
-      const profiles = mesh.name.startsWith('B_Profiles_')
-      const range = profiles ? Math.min(trimRange, effectiveFog) : effectiveFog * (far ? 1.15 : 1.05)
-      mesh.castShadow = !profiles && !far && this.tier === 'high' && !/^F_Shoots/.test(mesh.name)
-      let n = 0
-      for (let i = 0; i < centers.length / 3; i++) {
-        const dx = centers[i * 3] - x
-        const dy = centers[i * 3 + 1] - y
-        const dz = centers[i * 3 + 2] - z
-        const limit = range + Math.min(architecture - range, radii[i] * (profiles ? 18 : 1))
-        if (dx * dx + dy * dy + dz * dz > limit * limit) continue
-        const target = mesh.instanceMatrix.array
-        for (let j = 0; j < 16; j++) target[n * 16 + j] = matrices[i * 16 + j]
-        if (colors && mesh.instanceColor) {
-          // glTF may supply normalized uint8 RGBA as well as float RGB.
-          const { array, itemSize } = mesh.instanceColor
-          for (let j = 0; j < itemSize; j++) array[n * itemSize + j] = colors[i * itemSize + j]
-        }
-        n++
-      }
-      mesh.visible = n > 0
-      mesh.count = n
-      if (!n) continue
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      mesh.computeBoundingSphere()
+    for (const { mesh, bounds, profiles, far } of this.bins) {
+      mesh.visible = bounds.distanceToPoint(this.position) <= (far ? architecture : effectiveFog * 1.05)
+      mesh.castShadow = !profiles && !far && this.tier === 'high' && !mesh.name.startsWith('F_Shoots')
     }
   }
 
@@ -276,7 +300,7 @@ export class CampusPresentation {
     this.materials.clear()
     this.glow.clear()
     this.tiles.length = 0
-    this.groves.length = 0
+    this.bins.length = 0
     this.meshCount = 0
     this.triangleCount = 0
   }

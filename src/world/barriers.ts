@@ -16,7 +16,7 @@ export class Barriers {
   private readonly seen = new Set<string>()
   private readonly registeredChunks = new Set<string>()
 
-  private span(name: string, [x, z]: Point, [u, v]: Point, foot: number, h: number, thickness = .3): void {
+  private span(name: string, [x, z]: Point, [u, v]: Point, foot: number, h: number, thickness = .3, chunk = 'core_plaza'): void {
     const length = Math.hypot(u - x, v - z)
     if (length < .01) return
     const height = Math.max(.25, h)
@@ -25,7 +25,7 @@ export class Barriers {
     if (this.seen.has(key)) return
     this.seen.add(key)
     this.solids.push({
-      id: 'campus/solid/' + name + '/' + this.solids.length, position,
+      id: 'campus/' + chunk + '/box/' + name + '/' + this.solids.length, position,
       halfExtents: [length / 2, height / 2, thickness / 2],
       rotationY: Math.atan2(z - v, u - x), tag: name.includes('wall') ? 'wall' : 'railing',
     })
@@ -39,7 +39,7 @@ export class Barriers {
     for (const s of spans) {
       const a: Point = [s.start[0], s.start[2]]
       const b: Point = [s.end[0], s.end[2]]
-      this.span('fence/' + s.id, a, b, (s.start[1] + s.end[1]) / 2, s.height, s.thickness)
+      this.span('fence/' + s.id, a, b, (s.start[1] + s.end[1]) / 2, s.height, s.thickness, s.chunkId)
     }
   }
 

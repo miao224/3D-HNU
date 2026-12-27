@@ -8,7 +8,7 @@ export function lampGlow(root: Object3D) {
   const centers: Array<{ p: Vector3, count: number }> = []
   const point = new Vector3()
   root.traverse(node => {
-    if (!(node instanceof Mesh) || !/^D_(Glow_Plaza|Lantern)/.test(node.name)) return
+    if (!(node instanceof Mesh) || !/^D_(?:Glow(?:_Plaza)?|Lantern)/.test(node.name)) return
     const vertices = node.geometry.getAttribute('position')
     for (let i = 0; i < vertices.count; i++) {
       point.fromBufferAttribute(vertices, i).applyMatrix4(node.matrixWorld)

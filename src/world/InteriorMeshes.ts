@@ -1,6 +1,6 @@
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial,
-  RepeatWrapping, Uint8BufferAttribute, Vector3,
+  BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial,
+  RepeatWrapping, Vector3,
 } from 'three'
 import { canvasTexture, InteriorAtlas, type Artwork } from './InteriorAtlas'
 import type { Building, Rect } from './InteriorPlan'
@@ -86,16 +86,17 @@ class Buffer {
   readonly indices: number[] = []
   readonly colors: number[] = []
   readonly uv: number[] = []
+  readonly tokens: number[] = []
 
   constructor(readonly layer: Layer) {}
 
-  geometry() {
-    const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new Float32BufferAttribute(this.positions, 3))
-    if (this.layer !== 'atlas') geometry.setAttribute('color', new Uint8BufferAttribute(this.colors, this.layer === 'light' ? 4 : 3, true))
-    if (this.uv.length) geometry.setAttribute('uv', new Float32BufferAttribute(this.uv, 2))
-    geometry.setIndex(this.indices)
-    return geometry
+  pack() {
+    return {
+      layer: this.layer, vertices: new Float32Array(this.positions),
+      indices: this.positions.length / 3 > 65535 ? new Uint32Array(this.indices) : new Uint16Array(this.indices),
+      colors: new Uint8Array(this.colors), uv: new Float32Array(this.uv),
+      tokens: new Int32Array(this.tokens),
+    }
   }
 }
 
@@ -103,9 +104,11 @@ const faces = [
   [0, 2, 3, 1], [4, 5, 7, 6], [0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3],
 ]
 const shade = [.73, .91, .83, .66, .64, 1]
+const faceNames = ['back', 'front', 'left', 'right', 'bottom', 'top'] as const
+type Face = typeof faceNames[number]
 
 export class Paint {
-  readonly lease = new Set<string>()
+  private readonly artwork: Array<[Artwork, string]> = []
   private batches = new Map<Layer, Buffer>()
   private tint = new Color()
   private x = 0
@@ -114,7 +117,7 @@ export class Paint {
   private c = 1
   private s = 0
 
-  constructor(private readonly pool: InteriorResources, private readonly storey: number) {}
+  constructor(private readonly storey: number) {}
 
   at(x = 0, y = 0, z = 0, yaw = 0) {
     this.x = x
@@ -124,7 +127,8 @@ export class Paint {
     this.s = Math.sin(yaw)
   }
 
-  private face(layer: Layer, points: Vec3[], color: number, brightness = 1, uv?: number[], alpha?: number[]) {
+  private face(layer: Layer, points: Vec3[], color: number, brightness = 1,
+    uv?: number[], alpha?: number[], token = -1) {
     let batch = this.batches.get(layer)
     if (!batch) this.batches.set(layer, batch = new Buffer(layer))
     const { positions, indices, colors } = batch
@@ -133,6 +137,7 @@ export class Paint {
     for (let i = 0; i < points.length; i++) {
       const [x, y, z] = points[i]
       positions.push(this.x + x * this.c + z * this.s, this.y + y, this.z - x * this.s + z * this.c)
+      if (layer === 'atlas') batch.tokens.push(token)
       if (layer !== 'atlas') {
         // Bake cool near-floor occlusion into the vertical surfaces only.
         // This leaves the lit faces and screens legible at every time of day.
@@ -150,8 +155,9 @@ export class Paint {
     if (uv) batch.uv.push(...uv)
   }
 
-  private hexahedron(corners: Vec3[], color: number, finish: Finish) {
+  private hexahedron(corners: Vec3[], color: number, finish: Finish, omit?: Face[]) {
     for (let i = 0; i < 6; i++) {
+      if (omit?.includes(faceNames[i])) continue
       this.face('matte', faces[i].map(j => corners[j]), color, finish === 'glow' ? 1 : shade[i])
     }
   }
@@ -185,14 +191,15 @@ export class Paint {
   }
 
   /** A nonzero rise shears vertically with zero overhang at either end. */
-  box(x: number, y: number, z: number, w: number, h: number, d: number, color: number, finish: Finish = 'matte', rise = 0) {
+  box(x: number, y: number, z: number, w: number, h: number, d: number, color: number,
+    finish: Finish = 'matte', rise = 0, omit?: Face[]) {
     if (finish === 'glass') return this.sheet(x, y, z, w, h, d, color, rise, true)
     const corners: Vec3[] = []
     for (let i = 0; i < 8; i++) {
       const dz = (i >> 2) - .5
       corners.push([x + ((i & 1) - .5) * w, y + ((i >> 1 & 1) - .5) * h - dz * rise, z + dz * d])
     }
-    this.hexahedron(corners, color, finish)
+    this.hexahedron(corners, color, finish, omit)
   }
 
   /** Square section between arbitrary endpoints, for trusses, nets and braces. */
@@ -246,8 +253,8 @@ export class Paint {
   }
 
   label(text: string, x: number, y: number, z: number, w: number, h: number, art: Artwork = 'sign', yaw = 0) {
-    const [a, b, c, d] = this.pool.atlas.acquire(art, text, this.lease)
-    this.face('atlas', this.plane(x, y, z, w, h, yaw), 0xffffff, 1, [a, b, c, b, c, d, a, d])
+    const token = this.artwork.push([art, text]) - 1
+    this.face('atlas', this.plane(x, y, z, w, h, yaw), 0xffffff, 1, undefined, undefined, token)
   }
 
   private flat(x: number, y: number, z: number, w: number, d: number): Vec3[] {
@@ -271,8 +278,8 @@ export class Paint {
   }
 
   skylight(x: number, y: number, z: number, w: number, d: number) {
-    const [a, b, c, v] = this.pool.atlas.acquire('sky', '', this.lease)
-    this.face('atlas', this.flat(x, y, z, w, d).reverse(), 0xffffff, 1, [a, b, c, b, c, v, a, v])
+    const token = this.artwork.push(['sky', '']) - 1
+    this.face('atlas', this.flat(x, y, z, w, d).reverse(), 0xffffff, 1, undefined, undefined, token)
   }
 
   finish({ x1, x2, z1, z2 }: Rect, y: number, wood: boolean) {
@@ -301,19 +308,39 @@ export class Paint {
     }
   }
 
-  flush(group: Group) {
-    let triangles = 0
-    for (const [layer, buffer] of this.batches) {
-      const geometry = buffer.geometry()
-      triangles += buffer.indices.length / 3
-      const mesh = new Mesh(geometry, this.pool.materials[layer])
-      mesh.name = group.name + '/' + layer
-      if (layer === 'glass') mesh.renderOrder = 2
-      group.add(mesh)
-    }
-    this.batches.clear()
-    return triangles
+  /** CPU-only recipe. No GPU objects or atlas cells are retained here. */
+  pack() {
+    return { batches: [...this.batches.values()].map(b => b.pack()), artwork: this.artwork }
   }
+}
+
+export function attachBatches(recipe: ReturnType<Paint['pack']>, group: Group,
+  pool: InteriorResources, lease: Set<string>) {
+  let triangles = 0
+  for (const { layer, vertices, indices, colors, uv, tokens } of recipe.batches) {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new BufferAttribute(vertices, 3))
+    geometry.setIndex(new BufferAttribute(indices, 1))
+    if (colors.length) geometry.setAttribute('color', new BufferAttribute(colors, layer === 'light' ? 4 : 3, true))
+    if (uv.length) geometry.setAttribute('uv', new BufferAttribute(uv, 2))
+    const mesh = new Mesh(geometry, pool.materials[layer])
+    mesh.name = group.name + '/' + layer
+    if (layer === 'glass') mesh.renderOrder = 2
+    group.add(mesh)
+    if (layer === 'atlas') {
+      const atlas = recipe.artwork.map(([art, text]) => pool.atlas.acquire(art, text, lease))
+      const coords = new Float32Array(tokens.length * 2)
+      for (let i = 0; i < tokens.length; i++) {
+        const [a, b, c, d] = atlas[tokens[i]] ?? [0, 0, 1, 1]
+        const uv = [a, b, c, b, c, d, a, d]
+        coords[i * 2] = uv[(i % 4) * 2]
+        coords[i * 2 + 1] = uv[(i % 4) * 2 + 1]
+      }
+      geometry.setAttribute('uv', new BufferAttribute(coords, 2))
+    }
+    triangles += indices.length / 3
+  }
+  return triangles
 }
 
 export function releaseBatch(group: Group) {

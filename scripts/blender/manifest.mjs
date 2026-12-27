@@ -10,6 +10,11 @@ import { Box3, Matrix4, Triangle, Vector3 } from 'three'
 import { assets, CHUNK_IDS, decode, probe, readCampus, readColliders, round, surfaces, xyz } from './inspect.mjs'
 
 const destination = new URL('campus/manifest.json', assets)
+const lampData = JSON.parse(await readFile(new URL('campus/lamp-data.json', assets), 'utf8'))
+// Source-indexed tight boxes exported from fixture-inventory.csv.gz. Keeping
+// this ledger beside the manifest makes regeneration deterministic without
+// embedding audit-paths or relying on ignored Blender cache files.
+const fixtureSolids = JSON.parse(await readFile(new URL('campus/fixture-solids.json', assets), 'utf8'))
 const existing = await readFile(destination, 'utf8').then(JSON.parse).catch(() => undefined)
 const campus = await readCampus()
 const collidersMap = await readColliders()
@@ -372,7 +377,9 @@ const manifest = {
   propCatalog,
   interiors,
   fenceSegments: [...facilityData.fenceSegments.map(f => ({ ...f, name: f.id })), ...rails],
-  facilityColliders,
+  facilityColliders: [...facilityColliders, ...fixtureSolids],
+  lampSolids: lampData.solids,
+  lampAssemblies: lampData.assemblies,
   minimap,
   treePrototypes,
   trees,

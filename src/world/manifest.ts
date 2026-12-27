@@ -141,6 +141,24 @@ export function validateManifest(data: unknown): CampusChunkManifest {
   const facilityColliders = data.facilityColliders === undefined ? undefined
     : list<SolidBox>(data.facilityColliders, 'facilityColliders', item =>
       vector(item.position) && sizes(item.halfExtents) && Number.isFinite(item.rotationY ?? 0))
+  const lampSolids = data.lampSolids === undefined ? undefined : (() => {
+    if (!Array.isArray(data.lampSolids)) throw new Error('Invalid lampSolids')
+    const ids = new Set<string>()
+    const values = data.lampSolids as unknown[]
+    if (!values.every(item => object(item) && typeof item.id === 'string' &&
+      !ids.has(item.id) && (ids.add(item.id), item.id.startsWith('campus/')) &&
+      item.tag === 'lamp' && vector(item.position) && sizes(item.halfExtents) &&
+      Number.isFinite(item.rotationY ?? 0))) throw new Error('Invalid lampSolids')
+    return values as SolidBox[]
+  })()
+  const lampAssemblies = data.lampAssemblies === undefined ? undefined : (() => {
+    if (!Array.isArray(data.lampAssemblies) ||
+      !data.lampAssemblies.every(item => Array.isArray(item) && item.length === 9 &&
+        item.every(value => typeof value === 'number' && Number.isFinite(value)))) {
+      throw new Error('Invalid lampAssemblies')
+    }
+    return data.lampAssemblies as number[][]
+  })()
   const hideSeekArenas = data.hideSeekArenas === undefined ? undefined
     : list<HideSeekArenaSpec>(data.hideSeekArenas, 'hideSeekArenas', item =>
       ['core-academic', 'yuelu-hall', 'full-campus'].includes(String(item.id)) &&
@@ -157,6 +175,8 @@ export function validateManifest(data: unknown): CampusChunkManifest {
     ...(hideSeekArenas === undefined ? {} : { hideSeekArenas }),
     ...(fenceSegments === undefined ? {} : { fenceSegments }),
     ...(facilityColliders === undefined ? {} : { facilityColliders }),
+    ...(lampAssemblies === undefined ? {} : { lampAssemblies }),
+    ...(lampSolids === undefined ? {} : { lampSolids }),
   }
 }
 
@@ -168,4 +188,11 @@ export function manifestURL(base = import.meta.env.BASE_URL, page = globalThis.l
 export function assetURL(path: string, manifest: URL): string {
   const siteRelative = /^(?:\.\/)?assets\//.test(path)
   return new URL(path, siteRelative ? new URL('../../', manifest) : manifest).href
+}
+
+/** Same half-open ownership planes as geometry_ops.chunks(). */
+export function campusChunk(x: number, z: number) {
+  if (x < -90) return 'yuelu_academy'
+  if (z >= 190) return 'south_engineering'
+  return x >= 330 ? 'peach_lake_east' : 'core_plaza'
 }
