@@ -1,0 +1,140 @@
+.w8-hud {
+  --w8-red: #b8293d;
+  --w8-ink: #24344b;
+  --w8-space: 12px;
+  position: absolute;
+  inset: 0;
+  color: var(--w8-ink);
+  font: 700 14px/1.35 "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.w8-hud *, .w8-hud *::before { box-sizing: border-box; }
+.w8-hud [hidden], .w8-hud dialog:not([open]) { display: none !important; }
+.w8-hud button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 15px;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #fff;
+  border-radius: 15px;
+  background: #fffbf4f7;
+  cursor: pointer;
+  touch-action: manipulation;
+  pointer-events: auto;
+}
+.w8-hud button:focus-visible { outline: 3px solid #47d9ff; outline-offset: 2px; }
+.w8-hud button:disabled { cursor: default; opacity: .64; }
+.w8-hud .w8-primary { background: linear-gradient(115deg, #db435c, var(--w8-red)); color: white; }
+.w8-hud :is(button, .w8-stun, .w8-race) { box-shadow: 0 4px 12px #1b233739; }
+.w8-actions, .w8-stun, .w8-race, .w8-countdown {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 2 * var(--w8-space));
+  width: max-content;
+}
+.w8-actions {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  bottom: calc(var(--bottom, 12px) + 12px);
+}
+.w8-gear, .w8-bike, .w8-footer { display: flex; justify-content: center; gap: 7px; max-width: 100%; }
+.w8-gear .w8-slot { flex-direction: column; gap: 1px; padding: 5px 14px; border-bottom: 3px solid #e2bb7d; }
+.w8-slot b { color: var(--w8-red); font-size: 12px; }
+.w8-hud .w8-prompt {
+  border-radius: 24px;
+  white-space: normal;
+  max-width: 100%;
+  padding: 6px 18px;
+  background: #213551f2;
+  color: #fff3d9;
+  border-color: #ffda82;
+}
+.w8-stun {
+  top: 34%;
+  text-align: center;
+  border: 2px solid #ffce8a;
+  border-radius: 18px;
+  padding: 8px 14px;
+  color: white;
+  background: #891b42f5;
+}
+.w8-race {
+  top: calc(var(--panel-top, 68px) + 5px);
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  align-items: center;
+  gap: 6px 18px;
+  padding: 8px 16px;
+  border: 1px solid #ffffffdf;
+  border-radius: 17px;
+  background: linear-gradient(110deg, #18364af5, #17615df2);
+  color: white;
+}
+.w8-race strong { color: #ffdb85; font-size: 17px; }
+.w8-nitro { width: 100%; height: 6px; grid-column: 1 / -1; border: none; border-radius: 9px; overflow: hidden; accent-color: #ffbd47; }
+.w8-nitro::-webkit-progress-bar { background: #092835; }
+.w8-nitro::-webkit-progress-value { background: linear-gradient(90deg, #ff9441, #ffda6b); }
+.w8-countdown {
+  top: 50%;
+  transform: translate(-50%, -50%) skew(-8deg);
+  font: 1000 clamp(62px, 12vmin, 110px)/1 "Arial Black", sans-serif;
+  color: #ffe49e;
+  text-shadow: 0 5px var(--w8-red), 0 8px #722036, 0 10px 20px #14244166;
+}
+.w8-podium {
+  width: min(430px, 93vw);
+  max-height: 88dvh;
+  padding: 20px;
+  text-align: center;
+  color: var(--w8-ink);
+  background: linear-gradient(#ffebce, #fffaf4);
+  border: 2px solid #fff;
+  border-radius: 22px;
+  pointer-events: auto;
+}
+.w8-podium::backdrop { background: #17223c99; backdrop-filter: blur(5px); }
+.w8-podium h2 { margin: 0; color: #9b213e; }
+.w8-podium ol { margin: 16px 0; padding: 0; display: grid; gap: 5px; max-height: 49dvh; overflow: auto; }
+.w8-podium li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; min-height: 42px; padding: 6px 10px; background: #fffcf8; border-radius: 10px; }
+.w8-podium li:first-child { background: #ffdf91; }
+.w8-podium li.w8-local { box-shadow: inset 0 0 0 2px var(--w8-red); }
+.w8-podium li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.w8-podium li b { font-size: 19px; }
+.w8-footer .w8-exit { background: #f5e5e2; }
+
+/* Keep the existing gear and sports controls below the new action stack. */
+.hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-actions { bottom: calc(var(--bottom) + 105px); }
+.hud:has(.gear-hud:not([hidden])):where(:has(.sports-hud:not([hidden]))) .w8-actions { bottom: calc(var(--bottom) + 155px); }
+.hud:is(.chatting, [data-life="downed"], [data-life="ghost"]) .w8-hud { display: none; }
+.touch .hud .w8-actions { bottom: calc(var(--bottom) + 206px); }
+.touch .hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-actions { bottom: calc(var(--bottom) + 296px); }
+@media (max-width: 980px) {
+  .w8-hud { --w8-space: 8px; font-size: 13px; }
+  .w8-race { gap: 5px 12px; padding: 8px 10px; }
+  .w8-gear { gap: 4px; }
+  .w8-gear .w8-slot { font-size: clamp(11px, 3.15vw, 13px); padding: 5px clamp(4px, 2vw, 12px); border-radius: 12px; }
+  .w8-slot b { font-size: 11px; }
+  .w8-actions { bottom: calc(var(--bottom, 12px) + 59px); }
+  .hud:has(.mode-guide.visible, .emotes.show-emotes) .w8-actions { visibility: hidden; }
+  .hud:has(.mode-guide.visible, .emotes.show-emotes) .w8-actions button { pointer-events: none; }
+  .hud:has(.w8-actions > :not([hidden])) .chat-panel:not(.expanded) .chat-log { display: none; }
+}
+@media (orientation: portrait) and (max-width: 759px) {
+  .w8-race { top: calc(var(--panel-top, 106px) + 8px); }
+  .touch .hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-countdown { top: 44%; }
+  .hud:has(.w8-race:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { top: calc(var(--top) + 160px); }
+  .hud:has(.mode-panel:not([hidden])) .w8-stun { top: auto; bottom: calc(var(--bottom) + 325px); }
+  .hud:has(.mode-panel:not([hidden])):has(.w8-gear:not([hidden])) .mode-panel {
+    max-height: calc(100dvh - var(--panel-top) - var(--bottom) - 375px);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .touch .hud .w8-actions { bottom: calc(var(--bottom) + 53px); }
+  .touch .w8-gear .w8-slot { padding: 4px; }
+}
