@@ -11,7 +11,7 @@ import { electHost, migrateHost, MIGRATION_NOTICE } from './HostElection'
 import { localFacing } from './LocalFacing'
 import { OfflineTransport } from './OfflineTransport'
 import { localLife, roundLife } from './PlayerState'
-import { displayText, isNetworkMessage, MAX_TOPPLED_TREE_IDS, validAction, validId } from './Protocol'
+import { displayText, isNetworkMessage, MAX_TOPPLED_TREE_IDS, validAction, validHunt, validId } from './Protocol'
 import { generateRoomCode, parseRoomCode, updateRoomUrl } from './RoomCode'
 
 const POSE_INTERVAL = 1000 / 20
@@ -139,6 +139,13 @@ export class NetworkManager extends EventTarget implements INetworkManager {
 
   getSession(): NetworkSession {
     return { ...this.session, peerIds: [...this.peers.keys()].sort() }
+  }
+
+  /** Public profile names are available before a peer sends their first pose. */
+  nicknameFor(id: string): string | undefined {
+    if (id === this.session.localId) return this.profile.nickname
+    const peer = this.peers.get(id)
+    return peer?.profile?.nickname ?? peer?.player?.nickname
   }
 
   getRemotePlayers(): RemotePlayerState[] {
@@ -453,7 +460,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const player: RemotePlayerState = {
       ...this.profile, role,
       pose: {
-        ...pose, position: [...pose.position], yaw, lifeState: this.lifeState, hp, maxHp,
+        position: [...pose.position], yaw, pitch: pose.pitch, speed: pose.speed, grounded: pose.grounded,
+        emote: pose.emote, morphedPropId: pose.morphedPropId, lifeState: this.lifeState, hp, maxHp,
         downedTimeLeft: pose.downedTimeLeft ?? this.vitals.downedTimeLeft, speechBubble,
       },
       updatedAt: Math.max(Date.now(), (last?.updatedAt ?? 0) + 1),
@@ -537,6 +545,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     this.updateVitals(state)
     if (!this.connected || !roomCode) return
     const { mode, demolitionDamage, hideSeek, demolitionMatch } = state
+    if (!validHunt(hideSeek)) return
     const rawTreeIds = state.toppledTreeIds
       ?? (demolitionMatch?.treesToppled === 0 ? [] : this.snapshot?.toppledTreeIds)
     const toppledTreeIds = compactTreeIds(rawTreeIds)

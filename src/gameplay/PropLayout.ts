@@ -1,9 +1,10 @@
-import { inSanctuary } from '../core/Monuments'
+import { HERITAGE_BOUNDS, inSanctuary } from '../core/Monuments'
 import type { AvatarPoseState } from '../types/avatar'
 import type { IPhysicsWorld } from '../types/physics'
 import type {
   HideSeekArenaSpec, InteriorArchetype, InteriorZoneSpec, LandmarkInfo, PropCatalogItem, Vec3,
 } from '../types/world'
+import { isHeritageName, protectedBounds } from '../world/Sanctuaries'
 import { isInsideArena } from './ArenaBoundary'
 import { defaultProps } from './PropModels'
 
@@ -102,6 +103,39 @@ const furnishings: Record<InteriorArchetype, Shape[]> = {
   shop: ['box-stack', 'dispenser', 'locker', 'box-stack', 'extinguisher'],
 }
 
+function propPool(room: InteriorZoneSpec): Shape[] {
+  const design = room.designArchetype ?? room.archetype
+  switch (design) {
+    case 'lecture':
+    case 'gymnasium': return furnishings.academic
+    case 'canteen': return furnishings['cafe-club']
+    default: return furnishings[design]
+  }
+}
+
+function insideArena(at: Vec3, arena: HideSeekArenaSpec | undefined, margin: number): boolean {
+  return arena?.id === 'full-campus' || isInsideArena(at, arena, margin)
+}
+
+/** Plan coordinates, relative to the room centre or to its offset door. */
+function localXZ([x, , z]: Vec3, room: InteriorZoneSpec, atDoor = false) {
+  const { min, max } = room.bounds
+  const dx = x - (atDoor ? room.entrancePosition[0] : (min[0] + max[0]) / 2)
+  const dz = z - (atDoor ? room.entrancePosition[2] : (min[2] + max[2]) / 2)
+  const c = Math.cos(room.entranceYaw), s = Math.sin(room.entranceYaw)
+  return [dx * c - dz * s, dx * s + dz * c]
+}
+
+function blocksEntrance(at: Vec3, radius: number, room: InteriorZoneSpec): boolean {
+  const [x, z] = localXZ(at, room, true)
+  const halfWidth = (room.portal?.width ?? room.doorWidth ?? 2.8) / 2
+  if (Math.abs(x) > halfWidth + radius) return false
+  const cut = room.portal?.cutoutBounds
+  return Math.abs(z) < 3 + radius || !!cut &&
+    at[0] >= cut.min[0] - radius && at[0] <= cut.max[0] + radius &&
+    at[2] >= cut.min[2] - radius && at[2] <= cut.max[2] + radius
+}
+
 // Extra approach clearances for actual entrances where the landmark looks
 // through the facade towards the centre of the building.
 const doorways = [[-199.4, -88.5], [-166, -70], [14.2, 57], [48, -47], [987.5, 54]]
@@ -138,6 +172,8 @@ export function separated(point: Vec3, radius: number, others: Placement[], land
   const [x, y, z] = point
   const clear = (a: number, b: number, margin: number) => Math.hypot(x - a, z - b) >= radius + margin
   if (inSanctuary(point, radius) || (x < 21.5 && x > 0 && Math.abs(z) < 3 + radius)) return false
+  if (HERITAGE_BOUNDS.some(([, x1, x2, z1, z2]) =>
+    Math.hypot(Math.max(x1 - x, 0, x - x2), Math.max(z1 - z, 0, z - z2)) <= radius)) return false
   return landmarks.every(l => clear(l.position[0], l.position[2], 3) && clear(l.lookAt[0], l.lookAt[2], 3))
     && doorways.every(([a, b]) => clear(a, b, 3))
     && others.every(p => Math.abs(y - p.position[1]) >= 2.25 || clear(p.position[0], p.position[2], p.radius + .36))
@@ -191,7 +227,7 @@ export class PropLayout {
     readonly landmarks: LandmarkInfo[],
     catalog: PropCatalogItem[],
     readonly seed: number,
-    interiors: InteriorZoneSpec[] = [],
+    private readonly interiors: InteriorZoneSpec[] = [],
     readonly arena?: HideSeekArenaSpec,
   ) {
     for (const item of catalog) this.byShape.set(item.fallbackShape, item)
@@ -200,13 +236,22 @@ export class PropLayout {
         this.byShape.set(item.fallbackShape, item)
       }
     }
+    // Chunks need not arrive in the same order on each peer. Lay out the
+    // shared indoor anchors before the local outdoor terrain queries.
+    for (const room of [...interiors].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
+      if (isHeritageName(room.name) || isHeritageName(room.buildingId) || protectedBounds(room.bounds)
+        || (room.portal && protectedBounds(room.portal.cutoutBounds))
+        || landmarks.some(l => l.protected && (l.id === room.buildingId || l.interiorId === room.id))) continue
+      this.furnish(room)
+    }
+    const indoorCount = this.decorations.length
     const random = layoutRandom(seed)
     for (const zone of zones) {
       const landmark = landmarks.find(l => l.id === zone.id)
       if (!landmark) continue
       const quota = this.decorations.length + zone.quota + (zone.quota ? Math.floor(random() * 2) : 0)
       for (const lane of shuffled(zone.lanes, random)) {
-        const row = slots(zone.id, landmark.position[1], lane).filter(s => isInsideArena(s.at, arena, 1.5))
+        const row = slots(zone.id, landmark.position[1], lane).filter(s => insideArena(s.at, arena, 1.5))
         if (!row.length) continue
         this.candidates.push(...row)
         if (this.decorations.length >= quota) continue
@@ -222,7 +267,7 @@ export class PropLayout {
       }
     }
     // If an area was unavailable, fill from remaining safe arena-scoped slots.
-    const minTarget = arena && arena.id !== 'full-campus' ? 28 : 24
+    const minTarget = indoorCount + (arena && arena.id !== 'full-campus' ? 28 : 24)
     if (this.decorations.length < minTarget) {
       for (const slot of shuffled(this.candidates, random)) {
         const point = this.place(slot, shapes[slot.kind][0], this.decorations, random)
@@ -230,25 +275,29 @@ export class PropLayout {
         if (this.decorations.length >= minTarget) break
       }
     }
-    for (const room of interiors) this.furnish(room)
   }
 
-  /** Use the surveyed world-space floor anchors, scoped to the active arena.
-   * Leave spare slots for solo hiders. */
+  /** Only the shared catalog knows the stair openings and atrium voids.
+   * Use its clear anchors verbatim, including spare slots for solo hiders.
+   * Never generate substitute points or raycast a locally streamed room. */
   private furnish(room: InteriorZoneSpec): void {
     const random = layoutRandom(this.seed ^ room.seed)
     const levels = new Map<number, Vec3[]>()
-    for (const at of room.propAnchors) {
-      if (!at.every(Number.isFinite)) continue
-      if (!isInsideArena(at, this.arena, 1.0)) continue
-      const level = Math.round((at[1] - room.bounds.min[1]) / (room.floorHeight || 3.5))
+    const rise = room.floorHeight ?? (room.bounds.max[1] - room.bounds.min[1]) / room.floors
+    if (!Number.isFinite(rise) || rise <= 0 || !Number.isFinite(room.entranceYaw)) return
+    const sorted = [...room.propAnchors].sort((a, b) => a[1] - b[1] || a[0] - b[0] || a[2] - b[2])
+    for (const at of sorted) {
+      if (!at.every(Number.isFinite) || !insideArena(at, this.arena, 1)) continue
+      const height = at[1] - room.bounds.min[1]
+      const level = Math.round(height / rise)
+      if (level < 0 || level >= room.floors || Math.abs(height - level * rise) > .1) continue
       const floor = levels.get(level) ?? []
       floor.push(at)
       levels.set(level, floor)
     }
     for (const anchors of levels.values()) {
       const quota = Math.max(1, Math.min(12, Math.floor(anchors.length * .72)))
-      const kinds = shuffled(furnishings[room.archetype], random)
+      const kinds = shuffled(propPool(room), random)
       let placed = 0
       for (const at of shuffled(anchors, random)) {
         const yaw = room.entranceYaw + Math.floor(random() * 4) * Math.PI / 2
@@ -273,7 +322,7 @@ export class PropLayout {
     if (!item) return
     const [width, , depth] = item.colliderSize
     const radius = Math.hypot(width, depth) * .5
-    if (!isInsideArena(slot.at, this.arena, radius + 0.5)) return
+    if (!insideArena(slot.at, this.arena, radius + 0.5)) return
     if (slot.room) {
       const { entrancePosition: entry, bounds: { min, max } } = slot.room
       const [x, y, z] = slot.at
@@ -281,15 +330,26 @@ export class PropLayout {
       const dz = (Math.abs(Math.sin(slot.yaw)) * width + Math.abs(Math.cos(slot.yaw)) * depth) * .5
       if (x - dx < min[0] || x + dx > max[0] || z - dz < min[2] || z + dz > max[2] ||
         y < min[1] - .1 || y + item.colliderSize[1] > max[1] + .1 || inSanctuary(slot.at, radius)) return
-      if (Math.abs(entry[1] - y) < 2 && Math.hypot(entry[0] - x, entry[2] - z) < radius + 1.3) return
+      if (slot.room.width && slot.room.depth) {
+        const [u, v] = localXZ(slot.at, slot.room)
+        if (Math.abs(u) + radius > slot.room.width / 2 || Math.abs(v) + radius > slot.room.depth / 2) return
+      }
+      if (Math.abs(entry[1] - y) < (slot.room.portal?.height ?? 2) && blocksEntrance(slot.at, radius, slot.room)) return
       if (taken.some(p => Math.abs(p.position[1] - y) < 2.25 &&
         Math.hypot(p.position[0] - x, p.position[2] - z) < radius + p.radius + .12)) return
       return { position: [...slot.at], yaw: slot.yaw, radius, item, zone: slot.zone, indoor: true }
     }
     if (!separated(slot.at, radius, taken, this.landmarks)) return
+    // The outdoor solo-bot fan must not invent hiding spots inside a building.
+    for (const room of this.interiors) {
+      const { min, max } = room.bounds
+      const [x, , z] = slot.at
+      if ((x >= min[0] - radius && x <= max[0] + radius && z >= min[2] - radius && z <= max[2] + radius)
+        || blocksEntrance(slot.at, radius, room)) return
+    }
     const yaw = slot.yaw + (shape === 'bike' ? (random() - .5) * .13 : 0)
     const position = supportedPosition(this.physics, slot.at, yaw, item.colliderSize)
-    if (position && isInsideArena(position, this.arena, radius + 0.5)) {
+    if (position && insideArena(position, this.arena, radius + 0.5)) {
       return { position, yaw, radius, item, zone: slot.zone }
     }
   }
@@ -298,18 +358,18 @@ export class PropLayout {
     const random = layoutRandom(this.seed ^ 0xa53ca32b)
     // A seeker can start on monument steps or outside the arena. Pick a safe
     // non-sanctuary staging anchor inside the active arena so bots always have valid cover.
-    const validPose = pose && !inSanctuary(pose.position, 2) && isInsideArena(pose.position, this.arena, 2)
+    const validPose = pose && !inSanctuary(pose.position, 2) && insideArena(pose.position, this.arena, 2)
     let origin: Vec3 = validPose
       ? pose.position
       : this.arena?.spawnPosition ?? this.landmarks.find(l => l.id === 'dongfanghong_square')?.position ?? [20.5, 0, -.5]
     if (inSanctuary(origin, 2) && this.arena) {
-      const safeSlot = this.candidates.find(s => !inSanctuary(s.at, 2) && isInsideArena(s.at, this.arena, 2))
+      const safeSlot = this.candidates.find(s => !inSanctuary(s.at, 2) && insideArena(s.at, this.arena, 2))
       if (safeSlot) origin = safeSlot.at
       else {
         const [cx, cy, cz] = this.arena.center
         for (const [ox, oz] of [[0, 30], [30, 30], [0, 0], [35, 0], [0, -35]]) {
           const probe: Vec3 = [cx + ox, cy, cz + oz]
-          if (!inSanctuary(probe, 4) && isInsideArena(probe, this.arena, 8)) {
+          if (!inSanctuary(probe, 4) && insideArena(probe, this.arena, 8)) {
             origin = probe
             break
           }
@@ -321,7 +381,7 @@ export class PropLayout {
     const result: Placement[] = []
     const taken = this.decorations.slice()
     const trySlot = (slot: Slot, maxOutdoorDist = 12.8, requireLos = true) => {
-      if (!isInsideArena(slot.at, this.arena, 1.5)) return
+      if (!insideArena(slot.at, this.arena, 1.5)) return
       const dx = slot.at[0] - x, dz = slot.at[2] - z, distance = Math.hypot(dx, dz)
       if (slot.room) {
         if (distance > 90 || Math.hypot(distance, y - slot.at[1]) < 3.5) return
@@ -329,7 +389,7 @@ export class PropLayout {
         if (distance < 3.5 || distance > maxOutdoorDist || Math.abs(slot.at[1] - y) > 2.25) return
         if (requireLos && this.physics.raycast([x, y + .85, z], [dx / distance, 0, dz / distance], distance)) return
       }
-      const options = slot.room ? furnishings[slot.room.archetype] : shapes[slot.kind]
+      const options = slot.room ? propPool(slot.room) : shapes[slot.kind]
       for (const shape of shuffled(options, random)) {
         const point = this.place(slot, shape, taken, random)
         if (point) {

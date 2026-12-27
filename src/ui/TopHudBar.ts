@@ -1,14 +1,31 @@
 import { buildInviteUrl } from '../network/RoomCode'
 import type { GameModeId } from '../types/gameplay'
 import type { TimeOfDay } from '../types/world'
-import { button, el, label, segment, type Context } from './dom'
+import { button, el, label, segment, type Context, type TeleportPolicy } from './dom'
 import { icon } from './icons'
 
 export function createTopHudBar({ bus, state, signal, open }: Context) {
   const element = el('header', 'top-hud')
   const location = el('div', 'glass landmark')
-  const place = el('span', '', '东方红广场')
-  location.append(icon('location'), place)
+  const place = el('span', 'outdoor-place', '东方红广场')
+  const indoor = el('div', 'indoor-location')
+  indoor.setAttribute('role', 'status')
+  const building = el('span', 'indoor-building')
+  const floor = el('b', 'indoor-floor')
+  const roomLabel = el('span', 'indoor-room')
+  indoor.append(building, floor, roomLabel)
+  location.append(icon('location'), place, indoor)
+  function refreshLocation() {
+    const zone = state.interiorZone
+    indoor.hidden = !zone
+    place.hidden = !!zone
+    location.classList.toggle('indoors', !!zone)
+    building.textContent = zone ? '室内 · ' + zone.buildingName : ''
+    floor.textContent = zone ? zone.floor + 'F' : ''
+    roomLabel.textContent = zone ? zone.roomLabel : ''
+    location.title = zone ? (building.textContent + ' · ' + floor.textContent + ' ' + zone.roomLabel).trim()
+      : place.textContent || ''
+  }
 
   const room = el('div', 'glass room-pill')
   const status = el('strong', 'room-status')
@@ -62,6 +79,16 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
     ['morning', '晨'], ['noon', '昼'], ['sunset', '夕'], ['night', '夜'],
   ], timeOfDay => bus.emit('room:action', { type: 'set-time', timeOfDay }), 'glass time-switch')
   const map = button('地标传送', 'glass hud-button map-button', () => open('map'), 'map')
+  const cooldown = el('span', 'hud-teleport-status')
+  cooldown.hidden = true
+  map.append(cooldown)
+  function setTeleportPolicy(policy: TeleportPolicy) {
+    const seconds = Math.ceil(policy.cooldownRemainingSec)
+    cooldown.hidden = policy.allowed && seconds <= 0
+    cooldown.textContent = cooldown.hidden ? '' : policy.allowed ? '传送 ' + seconds + 's' : '仅预览'
+    map.classList.toggle('has-policy', !cooldown.hidden)
+    label(map, cooldown.hidden ? '地标传送' : '地标传送 · ' + (policy.reason || cooldown.textContent))
+  }
   const settings = button('设置与换装', 'glass hud-button settings-button', () => open('settings'), 'settings')
   element.append(location, room, modes.element, times.element, map, settings, fallback)
 
@@ -84,9 +111,10 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   function setPlace(name: string) {
     if (name !== place.textContent) {
       place.textContent = name
-      location.title = name
+      if (!state.interiorZone) location.title = name
     }
   }
+  refreshLocation()
   refresh()
-  return { element, refresh, setPlace }
+  return { element, refresh, refreshLocation, setPlace, setTeleportPolicy }
 }

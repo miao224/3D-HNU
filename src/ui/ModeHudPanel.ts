@@ -1,4 +1,5 @@
 import { localFacing } from '../network/LocalFacing'
+import { rankHunt, type HuntRound } from '../network/HuntRound'
 import type { HideSeekPhase, WeaponId } from '../types/gameplay'
 import type { HideSeekArenaId } from '../types/world'
 import { createCombatHud } from './CombatHud'
@@ -17,14 +18,68 @@ const arenaChoices: readonly [HideSeekArenaId, string, string][] = [
   ['full-campus', '桃子湖全图', '桃子湖全图'],
 ]
 const durationChoices: readonly ['quick' | 'standard' | 'long', string][] = [
-  ['quick', '快局 60s/6分'],
-  ['standard', '标准 90s/10分(默认)'],
-  ['long', '持久 120s/15分'],
+  ['quick', '快局 120s/12分'],
+  ['standard', '标准 180s/20分(默认)'],
+  ['long', '持久 240s/30分'],
 ]
+export interface ActiveBuff {
+  id: string
+  label: string
+  remainingSec: number
+  accent?: string
+}
+
+function buffTray(signal: AbortSignal) {
+  const element = group('生效中的道具', 'buff-tray')
+  element.hidden = true
+  let timer: number | undefined
+  const pills = new Map<string, { node: HTMLElement; seconds: HTMLElement; end: number }>()
+  function tick() {
+    window.clearTimeout(timer)
+    let wait = Infinity
+    for (const [id, { node, seconds, end }] of pills) {
+      const remaining = end - performance.now()
+      if (remaining <= 0) {
+        node.remove()
+        pills.delete(id)
+      } else {
+        const text = Math.ceil(remaining / 1000) + 's'
+        if (seconds.textContent !== text) seconds.textContent = text
+        wait = Math.min(wait, remaining % 1000 || 1000)
+      }
+    }
+    element.hidden = !pills.size
+    if (pills.size) timer = window.setTimeout(tick, Math.ceil(wait))
+  }
+  signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
+  function setActiveBuffs(next: readonly ActiveBuff[]) {
+    for (const pill of pills.values()) pill.end = 0
+    for (const buff of next) {
+      if (!Number.isFinite(buff.remainingSec) || buff.remainingSec <= 0) continue
+      let pill = pills.get(buff.id)
+      if (!pill) {
+        const node = el('span', 'buff-pill')
+        const seconds = el('b')
+        node.append(el('span'), seconds)
+        element.append(node)
+        pill = { node, seconds, end: 0 }
+        pills.set(buff.id, pill)
+      }
+      const title = pill.node.firstElementChild!
+      if (title.textContent !== buff.label) title.textContent = buff.label
+      pill.node.style.setProperty('--accent', buff.accent || '#087864')
+      pill.end = performance.now() + buff.remainingSec * 1000
+    }
+    tick()
+  }
+  return { element, setActiveBuffs }
+}
+
 export function createModeHudPanel(context: Context) {
   const { bus, state, signal, on } = context
   const facing = localFacing(bus)
   const element = el('section', 'glass mode-panel')
+  const buffs = buffTray(signal)
   element.setAttribute('aria-label', '当前模式')
   const demolition = el('div', 'demolition')
   const combat = createCombatHud(context)
@@ -106,15 +161,39 @@ export function createModeHudPanel(context: Context) {
     pressed(lock, yaw !== null)
   })
   actions.append(choose, lock, taunt)
+  const board = el('section', 'kite-board')
+  const head = el('header')
+  const chase = el('span', 'kite-pulse')
+  head.append(el('strong', '', '实时溜鬼排行榜'), chase)
+  const ranking = el('ol', 'kite-ranking')
+  board.append(head, ranking)
+  function refreshBoard(round: HuntRound) {
+    const rows = (round.leaderboard ?? []).filter(row => row.team === 'hider').sort(rankHunt)
+    board.hidden = state.gameplay.mode !== 'hide-and-seek' || round.phase !== 'seeking' || !rows.length
+    if (board.hidden) return
+    const me = rows.find(row => row.peerId === state.session.localId)
+    const rate = me?.kiteRate
+    chase.hidden = !rate || me?.caught || life(state) !== 'alive'
+    const message = chase.hidden ? '' : '被盯上了！溜鬼加分中 +' + Number(rate!.toFixed(1)) + '/s'
+    if (chase.textContent !== message) chase.textContent = message
+    ranking.replaceChildren(...rows.slice(0, 3).map((row, i) => {
+      const line = el('li', row.peerId === state.session.localId ? 'is-local' : '')
+      line.append(el('b', 'kite-rank', String(i + 1)), el('strong', 'kite-name', row.nickname),
+        el('span', '', '溜鬼 ' + row.sightSeconds.toFixed(1) + 's'),
+        el('b', '', Math.round(row.kiteScore) + '分'),
+        el('span', 'kite-status' + (row.caught ? ' caught' : ''), row.caught ? '已淘汰' : '存活'))
+      return line
+    }))
+  }
   game.append(summary, metaRow, arenaSection, durationSection, start, actions, props)
-  element.append(demolition, game)
+  element.append(demolition, game, buffs.element, board)
 
   const blind = el('section', 'blindfold')
   blind.setAttribute('role', 'status')
   const count = el('strong', 'blind-count')
   blind.append(
     el('span', 'blind-badge', '搜寻者 · 蒙眼中'), count,
-    el('h2', '', '藏好了吗？'), el('p', '', '倒计时结束后，开始搜寻！'),
+    el('h2', '', '藏好了吗？'), el('p', '', '倒计时结束后解锁传送'),
   )
 
   let timer: number | undefined
@@ -154,9 +233,11 @@ export function createModeHudPanel(context: Context) {
     const { mode, demolitionDamage, hideSeek } = state.gameplay
     combat.refresh()
     const local = life(state)
-    element.hidden = mode === 'free-roam' || local === 'ghost'
+    refreshBoard(hideSeek)
+    element.hidden = mode === 'free-roam' || (local === 'ghost' && board.hidden)
+    element.classList.toggle('spectating', local === 'ghost')
     demolition.hidden = mode !== 'demolition'
-    game.hidden = mode !== 'hide-and-seek'
+    game.hidden = mode !== 'hide-and-seek' || local === 'ghost'
     blind.hidden = !isBlind(state)
     if (!demolition.hidden) {
       for (const item of items) pressed(item, state.weapon === item.dataset.weapon)
@@ -224,5 +305,5 @@ export function createModeHudPanel(context: Context) {
 
   rebuild()
   refresh()
-  return { element, blind, combat: combat.element, refresh, rebuild }
+  return { element, blind, combat: combat.element, refresh, rebuild, setActiveBuffs: buffs.setActiveBuffs }
 }

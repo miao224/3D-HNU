@@ -6,6 +6,13 @@ import { icon, type Icon } from './icons'
 export type Panel = 'lobby' | 'room' | 'settings' | 'map' | 'victory'
 export type TouchPreference = 'auto' | 'on' | 'off'
 
+export interface TeleportPolicy {
+  allowed: boolean
+  cooldownRemainingSec: number
+  cooldownTotalSec: number
+  reason?: string
+}
+
 export interface ViewState extends UIState {
   ready: boolean
   panel: Panel | null

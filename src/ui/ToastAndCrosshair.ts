@@ -1,6 +1,8 @@
 import { el, isBlind, isSeeker, life, type Context } from './dom'
 import { icon } from './icons'
 
+export const RESCUE_TEXT = '已自动返回安全地面'
+
 export function createToastAndCrosshair({ state, on, signal }: Context) {
   const element = el('div', 'feedback')
   const crosshair = el('div', 'crosshair')
@@ -20,9 +22,13 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
   on('ui:toast', ({ level, text, durationMs }) => {
     if (!text) return
     for (const current of active.keys()) {
-      if (current.lastElementChild?.textContent === text) remove(current)
+      if (current.lastElementChild?.textContent === text) {
+        if (text === RESCUE_TEXT) return
+        remove(current)
+      }
     }
     const toast = el('div', 'toast toast-' + level)
+    if (text === RESCUE_TEXT) toast.classList.add('toast-rescue')
     toast.append(icon(level === 'success' ? 'check' : 'sparkle'), el('span', '', text))
     stack.append(toast)
     active.set(toast, window.setTimeout(() => remove(toast), durationMs ?? 3000))

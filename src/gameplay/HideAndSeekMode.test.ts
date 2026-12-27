@@ -1,10 +1,14 @@
 import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HERITAGE_BOUNDS, inSanctuary } from '../core/Monuments'
 import type { ControlFrame } from '../types/controls'
 import type { GameplayAction, HideSeekState } from '../types/gameplay'
 import type { InteriorZoneSpec, LandmarkInfo, Vec3 } from '../types/world'
 import { DEFAULT_HIDE_SEEK_ARENAS, isInsideArena } from './ArenaBoundary'
-import { HIDE_SEEK_PRESETS } from './HideAndSeekMode'
+import { canLandInArena, HideAndSeekMode, HIDE_SEEK_PRESETS, kiteRate } from './HideAndSeekMode'
+import { drawSeekers, rankHunt, seekerCount, type HuntRound } from '../network/HuntRound'
+import { southCampus } from '../ui/landmarkFixture'
+import { PropLayout, layoutRandom } from './PropLayout'
 import { botId } from './SoloPropBots'
 import { defaultProps } from './PropModels'
 import { campuses, fixture, player, pose, snapshot } from './testFixture'
@@ -27,30 +31,283 @@ const fullLandmarks: LandmarkInfo[] = [
   { id: 'school_arch', name: '书院牌坊', subtitle: '东门', position: [975, 0, 54], lookAt: [987, 4, 54], chunkId: 'east' },
 ]
 
+afterEach(() => vi.restoreAllMocks())
+
+describe('multi-seeker hunt and public settlement', () => {
+  it('scales at each participation threshold, gives everyone a turn and avoids repeat teams even if random stalls', () => {
+    expect(Array.from({ length: 15 }, (_, i) => seekerCount(i + 1))).toEqual([1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4])
+    for (const total of [1, 2, 4, 5, 7, 8, 10, 11, 14, 24, 42]) {
+      const roster = Array.from({ length: total }, (_, i) => 'p' + i)
+      const random = layoutRandom(total)
+      let last: string[] = []
+      const seen = new Set<string>()
+      for (let round = 0; round < 60; round++) {
+        const next = drawSeekers(roster, last, random)
+        expect(new Set(next).size).toBe(seekerCount(total))
+        if (total > 1) {
+          expect(next.length).toBeLessThan(total)
+          expect(next.every(id => last.includes(id))).toBe(false)
+        }
+        for (const id of next) seen.add(id)
+        last = next
+      }
+      expect([...seen].sort()).toEqual([...roster].sort())
+      if (total > 1) {
+        const first = roster.slice(0, seekerCount(total))
+        expect(drawSeekers(roster, first, () => 0)).not.toEqual(first)
+      }
+    }
+  })
+
+  it('blindfolds both seekers, shares the primary ID, rotates teams, seeds new decorations and preserves whistle and late hints', async () => {
+    const players = ['a', 'b', 'c', 'd'].map((id, i) => player(id, [135 + i, 0, 70]))
+    const f = await fixture([], players, true, southCampus)
+    f.game.setMode('hide-and-seek')
+    const guest = await fixture([], [player('localHost'), player('b'), player('c'), player('d')], false, southCampus)
+    const read = () => f.game.getState().hideSeek as HuntRound
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValueOnce(0)
+    f.act({ type: 'start-round' })
+    const first = read()
+    expect(first).toMatchObject({ seekerId: 'local', seekerIds: ['local', 'a'], phase: 'hiding', soloBotsCount: 0 })
+    expect(first.leaderboard).toHaveLength(5)
+    expect(f.controls.at(-1)).toBe(false)
+    const secondView = { ...first, seekerId: 'localHost', seekerIds: ['localHost', 'local'] }
+    guest.game.applySnapshot(snapshot({ ...f.game.getState(), hideSeek: secondView }, 1))
+    expect(guest.game.getRole('local')).toBe('seeker')
+    expect(guest.controls.at(-1)).toBe(false)
+    const decorations = () => f.scene.getObjectByName('hunt-decorations')!.children.map(c => [c.name, ...c.position.toArray()])
+    const older = decorations()
+    expect(older.length).toBeGreaterThan(0)
+    const local = pose([135, 0, 80])
+    f.advance(180, local)
+    expect(f.controls.at(-1)).toBe(true)
+    f.game.handleAction({ type: 'tag', targetId: 'b' }, 'b')
+    expect(read().scores.b).toBe(25)
+    expect(f.scene.getObjectByName('notes')).toBeDefined()
+    f.advance(1111, local)
+    expect(f.sound.play).toHaveBeenCalledWith('chat-bubble', players[1].pose.position)
+    f.advance(89, local)
+    expect(read()).toMatchObject({ phase: 'round-end', winner: 'hiders' })
+    f.act({ type: 'start-round' })
+    expect(read().seekerIds.every(id => first.seekerIds.includes(id))).toBe(false)
+    expect(read().layoutSeed).not.toBe(first.layoutSeed)
+    expect(decorations()).not.toEqual(older)
+    expect(read().leaderboard?.every(r => !r.kiteScore && !r.sightSeconds && !r.catches)).toBe(true)
+    guest.game.dispose()
+    f.game.dispose()
+  })
+
+  it('uses an inclusive 38 m, ±52° eye cone and only the highest visible, unoccluded rate', async () => {
+    const f = await fixture()
+    const aim = { origin: [150, 1.51, 100] as Vec3, direction: [0, 0, -1] as Vec3 }
+    const angle = (deg: number): Vec3 => [150 + 20 * Math.sin(deg * Math.PI / 180), 1.51, 100 - 20 * Math.cos(deg * Math.PI / 180)]
+    for (const sign of [-1, 1]) {
+      expect(kiteRate(f.physics, [aim], angle(sign * 52), false)).toBe(10)
+      expect(kiteRate(f.physics, [aim], angle(sign * 52.01), false)).toBe(0)
+    }
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 62], true)).toBe(10)
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 61.99], true)).toBe(0)
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 80], true)).toBe(15)
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 79.99], true)).toBe(10)
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 103], true)).toBe(0)
+    expect(kiteRate(f.physics, [aim], [150, 7, 99], true)).toBe(0)
+    f.physics.registerStaticBox('interior-wall', [150, 2, 92], [3, 2, .25])
+    expect(kiteRate(f.physics, [aim], [150, 1.51, 80], true)).toBe(0)
+    const near = { origin: [150, 1.51, 85] as Vec3, direction: aim.direction }
+    expect(kiteRate(f.physics, [aim, near], [150, 1.51, 80], true)).toBe(15)
+    f.game.dispose()
+  })
+
+  it('scores active sight once across seekers, respects walls, ghosts and unloaded chunks, caps boosts and clips the final frame', async () => {
+    const teammate = player('s', [151, 0, 100])
+    const runner = player('runner', [150, 0, 84])
+    const still = player('still', [152, 0, 72])
+    const ghost = player('ghost', [150, 0, 89])
+    runner.pose.speed = 4
+    runner.pose.morphedPropId = 'bench'
+    ghost.pose.lifeState = 'ghost'
+    const f = await fixture([], [teammate, runner, still, ghost])
+    let loaded = true
+    const context = { ...f.context, world: { ...f.context.world, getChunkColliderReady: () => loaded } }
+    const changed = vi.fn()
+    const hunt = new HideAndSeekMode(context, f.bus, changed)
+    const state = { ...seeking(), seekerIds: ['local', 's'], timeLeft: 10, phase: 'hiding' as const, seekingDurationSec: 8 }
+    hunt.applyState(state)
+    const update = (dt: number) => hunt.update(dt, pose([150, 0, 100]))
+    const row = (id: string) => hunt.getState().leaderboard!.find(p => p.peerId === id)!
+    update(9)
+    expect(row('runner').sightSeconds).toBe(0)
+    update(2) // only the second half is seeking
+    expect(row('runner')).toMatchObject({ sightSeconds: 1, kiteScore: 15, kiteRate: 15 })
+    expect(row('still')).toMatchObject({ sightSeconds: 1, kiteScore: 10, kiteRate: 10 })
+    expect(row('ghost')).toMatchObject({ sightSeconds: 0, kiteScore: 0, kiteRate: 0 })
+    expect(changed).toHaveBeenCalled()
+    f.physics.registerStaticBox('interior-wall', [150, 2, 92], [5, 2, .25])
+    update(1)
+    expect(row('runner')).toMatchObject({ sightSeconds: 1, kiteScore: 15, kiteRate: 0 })
+    f.physics.removeStaticBody('interior-wall')
+    loaded = false
+    update(1)
+    expect(row('runner').kiteScore).toBe(15)
+    loaded = true
+    hunt.setKiteScoreMultiplier('runner', 100, 1.5)
+    update(.5)
+    expect(row('runner')).toMatchObject({ sightSeconds: 1.5, kiteScore: 26.25, kiteRate: 22.5 })
+    update(1.5)
+    expect(row('runner')).toMatchObject({ sightSeconds: 3, kiteScore: 56.25, kiteRate: 15 })
+    runner.pose.speed = 0
+    update(100)
+    const end = hunt.getState()
+    expect(end).toMatchObject({ phase: 'round-end', winner: 'hiders', timeLeft: 0, seekerId: 'local' })
+    expect(row('runner')).toMatchObject({ sightSeconds: 6, kiteScore: 86.25, kiteRate: 0 })
+    expect(end.leaderboard![0].peerId).toBe('runner')
+    expect(end.leaderboard).toEqual([...end.leaderboard!].sort(rankHunt))
+    expect(JSON.stringify(end.leaderboard)).not.toMatch(/position|morphedPropId|bench/)
+    end.leaderboard![0].kiteScore = -1
+    expect(row('runner').kiteScore).toBe(86.25)
+    hunt.dispose()
+    f.game.dispose()
+  })
+
+  it('keeps scores host-only and does not restart arena warning cooldown on each public update', async () => {
+    const f = await fixture([], [player('host', [225, 0, 62])], false)
+    const hunt = new HideAndSeekMode(f.context, f.bus, vi.fn())
+    const round: HuntRound = {
+      ...seeking(), leaderboard: [{ peerId: 'local', nickname: '小鹿', team: 'hider', caught: false,
+        sightSeconds: 3, kiteScore: 30, kiteRate: 10, catches: 0 }],
+    }
+    for (let i = 0; i < 4; i++) {
+      hunt.applyState(round)
+      hunt.setKiteScoreMultiplier('local', 1.5, 5)
+      hunt.update(.25, pose([225, 0, 55]))
+    }
+    expect(f.toasts.filter(text => text.includes('活动圈边界'))).toHaveLength(1)
+    expect(hunt.getState().leaderboard).toEqual(round.leaderboard)
+    hunt.dispose()
+    f.game.dispose()
+  })
+})
+
+describe('surveyed arenas and room layouts', () => {
+  it('rebuilds eligible lists from verified positions instead of stale authored IDs', async () => {
+    const f = await fixture([], [], true, southCampus)
+    const hunt = new HideAndSeekMode(f.context, f.bus, vi.fn())
+    const core = hunt.activeArena
+    expect(core.landmarkIds).toEqual([
+      'dongfanghong_square', 'south_campus_lawn', 'zibei_pavilion', 'red_hall',
+      'main_library', 'fulin_hall', 'faculty_office', 'north_teaching',
+    ])
+    expect(canLandInArena([224, 1, 55], core)).toBe(true)
+    expect(canLandInArena([224.01, 1, 55], core)).toBe(false)
+    expect(canLandInArena(southCampus.find(l => l.id === 'south_stadium')!.position, core)).toBe(false)
+    hunt.handleAction({ type: 'set-arena', arenaId: 'yuelu-hall' }, 'local')
+    expect(hunt.activeArena.landmarkIds).toEqual(['yuelu_gate', 'grand_auditorium', 'old_library'])
+    expect(canLandInArena(southCampus[0].position, hunt.activeArena)).toBe(false)
+    hunt.handleAction({ type: 'set-arena', arenaId: 'full-campus' }, 'local')
+    expect(hunt.activeArena.landmarkIds).toEqual(southCampus.map(l => l.id))
+    expect(canLandInArena([Infinity, 0, 1], hunt.activeArena)).toBe(false)
+    hunt.dispose()
+    f.game.dispose()
+  })
+
+  it('uses archetype pools on clear anchors across 18 buildings and both indoor and outdoor round rotations', async () => {
+    const f = await fixture([], [], true, southCampus)
+    const designs: NonNullable<InteriorZoneSpec['designArchetype']>[] = [
+      'library', 'lecture', 'lecture', 'lecture', 'academic', 'lab', 'lab', 'lab', 'lab',
+      'lecture', 'canteen', 'lab', 'gymnasium', 'lab', 'lab', 'dorm', 'lab', 'lab',
+    ]
+    const rooms = southCampus.filter(l => l.enterable).map((l, i): InteriorZoneSpec => {
+      const x = i === 0 ? 120 : 200 + i * 22, z = i === 0 ? 98 : 240
+      const anchors: Vec3[] = []
+      for (const y of [.03, 3.53, 7.03]) {
+        for (const dx of [-5, 5]) for (const dz of [-4, 4]) anchors.push([x + dx, y, z + dz])
+      }
+      // Bad anchors at the entrance, in the stair void and beyond the envelope.
+      anchors.push([x + 2, .03, z + 7], [x, 1.75, z], [x + 10, .03, z])
+      return {
+        id: l.id, name: l.name, buildingId: l.id, archetype: 'shop', designArchetype: designs[i], seed: i + 12,
+        bounds: { min: [x - 8, 0, z - 8], max: [x + 8, 10.5, z + 8] },
+        entrancePosition: [x + 2, 0, z + 8], entranceYaw: 0, doorWidth: 3.6,
+        floors: 3, floorHeight: 3.5, width: 16, depth: 16, propAnchors: anchors,
+      }
+    })
+    expect(rooms).toHaveLength(18)
+    const full = DEFAULT_HIDE_SEEK_ARENAS[2]
+    const layout = (seed: number, zones = rooms) => new PropLayout(f.physics, southCampus, defaultProps, seed, zones, full)
+    const a = layout(1024)
+    const reversed = rooms.map(r => ({ ...r, propAnchors: r.propAnchors.slice().reverse() })).reverse()
+    expect(layout(1024, reversed).decorations).toEqual(a.decorations)
+    const legacy = rooms.map((r): InteriorZoneSpec => {
+      const design = r.designArchetype!
+      return { ...r, designArchetype: undefined, archetype: design === 'canteen' ? 'cafe-club'
+        : design === 'lecture' || design === 'gymnasium' ? 'academic' : design }
+    })
+    expect(layout(1024, legacy).decorations).toEqual(a.decorations)
+    expect(layout(1024, rooms.map(r => r.id === 'main_library' ? { ...r, buildingId: 'red_hall' } : r))
+      .decorations.some(p => p.indoor && p.zone === 'main_library')).toBe(false)
+    const next = layout(2048)
+    for (const room of rooms) {
+      const placed = a.decorations.filter(p => p.indoor && p.zone === room.id)
+      expect(new Set(placed.map(p => p.position[1]))).toEqual(new Set([.03, 3.53, 7.03]))
+      for (const p of placed) expect(room.propAnchors.slice(0, 12)).toContainEqual(p.position)
+      expect(placed).not.toEqual(next.decorations.filter(p => p.indoor && p.zone === room.id))
+    }
+    const outdoor = a.decorations.filter(p => !p.indoor)
+    expect(outdoor.length).toBeGreaterThan(0)
+    expect(outdoor).not.toEqual(next.decorations.filter(p => !p.indoor))
+    for (const p of [...a.decorations, ...a.bots(5, pose([120, 0, 120]))]) {
+      const [x, , z] = p.position
+      expect(inSanctuary(p.position, p.radius)).toBe(false)
+      expect(HERITAGE_BOUNDS.some(([, left, right, near, far]) =>
+        Math.hypot(Math.max(left - x, 0, x - right), Math.max(near - z, 0, z - far)) <= p.radius)).toBe(false)
+    }
+    f.context.world.getInteriorZones.mockReturnValue(rooms)
+    const hunt = new HideAndSeekMode(f.context, f.bus, vi.fn())
+    const getRound = () => {
+      hunt.handleAction({ type: 'start-round' }, 'local')
+      const root = f.scene.getObjectByName('hunt-decorations')!
+      expect(root.userData.layoutSeed).toBe(hunt.getState().layoutSeed)
+      expect(root.children.every(c => isInsideArena(c.position.toArray(), hunt.activeArena, c.userData.radius))).toBe(true)
+      const indoor = root.children.filter(c => c.position.z > 85 && c.position.x < 130 && c.position.x > 110)
+      const outside = root.children.filter(c => !indoor.includes(c))
+      expect(indoor.length).toBeGreaterThan(0)
+      expect(outside.length).toBeGreaterThan(0)
+      hunt.handleAction({ type: 'end-round' }, 'local')
+      return { seed: root.userData.layoutSeed, indoor: indoor.map(c => c.position.toArray()), outside: outside.map(c => c.position.toArray()) }
+    }
+    const first = getRound(), second = getRound()
+    expect(second.seed).not.toBe(first.seed)
+    expect(second.indoor).not.toEqual(first.indoor)
+    expect(second.outside).not.toEqual(first.outside)
+    hunt.dispose()
+    f.game.dispose()
+  })
+})
+
 describe('Prop Hunt', () => {
-  it('defaults to core-academic arena and 90s / 600s standard timers, blinds solo seeker, and completes a five-bot win', async () => {
+  it('defaults to core-academic arena and 180s / 1200s standard timers, blinds solo seeker, and completes a five-bot win', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
     expect(f.game.getState().hideSeek).toMatchObject({
       phase: 'lobby',
       arenaId: 'core-academic',
-      hidingDurationSec: 90,
-      seekingDurationSec: 600,
+      hidingDurationSec: 180,
+      seekingDurationSec: 1200,
       durationPreset: 'standard',
     })
     f.bus.emit('controls:interact')
     expect(f.game.getRole('local')).toBe('seeker')
     expect(f.game.getState().hideSeek).toMatchObject({
-      phase: 'hiding', timeLeft: 90, soloBotsCount: 5, arenaId: 'core-academic',
+      phase: 'hiding', timeLeft: 180, soloBotsCount: 5, arenaId: 'core-academic',
     })
     expect(f.scene.getObjectByName('hide-seek-arena-boundary')).toBeDefined()
     expect(f.controls).toEqual([false])
-    f.advance(89)
+    f.advance(179)
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeDefined()
     f.bus.emit('controls:primary')
     expect(f.actions).toHaveLength(1)
     f.advance(1)
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 600 })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 1200 })
     expect(f.scene.getObjectByName('seeker-blindfold')).toBeUndefined()
     expect(f.controls).toEqual([false, true])
     for (let i = 0; i < 5; i++) {
@@ -77,9 +334,14 @@ describe('Prop Hunt', () => {
     expect(f.controls).toEqual([false, true, false, true])
   })
 
-  it('supports 6m / 10m / 15m duration presets (60/360, 90/600, 120/900)', async () => {
+  it('supports 12m / 20m / 30m duration presets (120/720, 180/1200, 240/1800)', async () => {
     const f = await fixture()
     f.game.setMode('hide-and-seek')
+    expect(HIDE_SEEK_PRESETS).toEqual({
+      quick: { hidingDurationSec: 120, seekingDurationSec: 720 },
+      standard: { hidingDurationSec: 180, seekingDurationSec: 1200 },
+      long: { hidingDurationSec: 240, seekingDurationSec: 1800 },
+    })
     for (const preset of ['quick', 'standard', 'long'] as const) {
       f.act({ type: 'set-duration', preset })
       expect(f.game.getState().hideSeek).toMatchObject({
@@ -90,9 +352,9 @@ describe('Prop Hunt', () => {
     }
     f.act({ type: 'set-duration', preset: 'quick' })
     f.act({ type: 'start-round' })
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 60 })
-    f.advance(60)
-    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 360 })
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'hiding', timeLeft: 120 })
+    f.advance(120)
+    expect(f.game.getState().hideSeek).toMatchObject({ phase: 'seeking', timeLeft: 720 })
     f.game.dispose()
   })
 
@@ -194,6 +456,7 @@ describe('Prop Hunt', () => {
   it('applies nimble speed boosts (+15% hider hiding, +12% seeker patrol) and final-90s periodic pulse', async () => {
     const f = await fixture([], [player('peer', [40, 0, 10])])
     f.game.setMode('hide-and-seek')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'peer')
     expect(f.game.getRole('local')).toBe('hider')
     const moveInput: ControlFrame = {
@@ -207,10 +470,10 @@ describe('Prop Hunt', () => {
     expect(Math.hypot(ix, iz)).toBeGreaterThan(0)
 
     // Advance into seeking and into the final 90s window -> periodic soft pulse fires.
-    f.advance(90, pose([30, 0, 10]))
+    f.advance(180, pose([30, 0, 10]))
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.sound.play.mockClear()
-    f.advance(511, pose([30, 0, 10])) // timeLeft now 89s (inside final 90s)
+    f.advance(1111, pose([30, 0, 10])) // timeLeft now 89s (inside final 90s)
     expect(f.sound.play).toHaveBeenCalledWith('chat-bubble', [30, 0, 10])
     expect(f.scene.getObjectByName('shockwave')).toBeDefined()
     f.game.dispose()
@@ -260,12 +523,12 @@ describe('Prop Hunt', () => {
     const f = await fixture([], [], true, [], [])
     f.game.setMode('hide-and-seek')
     f.act({ type: 'start-round' })
-    f.advance(90)
+    f.advance(180)
     f.advance(44.99)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle')).toHaveLength(5)
     f.advance(15.01)
     expect(f.sound.playCue.mock.calls.filter(([id]) => id === 'whistle').length).toBeGreaterThanOrEqual(5)
-    f.advance(539.999)
+    f.advance(1139.999)
     expect(f.game.getState().hideSeek.phase).toBe('seeking')
     f.advance(.001)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
@@ -299,6 +562,7 @@ describe('Prop Hunt', () => {
   it('validates all catalog disguises and pins avatar and outgoing yaw without moving the camera', async () => {
     const f = await fixture([], [player('peer')])
     f.game.setMode('hide-and-seek')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'peer')
     expect(f.game.getRole('local')).toBe('hider')
     f.advance(.1, { ...pose(), yaw: .31 })
@@ -328,8 +592,9 @@ describe('Prop Hunt', () => {
   it('enforces a per-hider six second whistle cooldown and keeps scores through role rotation', async () => {
     const f = await fixture([], [player('seeker'), player('ally')])
     f.game.setMode('hide-and-seek')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(90)
+    f.advance(180)
     f.bus.emit('controls:secondary')
     expect(f.scene.getObjectByName('notes')).toBeDefined()
     expect(f.game.getState().hideSeek.scores.local).toBe(25)
@@ -342,8 +607,9 @@ describe('Prop Hunt', () => {
     f.advance(.001)
     f.bus.emit('controls:secondary')
     expect(f.game.getState().hideSeek.scores.local).toBe(50)
-    f.advance(600)
+    f.advance(1200)
     expect(f.game.getState().hideSeek.winner).toBe('hiders')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(.9)
     f.act({ type: 'start-round' })
     expect(f.game.getState().hideSeek.seekerIds).toEqual(['ally'])
     expect(f.game.getState().hideSeek.scores.local).toBe(50)
@@ -361,8 +627,9 @@ describe('Prop Hunt', () => {
     root.position.set(2, 1, -5)
     f.roots.push(root)
     f.game.setMode('hide-and-seek')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0)
     f.act({ type: 'start-round' })
-    f.advance(90)
+    f.advance(180)
     f.act({ type: 'tag', targetId: 'peer' })
     expect(f.game.getState().hideSeek.caughtIds).toEqual([])
     expect(f.sound.playCue).toHaveBeenCalledWith('tag-miss', expect.any(Array))
@@ -393,8 +660,9 @@ describe('Prop Hunt', () => {
   it('allows guest seekers to find the host avatar and prohibits a caught hider from acting', async () => {
     const f = await fixture([], [player('seeker', [0, 0, 0]), player('other', [4, 0, -5])])
     f.game.setMode('hide-and-seek')
+    vi.spyOn(Math, 'random').mockReturnValueOnce(.5)
     f.game.handleAction({ type: 'start-round' }, 'seeker')
-    f.advance(90, pose([0, 0, -7]))
+    f.advance(180, pose([0, 0, -7]))
     f.act({ type: 'morph', propId: 'stall' })
     f.game.handleAction(fire, 'seeker')
     expect(f.game.getRole('local')).toBe('spectator')
