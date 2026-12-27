@@ -53,7 +53,7 @@ export class BlastRules {
     const shared = sanctuaryId(point, reach)
     if (shared) return shared
     const [x, y, z] = point
-    if (x - reach < -150 && y + reach > 6) return 'yuelu_mountain'
+    if (x - reach < -150) return 'yuelu_mountain'
     for (const [id, left, right, near, far] of this.bounds) {
       const dx = Math.max(left - x, 0, x - right)
       const dz = Math.max(near - z, 0, z - far)
@@ -105,6 +105,18 @@ export function protectedBlast(origin: Vec3, weapon: WeaponId, radius = 0): bool
 
 export function allowedTarget(spec: DestructibleTargetSpec): boolean {
   return defaultRules.allowed(spec)
+}
+
+/** Shotguns are allowed to fire from every location, including sanctuaries.
+ * The companion canMarkSurfaceAt guard is what protects heritage geometry. */
+export function canFireShotgun(_origin: Vec3, _dir: Vec3): boolean { return true }
+
+/** A pellet may tag a hider or prop in a sanctuary, but never leave a mark on
+ * the protected landmark. Dongfanghong Square uses its full 55m solemn zone. */
+export function canMarkSurfaceAt(point: Vec3): boolean {
+  if (!valid(point)) return false
+  if (Math.hypot(point[0], point[2]) <= 55) return false
+  return !defaultRules.zone(point)
 }
 
 export function protectionNotice(id?: string): string {

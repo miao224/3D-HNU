@@ -30,6 +30,16 @@ const fallback = {
   'victory-fanfare': 'victory-fanfare',
   'door-open': 'door-open',
   'chain-blast': 'chain-blast',
+  'shotgun-blast': 'explosion',
+  'shotgun-pump': 'weapon-switch',
+  'pellet-impact': 'hitmarker',
+  'pellet-impact-hider': 'tag',
+  'kite-score-tick': 'hitmarker',
+  'teleport-whoosh': 'ghost-whoosh',
+  'cooldown-denied': 'ui',
+  'settlement-victory': 'round-end',
+  'mode-start': 'round-start',
+  'pickup-chime': 'ui',
 } as const satisfies Record<string, SoundId>
 
 export type SoundCue = keyof typeof fallback

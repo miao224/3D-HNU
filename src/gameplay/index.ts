@@ -12,6 +12,11 @@ export { DestructibleTrees } from './DestructibleTrees'
 export { DemolitionPvp } from './DemolitionPvp'
 export { TrajectoryPreview, traceTrajectory } from './TrajectoryPreview'
 export { worldLabel, disposeWorldLabel } from './WorldLabel'
+export { Shotgun, pelletDirections, pelletSpread } from './Shotgun'
+export { TeleportCooldown, teleportPolicyFor } from './TeleportCooldown'
+export type { TeleportPolicy } from './TeleportCooldown'
+export { PowerUps } from './PowerUps'
+export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSnapshot, PowerUpSlotSnapshot } from './PowerUps'
 
 export function createGameplaySystem(bus: IEventBus): IGameplaySystem {
   return new ModeManager(bus)

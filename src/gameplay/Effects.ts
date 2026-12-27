@@ -153,6 +153,33 @@ export class Effects {
     this.animate(group, .18, t => group.scale.set(1 - t, 1, 1 - t))
   }
 
+  /** Pooled seeker shotgun presentation. Tracers reuse the scanner beam
+   * primitives so nine-pellet bursts never allocate an unbounded VFX trail. */
+  shotgunMuzzle(position: Vec3, direction: Vec3): void {
+    const flash = new Mesh(this.sharedStar, ink(0xfff6b0, .98))
+    flash.name = 'shotgun-muzzle-flash'
+    flash.position.set(...position)
+    flash.lookAt(new Vector3(...position).add(new Vector3(...direction)))
+    this.animate(flash, .12, t => {
+      flash.scale.setScalar((1 - t) * 1.35)
+      flash.material.opacity = (1 - t) ** 2
+    })
+    this.burst(position, 'sparks', 1.1)
+  }
+
+  pelletTracer(start: Vec3, end: Vec3): void { this.beam(start, end) }
+
+  shotgunImpact(position: Vec3, protectedSurface = false, hitHider = false): void {
+    if (hitHider) {
+      this.burst(position, 'stars', 1.35)
+      this.ring(position, .48, 0xfff2a1, .26)
+    } else {
+      // Protected surfaces receive only an air-spark puff. No decal or scorch
+      // object is created in either branch.
+      this.burst(position, 'sparks', protectedSurface ? .42 : .78)
+    }
+  }
+
   update(dt: number): void {
     for (let i = this.animations.length - 1; i >= 0; i--) {
       const animation = this.animations[i]
