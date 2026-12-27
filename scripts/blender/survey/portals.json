@@ -1,0 +1,1082 @@
+[
+  {
+    "id": "main_library",
+    "buildingId": "main_library",
+    "chunkId": "core_plaza",
+    "name": "图书馆总馆",
+    "archetype": "library",
+    "designArchetype": "library",
+    "seed": 2787333120,
+    "bounds": {
+      "min": [
+        34.21985,
+        1.71,
+        -104.220099
+      ],
+      "max": [
+        54.98335,
+        10.95,
+        -57.2108
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.08,
+    "entrancePosition": [
+      46.0,
+      1.71,
+      -57.758
+    ],
+    "entranceYaw": 0.06083752,
+    "width": 18,
+    "depth": 46,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        46.0,
+        1.71,
+        -57.758
+      ],
+      "normal": [
+        0.0608,
+        0.0,
+        0.99814997
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "图书馆总馆 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          43.47981,
+          1.68,
+          -69.745425
+        ],
+        "max": [
+          47.828286,
+          4.96,
+          -57.129522
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "fulin_hall",
+    "buildingId": "fulin_hall",
+    "chunkId": "core_plaza",
+    "name": "复临舍",
+    "archetype": "academic",
+    "designArchetype": "lecture",
+    "seed": 176683619,
+    "bounds": {
+      "min": [
+        93.168499,
+        0.02,
+        133.1545
+      ],
+      "max": [
+        121.231503,
+        11.12,
+        168.466304
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.7,
+    "entrancePosition": [
+      99.824,
+      0.02,
+      136.612
+    ],
+    "entranceYaw": -2.662470835,
+    "width": 15,
+    "depth": 32,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        99.824,
+        0.02,
+        136.612
+      ],
+      "normal": [
+        -0.46100006,
+        0.0,
+        -0.88740011
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "复临舍 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          97.90398,
+          -0.01,
+          135.16102
+        ],
+        "max": [
+          102.85042,
+          3.27,
+          140.19274
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "faculty_office",
+    "buildingId": "faculty_office",
+    "chunkId": "core_plaza",
+    "name": "第二办公楼",
+    "archetype": "academic",
+    "designArchetype": "lecture",
+    "seed": 1753164992,
+    "bounds": {
+      "min": [
+        80.253013,
+        0.04,
+        76.312056
+      ],
+      "max": [
+        92.259477,
+        10.69,
+        89.499168
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.55,
+    "entrancePosition": [
+      80.357,
+      0.04,
+      83.0
+    ],
+    "entranceYaw": -1.554797692,
+    "width": 13,
+    "depth": 11.8,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        80.357,
+        0.04,
+        83.0
+      ],
+      "normal": [
+        -0.99987202,
+        0.0,
+        0.01599795
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "第二办公楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          79.228344,
+          0.01,
+          81.100243
+        ],
+        "max": [
+          86.634996,
+          3.29,
+          84.817367
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "north_teaching",
+    "buildingId": "north_teaching",
+    "chunkId": "core_plaza",
+    "name": "教学北楼",
+    "archetype": "academic",
+    "designArchetype": "lecture",
+    "seed": 1079172138,
+    "bounds": {
+      "min": [
+        165.506724,
+        -2.42,
+        57.137122
+      ],
+      "max": [
+        191.901627,
+        8.53,
+        71.884922
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.65,
+    "entrancePosition": [
+      181.5,
+      -2.42,
+      57.427
+    ],
+    "entranceYaw": -3.112600779,
+    "width": 26,
+    "depth": 14,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        181.5,
+        -2.42,
+        57.427
+      ],
+      "normal": [
+        -0.02898781,
+        0.0,
+        -0.99957977
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "教学北楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          179.66887,
+          -2.45,
+          56.275284
+        ],
+        "max": [
+          183.329681,
+          0.83,
+          58.528737
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "central_teaching",
+    "buildingId": "central_teaching",
+    "chunkId": "core_plaza",
+    "name": "教学中楼",
+    "archetype": "academic",
+    "designArchetype": "lecture",
+    "seed": 3045078476,
+    "bounds": {
+      "min": [
+        176.027449,
+        -2.6,
+        154.531372
+      ],
+      "max": [
+        220.871429,
+        8.5,
+        174.70617
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.7,
+    "entrancePosition": [
+      198.0,
+      -2.6,
+      155.63
+    ],
+    "entranceYaw": -3.091634258,
+    "width": 44,
+    "depth": 18,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        198.0,
+        -2.6,
+        155.63
+      ],
+      "normal": [
+        -0.04993762,
+        0.0,
+        -0.99875234
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "教学中楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          196.027464,
+          -2.63,
+          152.044479
+        ],
+        "max": [
+          199.862673,
+          0.65,
+          157.018266
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "electrical_hall",
+    "buildingId": "electrical_hall",
+    "chunkId": "core_plaza",
+    "name": "电气与信息工程学院",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 1632445535,
+    "bounds": {
+      "min": [
+        151.012842,
+        -1.28,
+        -213.083257
+      ],
+      "max": [
+        181.959537,
+        6.72,
+        -196.918978
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      167.0,
+      -1.28,
+      -198.02
+    ],
+    "entranceYaw": 0.073467534,
+    "width": 30,
+    "depth": 14,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        167.0,
+        -1.28,
+        -198.02
+      ],
+      "normal": [
+        0.07340146,
+        0.0,
+        0.99730247
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "电气与信息工程学院 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          165.116774,
+          -1.31,
+          -199.348886
+        ],
+        "max": [
+          168.861206,
+          1.97,
+          -196.990305
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "business",
+    "buildingId": "business",
+    "chunkId": "south_engineering",
+    "name": "工商管理学院",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 716328523,
+    "bounds": {
+      "min": [
+        110.959848,
+        -2.28,
+        290.690285
+      ],
+      "max": [
+        148.999832,
+        5.72,
+        300.4498
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      130.0,
+      -2.28,
+      300.37
+    ],
+    "entranceYaw": 0.004200012,
+    "width": 38,
+    "depth": 9.6,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        130.0,
+        -2.28,
+        300.37
+      ],
+      "normal": [
+        0.0042,
+        0.0,
+        0.99999118
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "工商管理学院 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          128.193716,
+          -2.31,
+          298.862453
+        ],
+        "max": [
+          131.802714,
+          0.97,
+          301.027554
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "yifu_hall",
+    "buildingId": "yifu_hall",
+    "chunkId": "south_engineering",
+    "name": "逸夫楼",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 2491358460,
+    "bounds": {
+      "min": [
+        -38.378691,
+        0.55,
+        242.165095
+      ],
+      "max": [
+        -2.201296,
+        8.55,
+        257.595984
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      -20.2,
+      0.55,
+      257.38
+    ],
+    "entranceYaw": 0.011999424,
+    "width": 36,
+    "depth": 15,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        -20.2,
+        0.55,
+        257.38
+      ],
+      "normal": [
+        0.01199914,
+        0.0,
+        0.99992801
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "逸夫楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          -22.022069,
+          0.52,
+          255.508535
+        ],
+        "max": [
+          -18.39173,
+          3.8,
+          258.101548
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "civil_eng",
+    "buildingId": "civil_eng",
+    "chunkId": "south_engineering",
+    "name": "土木工程学院",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 3520503175,
+    "bounds": {
+      "min": [
+        252.853567,
+        -4.42,
+        236.559004
+      ],
+      "max": [
+        298.999437,
+        6.98,
+        257.880482
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.8,
+    "entrancePosition": [
+      276.0,
+      -4.42,
+      236.72
+    ],
+    "entranceYaw": 3.134592768,
+    "width": 46,
+    "depth": 21,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        276.0,
+        -4.42,
+        236.72
+      ],
+      "normal": [
+        0.00699983,
+        0.0,
+        -0.9999755
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "土木工程学院 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          274.165745,
+          -4.45,
+          236.087415
+        ],
+        "max": [
+          277.804296,
+          -1.17,
+          241.63248
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "law_school",
+    "buildingId": "law_school",
+    "chunkId": "peach_lake_east",
+    "name": "法学院",
+    "archetype": "academic",
+    "designArchetype": "lecture",
+    "seed": 1841729680,
+    "bounds": {
+      "min": [
+        321.915093,
+        -3.97,
+        61.0536
+      ],
+      "max": [
+        353.999908,
+        6.83,
+        86.162255
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.6,
+    "entrancePosition": [
+      338.0,
+      -3.97,
+      61.108
+    ],
+    "entranceYaw": 3.138192667,
+    "width": 32,
+    "depth": 25,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        338.0,
+        -3.97,
+        61.108
+      ],
+      "normal": [
+        0.00339998,
+        0.0,
+        -0.99999422
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "法学院 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          336.19508,
+          -4.0,
+          59.951887
+        ],
+        "max": [
+          339.8039,
+          -0.72,
+          62.564112
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "fifth_canteen",
+    "buildingId": "fifth_canteen",
+    "chunkId": "peach_lake_east",
+    "name": "第五食堂",
+    "archetype": "cafe-club",
+    "designArchetype": "canteen",
+    "seed": 3102798647,
+    "bounds": {
+      "min": [
+        439.344005,
+        -6.88,
+        84.000526
+      ],
+      "max": [
+        473.576618,
+        1.12,
+        110.305461
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      439.461,
+      -6.88,
+      97.0
+    ],
+    "entranceYaw": -1.579796084,
+    "width": 26,
+    "depth": 34,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        439.461,
+        -6.88,
+        97.0
+      ],
+      "normal": [
+        -0.9999595,
+        0.0,
+        -0.00899964
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "第五食堂 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          438.644833,
+          -6.91,
+          95.192873
+        ],
+        "max": [
+          440.727149,
+          -3.63,
+          98.811177
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "peach_lake_design",
+    "buildingId": "peach_lake_design",
+    "chunkId": "peach_lake_east",
+    "name": "设计艺术学院桃子湖教学区 D2",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 126632167,
+    "bounds": {
+      "min": [
+        650.703872,
+        -8.91,
+        -123.939252
+      ],
+      "max": [
+        660.691678,
+        -1.61,
+        -108.939524
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 3.65,
+    "entrancePosition": [
+      651.688,
+      -8.91,
+      -115.87
+    ],
+    "entranceYaw": -1.429739373,
+    "width": 14,
+    "depth": 8.1,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        651.688,
+        -8.91,
+        -115.87
+      ],
+      "normal": [
+        -0.99006795,
+        0.0,
+        0.14058965
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "设计艺术学院桃子湖教学区 D2 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          650.930004,
+          -8.94,
+          -117.846136
+        ],
+        "max": [
+          653.307355,
+          -5.66,
+          -114.016177
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "south_gym",
+    "buildingId": "south_gym",
+    "chunkId": "core_plaza",
+    "name": "南校体育馆",
+    "archetype": "academic",
+    "designArchetype": "gymnasium",
+    "seed": 1302154250,
+    "bounds": {
+      "min": [
+        219.782392,
+        1.49,
+        -159.309397
+      ],
+      "max": [
+        261.987053,
+        11.99,
+        -95.910466
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 5.25,
+    "entrancePosition": [
+      242.0,
+      1.49,
+      -96.63
+    ],
+    "entranceYaw": 0.03598446,
+    "width": 40,
+    "depth": 62,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        242.0,
+        1.49,
+        -96.63
+      ],
+      "normal": [
+        0.03597669,
+        0.0,
+        0.99935263
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "南校体育馆 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          239.976311,
+          1.46,
+          -102.940712
+        ],
+        "max": [
+          243.823299,
+          4.74,
+          -95.885682
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "mechanical",
+    "buildingId": "mechanical",
+    "chunkId": "core_plaza",
+    "name": "机械与运载工程学院",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 3701607922,
+    "bounds": {
+      "min": [
+        308.339302,
+        -3.78,
+        140.297404
+      ],
+      "max": [
+        334.439908,
+        4.22,
+        153.499802
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      308.39,
+      -3.78,
+      147.0
+    ],
+    "entranceYaw": -1.562996485,
+    "width": 13,
+    "depth": 26,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        308.39,
+        -3.78,
+        147.0
+      ],
+      "normal": [
+        -0.99996958,
+        0.0,
+        0.00779976
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "机械与运载工程学院 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          306.976003,
+          -3.81,
+          145.190305
+        ],
+        "max": [
+          309.654002,
+          -0.53,
+          148.810865
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "organic_chem",
+    "buildingId": "organic_chem",
+    "chunkId": "core_plaza",
+    "name": "化工院有机楼",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 1032912598,
+    "bounds": {
+      "min": [
+        237.86444,
+        -1.24,
+        -259.819363
+      ],
+      "max": [
+        264.010775,
+        6.76,
+        -241.687042
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      252.211,
+      -1.24,
+      -243.87
+    ],
+    "entranceYaw": 0.182931766,
+    "width": 24,
+    "depth": 14,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        252.211,
+        -1.24,
+        -243.87
+      ],
+      "normal": [
+        0.1819132,
+        0.0,
+        0.98331459
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "化工院有机楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          250.159068,
+          -1.27,
+          -245.721581
+        ],
+        "max": [
+          254.117401,
+          2.01,
+          -242.80507
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "dorm_14",
+    "buildingId": "dorm_14",
+    "chunkId": "peach_lake_east",
+    "name": "十四舍",
+    "archetype": "dorm",
+    "designArchetype": "dorm",
+    "seed": 2680058787,
+    "bounds": {
+      "min": [
+        582.000063,
+        -9.05,
+        56.988
+      ],
+      "max": [
+        610.029937,
+        0.7,
+        67.071955
+      ]
+    },
+    "floors": 3,
+    "floorHeight": 3.25,
+    "entrancePosition": [
+      596.0,
+      -9.05,
+      57.03
+    ],
+    "entranceYaw": -3.138592663,
+    "width": 28,
+    "depth": 10,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        596.0,
+        -9.05,
+        57.03
+      ],
+      "normal": [
+        -0.00299999,
+        0.0,
+        -0.9999955
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "十四舍 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          594.197758,
+          -9.08,
+          56.274603
+        ],
+        "max": [
+          597.803592,
+          -5.8,
+          58.235395
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "engineering_lab",
+    "buildingId": "engineering_lab",
+    "chunkId": "south_engineering",
+    "name": "工程实验大楼",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 1379494188,
+    "bounds": {
+      "min": [
+        213.659297,
+        -5.02,
+        363.830788
+      ],
+      "max": [
+        255.995674,
+        2.98,
+        381.679711
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      235.0,
+      -5.02,
+      364.257
+    ],
+    "entranceYaw": 3.121295441,
+    "width": 42,
+    "depth": 17,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        235.0,
+        -5.02,
+        364.257
+      ],
+      "normal": [
+        0.02029582,
+        0.0,
+        -0.99979402
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "工程实验大楼 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          233.178045,
+          -5.05,
+          363.370643
+        ],
+        "max": [
+          236.816881,
+          -1.77,
+          365.393306
+        ]
+      }
+    },
+    "propAnchors": []
+  },
+  {
+    "id": "green_building",
+    "buildingId": "green_building",
+    "chunkId": "south_engineering",
+    "name": "绿建中心",
+    "archetype": "lab",
+    "designArchetype": "lab",
+    "seed": 576521841,
+    "bounds": {
+      "min": [
+        336.00098,
+        -6.36,
+        350.130014
+      ],
+      "max": [
+        356.418979,
+        1.64,
+        380.407047
+      ]
+    },
+    "floors": 2,
+    "floorHeight": 4,
+    "entrancePosition": [
+      346.0,
+      -6.36,
+      350.27
+    ],
+    "entranceYaw": -3.127593568,
+    "width": 20,
+    "depth": 30,
+    "doorWidth": 3.6,
+    "portal": {
+      "position": [
+        346.0,
+        -6.36,
+        350.27
+      ],
+      "normal": [
+        -0.01399863,
+        0.0,
+        -0.99990201
+      ],
+      "width": 3.6,
+      "height": 3.2,
+      "label": "绿建中心 · 可进入",
+      "cutoutBounds": {
+        "min": [
+          344.191077,
+          -6.39,
+          349.594866
+        ],
+        "max": [
+          347.822221,
+          -3.11,
+          351.895041
+        ]
+      }
+    },
+    "propAnchors": []
+  }
+]

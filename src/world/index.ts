@@ -55,6 +55,8 @@ export function createWorldSystem(bus: IEventBus): IWorldSystem {
     getExtraSolidColliders: () => loader.getExtraSolidColliders(),
     getMinimapConfig: () => loader.getMinimapConfig(),
     getHideSeekArenas: () => loader.getHideSeekArenas(),
+    getChunkColliderReady: (x, z) => loader.getChunkColliderReady(x, z),
+    getGroundHeightAt: (x, z, ceiling) => loader.getGroundHeightAt(x, z, ceiling),
     setTreeVisible: (treeId, visible) => loader.setTreeVisible(treeId, visible),
     restoreAllTreesVisual: () => loader.restoreAllTreesVisual(),
     getMemoryStats: () => loader.getMemoryStats(),
