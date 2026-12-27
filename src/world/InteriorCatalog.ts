@@ -1,8 +1,13 @@
 import { Box3, Mesh, Vector3 } from 'three'
 import type { Object3D } from 'three'
 import type { InteriorArchetype, InteriorZoneSpec, Vec3 } from '../types/world'
+import { indoorAnchors } from './InteriorAnchors'
+import { localPoint, worldPoint, type Building } from './InteriorPlan'
 import type { CampusGround } from './CampusGround'
 import { isHeritageName, protectedBounds } from './Sanctuaries'
+
+export { localPoint, stairPlan, worldPoint, type Building } from './InteriorPlan'
+export { indoorAnchors } from './InteriorAnchors'
 
 export const STOREY = 3.4
 const PI = Math.PI
@@ -23,22 +28,8 @@ interface Site {
   top: number
 }
 
-export interface Building extends InteriorZoneSpec {
-  /** In plan coordinates +Z points out of the door, -Z into the lobby. */
-  center: Vec3
-  width: number
-  depth: number
-  offset: number
-  foundation: number
-  silhouette: number
-  approach: { run: number; rise: number }
-  floorHeight: number
-  doorWidth: number
-}
-
-// 12 curated enterable modern HNU buildings tucked cleanly inside real DigitalHNU
-// footprints (strictly excluding ALL protected monuments and heritage buildings!).
-// Real DigitalHNU building exteriors are NEVER hidden.
+// Legacy V3 assets carry no per-chunk portal records. Preserve their authored
+// prop anchors, terrain sampling and seeds for deterministic multiplayer.
 type CuratedEntry = [
   id: string, name: string, archetype: InteriorArchetype,
   x: number, z: number, width: number, depth: number, yaw: number,
@@ -82,7 +73,7 @@ function eligible(site: Site): boolean {
     !isHeritageName(site.name) && !protectedBounds(envelope(site))
 }
 
-function building(site: Site, ground: CampusGround): Building {
+function legacyBuilding(site: Site, ground: CampusGround): Building {
   const { id, width, depth, offset, yaw } = site
   const [x, z] = planPoint(site, offset, depth / 2)
   const heightAt = (u: number, v: number) => ground.sample(...planPoint(site, u, v))?.height
@@ -115,13 +106,15 @@ function building(site: Site, ground: CampusGround): Building {
     entrancePosition: [x, floor, z], entranceYaw: yaw, doorWidth: 2.8, approach: { run, rise },
     floors, floorHeight: STOREY, propAnchors: [],
   }
-  result.propAnchors = indoorAnchors(result)
+  result.propAnchors = legacyAnchors(result)
   return result
 }
 
-export function indoorAnchors(b: Building): Vec3[] {
+function legacyAnchors(b: Building): Vec3[] {
   const { width, depth, offset, floors } = b
-  const stair = stairPlan(b)
+  const run = Math.min(6.6, depth - 3.1)
+  const start = depth / 2 - Math.min(4.4, (depth - run) / 2)
+  const stair = { x: offset + (offset > 0 ? -1 : 1) * Math.min(3.75, width / 2 - 1.34), start, end: start - run }
   const anchors: [number, number][] = []
   for (const ratio of [-.25, .22, -.36, .34]) {
     for (const fraction of [-.34, .34, -.13, .13, 0]) {
@@ -140,26 +133,6 @@ export function indoorAnchors(b: Building): Vec3[] {
   return result
 }
 
-/** The flight ascends towards local -Z with clear landings on every floor. */
-export function stairPlan(b: Building) {
-  const side = b.offset > 0 ? -1 : 1
-  const x = b.offset + side * Math.min(3.75, b.width / 2 - 1.34)
-  const run = Math.min(6.6, b.depth - 3.1)
-  const start = b.depth / 2 - Math.min(4.4, (b.depth - run) / 2)
-  return { x, start, end: start - run, run, width: 1.82 }
-}
-
-export function worldPoint(b: Building, x: number, y: number, z: number): Vec3 {
-  const c = Math.cos(b.entranceYaw), s = Math.sin(b.entranceYaw)
-  return [b.center[0] + x * c + z * s, b.center[1] + y, b.center[2] - x * s + z * c]
-}
-
-export function localPoint(b: Building, [x, y, z]: Vec3): Vec3 {
-  const c = Math.cos(b.entranceYaw), s = Math.sin(b.entranceYaw)
-  const dx = x - b.center[0], dz = z - b.center[2]
-  return [dx * c - dz * s, y - b.center[1], dx * s + dz * c]
-}
-
 export function interiorAt(buildings: Building[], point: Vec3): Building | null {
   for (const b of buildings) {
     if (point[1] < b.bounds.min[1] - .12 || point[1] >= b.bounds.max[1]) continue
@@ -169,14 +142,101 @@ export function interiorAt(buildings: Building[], point: Vec3): Building | null 
   return null
 }
 
-/**
- * Curated non-destructive interior catalog.
- * NEVER hides or replaces real DigitalHNU building meshes (returns empty hidden set).
- */
+// Positive list of reviewed modern identities. Geometry, seeds, floor counts
+// and the owning chunk all come from the supplied zones, never the V3 sites.
+const approved = new Set([
+  ...CURATED_INTERIORS.map(([id]) => id), 'south_gym', 'mechanical', 'organic_chem',
+  'dorm_14', 'engineering_lab', 'green_building',
+])
+
+function validVector(point: Vec3) {
+  return Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)
+}
+
+function safeBounds(bounds: Bounds) {
+  return bounds && validVector(bounds.min) && validVector(bounds.max) &&
+    bounds.min.every((v, i) => v < bounds.max[i]) && !protectedBounds(bounds)
+}
+
+function near(a: number, b: number, tolerance = .0001) {
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < tolerance
+}
+
+function fromSpec(spec: InteriorZoneSpec, owner?: string): Building {
+  const { id, buildingId, name, chunkId, bounds, portal, width, depth, floors, floorHeight,
+    doorWidth, entrancePosition: p, entranceYaw: yaw, archetype, designArchetype } = spec
+  const identity = [name, id, buildingId, portal?.label].join(' ')
+  if (!approved.has(buildingId) || !id?.trim() || !name?.trim() ||
+      isHeritageName(identity) || /革命|烈士|红色|文保|文物|纪念|revolutionary|national.?heritage|red.?hall/i.test(identity) ||
+      ('protected' in spec && spec.protected) || !safeBounds(bounds) || !portal || !safeBounds(portal.cutoutBounds)) {
+    throw new Error('Unapproved or protected interior ' + id)
+  }
+  if (!chunkId?.trim() || (owner && chunkId !== owner)) throw new Error('Wrong interior chunk for ' + id)
+  const resolvedDoorWidth = doorWidth ?? portal.width
+  const design = designArchetype ?? archetype
+  const pool = design === 'lecture' || design === 'gymnasium' ? 'academic' : design === 'canteen' ? 'cafe-club' : design
+  if (!['academic', 'library', 'lab', 'cafe-club', 'dorm', 'shop'].includes(archetype) ||
+      pool !== archetype || !Number.isInteger(spec.seed) || !Array.isArray(spec.propAnchors) ||
+      !width || !depth || width < 12 || depth < 7.5 || width > 100 || depth > 100 ||
+      (design === 'gymnasium' && (width < 39 || depth < 56)) ||
+      !floorHeight || floorHeight < 3 || floorHeight > 6 || (floors !== 2 && floors !== 3) ||
+      !validVector(p) || !Number.isFinite(yaw)) {
+    throw new Error('Invalid interior plan ' + id)
+  }
+  const { min, max } = bounds
+  const center: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2]
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const dx = p[0] - center[0], dz = p[2] - center[2]
+  const offset = dx * c - dz * s
+  const { normal, position, cutoutBounds: cut } = portal
+  if (!validVector(normal) || !validVector(position) || !portal.label?.trim() ||
+      !near(normal[0], s, .00001) || !near(normal[1], 0, .00001) || !near(normal[2], c, .00001) ||
+      !position.every((v, i) => near(v, p[i])) || !near(p[1], min[1]) ||
+      !near(dx * s + dz * c, depth / 2) || !near(max[1] - min[1], floors * floorHeight) ||
+      !near(max[0] - min[0], width * Math.abs(c) + depth * Math.abs(s)) ||
+      !near(max[2] - min[2], depth * Math.abs(c) + width * Math.abs(s)) ||
+      !resolvedDoorWidth || !near(resolvedDoorWidth, portal.width) || !near(resolvedDoorWidth, 3.6) || !near(portal.height, 3.2) ||
+      Math.abs(offset) + resolvedDoorWidth / 2 + .4 > width / 2 ||
+      cut.min[1] > p[1] || cut.max[1] < p[1] + portal.height - .0001 ||
+      [0, 2].some(i => Math.min(p[i] - cut.min[i], cut.max[i] - p[i]) + .0001 <
+        resolvedDoorWidth / 2 * Math.abs(i === 0 ? c : s))) {
+    throw new Error('Misaligned interior portal ' + id)
+  }
+  // V4's exterior landing and approach belong to the campus chunk. A short
+  // shared sill covers the join without projecting a second ramp over a stair.
+  const result: Building = {
+    ...structuredClone(spec), width, depth, floorHeight, doorWidth: resolvedDoorWidth, center, offset,
+    foundation: .24, silhouette: floors * floorHeight, approach: { run: .12, rise: 0 },
+  }
+  result.propAnchors = indoorAnchors(result)
+  return result
+}
+
+/** Inspect per owning chunk. No interior hides a DigitalHNU facade. */
 export class InteriorCatalog {
+  private readonly zones = new Map<string, Building>()
   private readonly registered = new Map<string, Site>()
+  private explicitZones = false
 
   inspect(root: Object3D): Set<Mesh> {
+    if ('interiorZones' in root.userData) {
+      this.explicitZones = true
+      const specs: InteriorZoneSpec[] = root.userData.interiorZones
+      if (!Array.isArray(specs)) throw new Error('Invalid interiorZones')
+      const owner = root.userData.chunkId ?? /^Campus\/([^/]+)$/.exec(root.name)?.[1]
+      const pending = new Map<string, Building>()
+      const ids = new Set([...this.zones.values()].map(b => b.buildingId))
+      for (const spec of specs) {
+        if (this.zones.has(spec.id) || pending.has(spec.id) || ids.has(spec.buildingId)) {
+          throw new Error('Duplicate interior ' + spec.id)
+        }
+        pending.set(spec.id, fromSpec(spec, owner))
+        ids.add(spec.buildingId)
+      }
+      for (const [id, b] of pending) this.zones.set(id, b)
+      return new Set()
+    }
+
     root.updateWorldMatrix(true, true)
     const rootBox = new Box3()
     root.traverse(node => {
@@ -203,8 +263,12 @@ export class InteriorCatalog {
   }
 
   build(ground: CampusGround): Building[] {
-    return [...this.registered.values()]
-      .map(site => building(site, ground))
-      .sort((a, b) => a.id.localeCompare(b.id))
+    const zones = [...this.zones.values()]
+    if (!this.explicitZones) {
+      for (const site of this.registered.values()) {
+        if (!zones.some(b => b.buildingId === site.id)) zones.push(legacyBuilding(site, ground))
+      }
+    }
+    return zones.sort((a, b) => a.id.localeCompare(b.id))
   }
 }
