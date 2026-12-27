@@ -2,15 +2,16 @@ import * as RAPIER from '@dimforge/rapier3d-compat'
 import type { Mesh, Object3D } from 'three'
 import type { IEventBus } from '../types/events'
 import type { DebrisSpawnConfig, IPhysicsWorld, MoveInput, PlayerPhysicsState, RaycastHit } from '../types/physics'
-import type { Vec3 } from '../types/world'
+import type { HideSeekArenaSpec, Vec3 } from '../types/world'
 import { bakeTrimesh } from './bakeTrimesh'
 import { DebrisPool } from './DebrisPool'
 import { FIXED_DT, FixedClock } from './FixedClock'
 import { PlayerMotor } from './PlayerMotor'
+import { Walkability, type CampusSupport } from './Walkability'
 
 interface StaticRecord {
-  bodyHandle: number
-  colliderHandles: number[]
+  group: string
+  colliders: RAPIER.Collider[]
   triangles: number
 }
 
@@ -21,11 +22,12 @@ export interface ColliderStats {
 }
 
 const RAPierInit: { promise?: Promise<void> } = {}
-const FALLBACK = '__safety_ground'
+const VOID_CATCH = 'void-catch'
 const SUPPORT_EXCLUSIONS = ['debris', 'trigger', 'ghost']
 
-function metadata(collider: RAPIER.Collider) {
-  return collider.parent()?.userData as { tag?: string; entityId?: string } | undefined
+interface Metadata {
+  tag?: string
+  entityId?: string
 }
 
 function finiteVec3(value: Vec3): boolean {
@@ -37,8 +39,13 @@ export class PhysicsWorld implements IPhysicsWorld {
   private player?: PlayerMotor
   private debris?: DebrisPool
   private readonly clock = new FixedClock()
+  private safety?: Walkability
+  private catchPlane?: RAPIER.Collider
+  private catchX = 1200
+  private catchZ = 600
+  private readonly groups = new Map<string, RAPIER.RigidBody>()
+  private readonly labels = new Map<number, Metadata>()
   private readonly staticBodies = new Map<string, StaticRecord>()
-  private totalStaticColliders = 0
   private totalTrimeshTriangles = 0
   private queriesDirty = false
   private initialized = false
@@ -55,79 +62,132 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.world.timestep = FIXED_DT
     this.debris = new DebrisPool(this.world, RAPIER, this.debrisCapacity)
 
-    this.player = new PlayerMotor(this.world, this.bus, (origin, length) =>
+    this.safety = new Walkability(this.world, (origin, length) =>
       this.raycastWithFilter(origin, [0, -1, 0], length, SUPPORT_EXCLUSIONS))
+    this.player = new PlayerMotor(this.world, this.bus, this.safety)
+    // Private last line of defence. It cannot support a spawn, appear in a
+    // weapon ray or catch debris. The motor rescues before resolving contact.
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setUserData({ tag: VOID_CATCH }))
+    this.catchPlane = this.world.createCollider(RAPIER.ColliderDesc.cuboid(this.catchX, .5, this.catchZ)
+      .setTranslation(0, this.safety.catchY - .5, 0).setCollisionGroups(0x0004_0001), body)
+    this.queriesDirty = true
     this.initialized = true
-    // Only used before a world supplies its first valid collider. The riverside
-    // paths and some south campus walkways are well below the square datum.
-    this.registerStaticBox(FALLBACK, [0, -.5, 0], [64, .5, 64], 'safety-ground')
   }
+
+  private expandCatch(x: number, bottom: number, z: number) {
+    const safety = this.safety!
+    if (x > this.catchX - 16 || z > this.catchZ - 16) {
+      this.catchX = Math.max(this.catchX, x + 32)
+      this.catchZ = Math.max(this.catchZ, z + 32)
+      this.catchPlane!.setHalfExtents({ x: this.catchX, y: .5, z: this.catchZ })
+    }
+    if (bottom - 3 < safety.catchY) {
+      safety.catchY = Math.floor(bottom - 3)
+      this.catchPlane!.setTranslationWrtParent({ x: 0, y: safety.catchY - .5, z: 0 })
+    }
+  }
+
+  bindCampus(campus: CampusSupport, square?: Vec3) {
+    if (!this.safety) return
+    this.safety.campus = campus
+    const bounds = campus.getMinimapConfig?.()?.bounds
+    if (bounds) this.safety.bounds = bounds
+    if (square) this.safety.square = [...square]
+  }
+
+  setArena(arena?: HideSeekArenaSpec) {
+    if (this.safety) this.safety.arena = arena?.id === 'full-campus' ? undefined : arena
+  }
+
+  findLanding(position: Vec3): Vec3 | undefined {
+    if (!this.ensureReady()) return
+    this.refreshQueries()
+    return (this.safety!.validate(position) ?? this.safety!.nearby(position))?.feet
+  }
+
+  get streamingTarget(): Vec3 | undefined { return this.player?.streamingTarget }
 
   private ensureReady(): boolean {
     return this.initialized && !this.disposed && !!this.world && !!this.player && !!this.debris
   }
 
+  /** Only authored static bodies count toward the streamed campus budget. */
   getColliderStats(): ColliderStats {
     return {
-      bodies: this.staticBodies.size,
-      colliders: this.totalStaticColliders,
+      bodies: this.groups.size,
+      colliders: this.labels.size,
       triangles: this.totalTrimeshTriangles,
     }
   }
 
-  private removeRecord(id: string) {
-    const previous = this.staticBodies.get(id)
-    if (!previous) return
-    this.staticBodies.delete(id)
-    this.totalStaticColliders = Math.max(0, this.totalStaticColliders - previous.colliderHandles.length)
-    this.totalTrimeshTriangles = Math.max(0, this.totalTrimeshTriangles - previous.triangles)
-    const world = this.world
-    if (!world) return
-    for (const handle of previous.colliderHandles) {
-      const liveCollider = world.getCollider(handle)
-      if (liveCollider && liveCollider.isValid()) {
-        try {
-          world.removeCollider(liveCollider, true)
-        } catch {
-          // Handle already invalidated in WASM; ignore safely.
-        }
-      }
+  hasStaticBody(id: string): boolean { return this.staticBodies.has(id) }
+
+  private metadata(collider: RAPIER.Collider): Metadata | undefined {
+    return this.labels.get(collider.handle) ?? collider.parent()?.userData as Metadata | undefined
+  }
+
+  // Campus spans and room parts share a fixed body per chunk or room. Keep
+  // hit attribution per collider so a projectile can still identify each ID.
+  private groupFor(id: string): string {
+    return /^(?:campus|interior)\/[^/]+\//.exec(id)?.[0] ?? id
+  }
+
+  private fixedBody(group: string) {
+    let body = this.groups.get(group)
+    if (!body) {
+      body = this.world!.createRigidBody(RAPIER.RigidBodyDesc.fixed().setUserData({ entityId: group }))
+      this.groups.set(group, body)
     }
-    const liveBody = world.getRigidBody(previous.bodyHandle)
-    if (liveBody && liveBody.isValid()) {
-      try {
-        world.removeRigidBody(liveBody)
-      } catch {
-        // Handle already invalidated in WASM; ignore safely.
-      }
+    return body
+  }
+
+  private removeRecord(id: string) {
+    const record = this.staticBodies.get(id)
+    if (!record) return
+    this.staticBodies.delete(id)
+    this.totalTrimeshTriangles -= record.triangles
+    const body = this.groups.get(record.group)!
+    for (const collider of record.colliders) this.labels.delete(collider.handle)
+    if (body.numColliders() === record.colliders.length) {
+      // Removing a body owns disposal of all its remaining child handles.
+      this.groups.delete(record.group)
+      this.world!.removeRigidBody(body)
+    } else {
+      for (const collider of record.colliders) this.world!.removeCollider(collider, true)
     }
     this.queriesDirty = true
   }
 
-  private createStaticRecord(id: string, colliderHandles: number[], bodyHandle: number, triangles = 0) {
-    this.staticBodies.set(id, { bodyHandle, colliderHandles, triangles })
-    this.totalStaticColliders += colliderHandles.length
+  private record(id: string, group: string, colliders: RAPIER.Collider[], tag?: string, triangles = 0) {
+    // Explicit replacements are transactional. A malformed replacement must
+    // never tear a hole in a currently loaded floor.
+    this.removeRecord(id)
+    this.staticBodies.set(id, { group, colliders, triangles })
+    for (const collider of colliders) this.labels.set(collider.handle, { entityId: id, tag })
     this.totalTrimeshTriangles += triangles
     this.queriesDirty = true
   }
 
   private refreshQueries() {
     if (!this.queriesDirty || !this.world) return
-    this.queriesDirty = false
     this.world.propagateModifiedBodyPositionsToColliders()
-    // Rapier updates its broad phase during World.step. A zero-time refresh keeps
-    // a collider raycastable immediately after streaming without advancing gameplay.
-    this.world.timestep = 0
-    this.world.step()
-    this.world.timestep = FIXED_DT
+    // Rapier 0.21 can miss a freshly streamed collider on a zero-length step
+    // after moving the kinematic body. Flush the broad phase with one ns.
+    this.world.timestep = 1e-9
+    try {
+      this.world.step()
+      this.queriesDirty = false
+    } finally {
+      this.world.timestep = FIXED_DT
+    }
   }
 
   registerStaticTrimesh(id: string, mesh: Mesh): void {
-    if (!this.ensureReady() || !mesh) return
+    if (!this.ensureReady() || !mesh || !id) return
     const world = this.world!
-    this.removeRecord(id)
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setUserData({ entityId: id, tag: mesh.userData?.tag ?? mesh.userData?.surface }))
-    const colliderHandles: number[] = []
+    const group = this.groupFor(id)
+    const body = this.fixedBody(group)
+    const colliders: RAPIER.Collider[] = []
     let triangles = 0
     const objects: Object3D[] = []
     mesh.updateWorldMatrix(true, true)
@@ -141,18 +201,25 @@ export class PhysicsWorld implements IPhysicsWorld {
             .setFriction(0.85).setRestitution(0),
           body,
         )
-        colliderHandles.push(collider.handle)
+        colliders.push(collider)
         triangles += baked.triangleCount
+        let x = 0, y = Infinity, z = 0
+        for (const index of baked.indices) {
+          const i = index * 3
+          x = Math.max(x, Math.abs(baked.vertices[i]))
+          y = Math.min(y, baked.vertices[i + 1])
+          z = Math.max(z, Math.abs(baked.vertices[i + 2]))
+        }
+        this.expandCatch(x, y, z)
       } catch {
         // Rapier rejects malformed or non-manifold meshes. Leave valid siblings registered.
       }
     }
-    if (colliderHandles.length) {
-      this.removeRecord(FALLBACK)
-      this.createStaticRecord(id, colliderHandles, body.handle, triangles)
-    } else {
-      const liveBody = world.getRigidBody(body.handle)
-      if (liveBody && liveBody.isValid()) world.removeRigidBody(liveBody)
+    if (colliders.length) {
+      this.record(id, group, colliders, mesh.userData.tag ?? mesh.userData.surface, triangles)
+    } else if (!body.numColliders()) {
+      this.groups.delete(group)
+      world.removeRigidBody(body)
     }
   }
 
@@ -161,12 +228,11 @@ export class PhysicsWorld implements IPhysicsWorld {
   }
 
   registerStaticOrientedBox(id: string, pos: Vec3, halfExtents: Vec3, rotationY: number, tag?: string): void {
-    if (!this.ensureReady() || !Number.isFinite(rotationY) || !finiteVec3(pos) || !finiteVec3(halfExtents)
+    if (!this.ensureReady() || !id || !Number.isFinite(rotationY) || !finiteVec3(pos) || !finiteVec3(halfExtents)
       || halfExtents.some(value => value <= 0)) return
     const world = this.world!
-    this.removeRecord(id)
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed()
-      .setUserData({ entityId: id, tag }))
+    const group = this.groupFor(id)
+    const body = this.fixedBody(group)
     const collider = world.createCollider(
       RAPIER.ColliderDesc.cuboid(halfExtents[0], halfExtents[1], halfExtents[2])
         .setTranslation(...pos)
@@ -174,7 +240,11 @@ export class PhysicsWorld implements IPhysicsWorld {
         .setSensor(tag === 'ghost' || tag === 'trigger').setFriction(.85).setRestitution(0),
       body,
     )
-    this.createStaticRecord(id, [collider.handle], body.handle, 0)
+    if (!collider.isSensor() && tag !== 'destructible') {
+      const reach = Math.hypot(halfExtents[0], halfExtents[2])
+      this.expandCatch(Math.abs(pos[0]) + reach, pos[1] - halfExtents[1], Math.abs(pos[2]) + reach)
+    }
+    this.record(id, group, [collider], tag)
   }
 
   removeStaticBody(id: string): void {
@@ -190,8 +260,10 @@ export class PhysicsWorld implements IPhysicsWorld {
     return this.player!.step(input, dt)
   }
 
-  teleportPlayer(pos: Vec3): void {
-    if (this.ensureReady()) this.player!.teleport(pos)
+  teleportPlayer(pos: Vec3, beforeCommit?: (feet: Vec3) => boolean): void {
+    if (!this.ensureReady()) return
+    this.refreshQueries()
+    this.player!.teleport(pos, beforeCommit)
   }
 
   applyPlayerImpulse(impulse: Vec3): void {
@@ -222,10 +294,11 @@ export class PhysicsWorld implements IPhysicsWorld {
     )
     this.refreshQueries()
     const hit = this.world!.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, this.player!.collider, undefined,
-      excludeTags?.length ? collider => !excludeTags.includes(metadata(collider)?.tag ?? '') : undefined)
+      collider => collider.handle !== this.catchPlane!.handle &&
+        (!excludeTags?.length || !excludeTags.includes(this.metadata(collider)?.tag ?? '')))
     if (!hit) return null
     const point = ray.pointAt(hit.timeOfImpact)
-    const data = metadata(hit.collider)
+    const data = this.metadata(hit.collider)
     return {
       point: [point.x, point.y, point.z],
       normal: [hit.normal.x, hit.normal.y, hit.normal.z],
@@ -258,26 +331,21 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.disposed = true
     this.initialized = false
     this.staticBodies.clear()
-    this.totalStaticColliders = 0
+    this.groups.clear()
+    this.labels.clear()
+    this.safety = undefined
+    this.catchPlane = undefined
     this.totalTrimeshTriangles = 0
     const player = this.player
     const world = this.world
     this.player = undefined
     this.debris = undefined
     this.world = undefined
-    try {
-      player?.dispose()
-    } catch {
-      // Ignore already-freed character controller handle.
-    }
-    try {
-      world?.free()
-    } catch {
-      // Ignore already-freed WASM world.
-    }
+    player?.dispose()
+    world?.free()
   }
 }
 
-export function createPhysicsWorld(bus: IEventBus): IPhysicsWorld {
+export function createPhysicsWorld(bus: IEventBus): PhysicsWorld {
   return new PhysicsWorld(bus)
 }

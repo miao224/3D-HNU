@@ -1,20 +1,32 @@
 import * as RAPIER from '@dimforge/rapier3d-compat'
-import type { IEventBus } from '../types/events'
-import type { MoveInput, PlayerPhysicsState, RaycastHit } from '../types/physics'
+import type { AppEventMap, IEventBus } from '../types/events'
+import type { MoveInput, PlayerPhysicsState } from '../types/physics'
 import type { SurfaceMaterial, Vec3 } from '../types/world'
 import { FIXED_DT, FixedClock } from './FixedClock'
+import {
+  CENTRE, CLEARANCE, HALF_HEIGHT, MAX_SLOPE, MAX_STEP, RADIUS, SNAP, SOLIDS,
+  type Landing, type Walkability,
+} from './Walkability'
 
-const RADIUS = .35
-const HALF_HEIGHT = .55
-const CENTRE = RADIUS + HALF_HEIGHT
-const CLEARANCE = .03
-const MAX_SUBSTEP_DIST = .18
+// Each sprint tick is at least two swept moves, including on hitch frames.
+const MAX_SUBSTEP_DIST = .1
 const GROUND_GRACE = .08
 const IDLE_SPEED = .08
-const VOID_Y = -45
 const GHOST_MIN: Vec3 = [-420, -24, -450]
 const GHOST_MAX: Vec3 = [1180, 220, 450]
-const SOLIDS = RAPIER.QueryFilterFlags.ONLY_FIXED | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+
+interface Transfer {
+  destination: Vec3
+  elapsed: number
+  readyTime: number
+  beforeCommit?: (feet: Vec3) => boolean
+}
+
+type Rescue = AppEventMap['physics:void-rescue']
+
+function material(tag?: string): SurfaceMaterial | undefined {
+  return tag === 'stone' || tag === 'grass' || tag === 'wood' || tag === 'tile' || tag === 'road' ? tag : undefined
+}
 
 function axis(value = 0) {
   return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0
@@ -29,7 +41,15 @@ export class PlayerMotor {
   private position: Vec3 = [0, 0, 0]
   private previous: Vec3 = [0, 0, 0]
   private renderY = 0
-  private lastSafe: Vec3 = [0, 0, 0]
+  private readonly lastSafe: Landing[] = []
+  private pending?: Transfer
+  private recovery?: Omit<Rescue, 'to'>
+  private blockedDirection?: Vec3
+  private edge?: Vec3
+  private active = false
+  private stableTime = 0
+  private lastSupportY = 0
+  private unsupportedTime = 0
   private ghost = false
   private downed = false
   private grounded = false
@@ -44,15 +64,12 @@ export class PlayerMotor {
   private stepDistance = 0
   private landedImpact = 0
   private surface?: SurfaceMaterial
-  private checkGroundOnNextTick = false
-  private awaitingGround = false
-  private awaitingGroundTimer = 0
   private disposed = false
 
   constructor(
     private readonly world: RAPIER.World,
     private readonly bus: IEventBus,
-    private readonly supportRay: (origin: Vec3, length: number) => RaycastHit | null,
+    private readonly safety: Walkability,
   ) {
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(0, CENTRE, 0).setUserData({ entityId: 'local-player', tag: 'player' }))
@@ -61,10 +78,10 @@ export class PlayerMotor {
     // Leave 2 mm between the resting capsule and the sweep margin. A sweep
     // exactly at the contact tolerance can stall on a large coplanar triangle.
     this.controller = world.createCharacterController(CLEARANCE - .002)
-    this.controller.enableAutostep(.38, .28, true)
-    this.controller.setMaxSlopeClimbAngle(48 * Math.PI / 180)
+    this.controller.enableAutostep(MAX_STEP, .28, false)
+    this.controller.setMaxSlopeClimbAngle(MAX_SLOPE)
     this.controller.setMinSlopeSlideAngle(55 * Math.PI / 180)
-    this.controller.enableSnapToGround(.35)
+    this.controller.enableSnapToGround(SNAP)
   }
 
   private syncBody() {
@@ -75,53 +92,142 @@ export class PlayerMotor {
     this.world.propagateModifiedBodyPositionsToColliders()
   }
 
-  private resetMotion() {
+  private resetMotion(landing?: Landing) {
     this.clock.reset()
     this.drive.fill(0)
     this.velocity.fill(0)
-    this.pushX = this.pushZ = this.coyote = this.jumpBuffer = this.groundGrace = 0
-    this.stepDistance = this.landedImpact = 0
-    this.supported = this.grounded = false
-    this.surface = undefined
-    this.checkGroundOnNextTick = false
-    this.awaitingGround = false
-    this.awaitingGroundTimer = 0
+    this.pushX = this.pushZ = this.jumpBuffer = 0
+    this.stepDistance = this.landedImpact = this.stableTime = this.unsupportedTime = 0
+    this.active = this.ghost || !!landing
+    this.supported = this.grounded = !!landing
+    this.surface = material(landing?.tag)
+    this.coyote = landing ? .12 : 0
+    this.groundGrace = landing ? GROUND_GRACE : 0
+    if (landing) this.position = [...landing.feet]
     this.previous = [...this.position]
-    this.renderY = this.position[1]
+    this.lastSupportY = this.renderY = this.position[1]
     this.syncBody()
   }
 
-  private hasGroundBelow(pos: Vec3): boolean {
-    return this.supportRay([pos[0], pos[1] + 1.0, pos[2]], 45) !== null
+  get streamingTarget() {
+    return this.pending?.destination ?? (this.recovery ? this.safety.arena?.spawnPosition ?? this.safety.square : this.edge)
   }
 
-  teleport(pos: Vec3) {
-    if (!pos.every(Number.isFinite) || pos.length !== 3 || (!this.ghost && pos[1] < VOID_Y)) return
-    this.position = [...pos]
-    if (this.ghost) this.clampFlight()
-    else this.lastSafe = [...pos]
-    this.resetMotion()
-    // Accept a jump on the first tick of a landmark transition.
-    if (!this.ghost) {
-      this.coyote = .12
-      // Defer wait-for-ground probe until the first physics tick after teleport.
-      this.checkGroundOnNextTick = true
+  private remember(landing: Landing) {
+    const last = this.lastSafe[0]?.feet
+    const [x, y, z] = landing.feet
+    if (last && Math.hypot(x - last[0], y - last[1], z - last[2]) < .6) this.lastSafe[0] = landing
+    else {
+      this.lastSafe.unshift(landing)
+      if (this.lastSafe.length > 4) this.lastSafe.pop()
     }
+  }
+
+  private verifiedAnchor(): Landing | undefined {
+    for (const saved of this.lastSafe) {
+      const current = this.safety.validate(saved.feet)
+      if (current && current.room === saved.room && Math.abs(current.feet[1] - saved.feet[1]) < .1) return current
+    }
+    // This independent fallback never ages out of the four walking anchors.
+    const start = this.safety.arena?.spawnPosition ?? this.safety.square
+    return this.safety.validate(start) ?? this.safety.nearby(start)
+  }
+
+  private finishRecovery() {
+    const landing = this.verifiedAnchor()
+    if (!landing) return // Stay suspended if even the core chunk is reloading.
+    const rescue = this.recovery!
+    this.recovery = undefined
+    this.resetMotion(landing)
+    this.remember(landing)
+    this.bus.emit('physics:void-rescue', { ...rescue, to: [...landing.feet] })
+  }
+
+  private recover(reason: Rescue['reason'], target: Vec3) {
+    this.recovery = { from: [...this.position], reason }
+    // Holding W through a rescue must not run off the same edge forever.
+    if (Math.hypot(target[0], target[2]) > IDLE_SPEED) this.blockedDirection = target
+    this.resetMotion()
+    this.finishRecovery()
+    if (this.recovery) this.bus.emit('ui:toast', { level: 'info', text: '正在恢复安全落点…' })
+  }
+
+  private cancelTransfer() {
+    this.pending = undefined
+    const origin = this.safety.validate(this.position)
+    if (origin) this.resetMotion(origin)
+    else this.recover('unsafe-teleport', [0, 0, 0])
+  }
+
+  private commit(landing: Landing, beforeCommit?: Transfer['beforeCommit']) {
+    if (beforeCommit && !beforeCommit([...landing.feet])) {
+      if (this.pending) this.cancelTransfer()
+      return
+    }
+    this.pending = this.recovery = this.blockedDirection = this.edge = undefined
+    this.resetMotion(landing)
+    this.remember(landing)
     this.bus.emit('physics:teleported', [...this.position])
+  }
+
+  teleport(pos: Vec3, beforeCommit?: Transfer['beforeCommit']) {
+    if (pos.length !== 3 || !pos.every(Number.isFinite) || (!this.ghost && !this.safety.allowed(pos))) {
+      this.bus.emit('ui:toast', { level: 'warning', text: '目的地超出可通行范围，已取消传送' })
+      return
+    }
+    if (this.ghost) {
+      if (beforeCommit && !beforeCommit([...pos])) return
+      this.position = [...pos]
+      this.clampFlight()
+      this.resetMotion()
+      this.bus.emit('physics:teleported', [...this.position])
+      return
+    }
+    const landing = this.safety.validate(pos)
+    if (landing) return this.commit(landing, beforeCommit)
+
+    // World delivery and Rapier registration can happen on different frames.
+    // Keep the old body and the camera at a rechecked anchor, never at pos.
+    this.pending = { destination: [...pos], beforeCommit, elapsed: 0, readyTime: 0 }
+    const current = this.supported ? this.safety.validate(this.position) : undefined
+    this.resetMotion(current ?? this.verifiedAnchor())
+    this.safety.campus.setPlayerPositionForStreaming?.(this.pending.destination)
+    this.bus.emit('ui:toast', { level: 'info', text: '正在加载目的地，确认安全落点…' })
+  }
+
+  private updateTransfer(dt: number) {
+    const request = this.pending!
+    const { destination, beforeCommit } = request
+    request.elapsed += dt
+    if (this.safety.allowed(destination) && this.safety.ready(destination)) {
+      const landing = this.safety.validate(destination)
+      if (landing) return this.commit(landing, beforeCommit)
+      request.readyTime += dt
+      if (request.readyTime >= 1) {
+        const nearby = this.safety.nearby(destination)
+        if (nearby) return this.commit(nearby, beforeCommit)
+      }
+    } else request.readyTime = 0
+    if (request.readyTime < 1 && request.elapsed < 12 && this.safety.allowed(destination)) return
+    this.cancelTransfer()
+    this.bus.emit('ui:toast', { level: 'warning', text: '目的地暂时没有安全落点，已取消传送' })
   }
 
   setGhostMode(enabled: boolean) {
     if (this.ghost === enabled) return
     this.ghost = enabled
+    this.pending = this.recovery = this.blockedDirection = this.edge = undefined
     this.collider.setEnabled(!enabled)
-    if (enabled) this.clampFlight()
-    else if (this.world.intersectionWithShape(this.body.translation(), this.body.rotation(),
-      this.collider.shape, SOLIDS, undefined, this.collider)) {
-      // A spectator can be inside a wall when the round ends.
-      this.teleport(this.lastSafe)
-      return
+    if (enabled) {
+      this.clampFlight()
+      this.resetMotion()
+    } else {
+      // Flight never provides an anchor. The round may also request a saved
+      // corporeal position immediately after this transition.
+      const landing = this.safety.validate(this.position) ?? this.verifiedAnchor()
+      if (landing) this.resetMotion(landing)
+      else this.recover('unsafe-teleport', [0, 0, 0])
     }
-    this.resetMotion()
   }
 
   setDownedMode(enabled: boolean) {
@@ -131,7 +237,7 @@ export class PlayerMotor {
   }
 
   applyImpulse(impulse: Vec3) {
-    if (this.ghost || impulse.length !== 3 || !impulse.every(Number.isFinite)) return
+    if (this.ghost || this.pending || !this.active || impulse.length !== 3 || !impulse.every(Number.isFinite)) return
     // Bound extreme inputs so even stacked blasts have a finite sweep budget.
     const x = this.pushX + impulse[0], z = this.pushZ + impulse[2]
     const limit = 180 / Math.max(180, Math.hypot(x, z))
@@ -158,12 +264,15 @@ export class PlayerMotor {
     if (input.ghostMode !== undefined) this.setGhostMode(input.ghostMode)
     if (input.downed !== undefined) this.setDownedMode(input.downed)
     const advance = Number.isFinite(dt) && dt > 0
-    if (advance && input.jump && !this.downed && !this.ghost) {
+    const held = !!this.pending || !!this.recovery || !this.active
+    if (this.pending && advance) this.updateTransfer(Math.min(dt, 1))
+    else if (this.recovery && advance) this.finishRecovery()
+    if (!held && advance && input.jump && !this.downed && !this.ghost) {
       // Sample edges even on render frames shorter than one fixed tick.
       this.jumpBuffer = .12
       this.tryJump()
     }
-    const ticks = this.clock.advance(dt)
+    const ticks = held ? 0 : this.clock.advance(dt)
     if (ticks) {
       const target = this.targetVelocity(input)
       for (let i = 0; i < ticks; i++) {
@@ -171,11 +280,7 @@ export class PlayerMotor {
         this.previous[1] = this.renderY
         this.previous[2] = this.position[2]
         if (this.ghost) this.fly(target)
-        else this.walk(target)
-        if (this.position[1] < VOID_Y) {
-          this.teleport(this.lastSafe)
-          break
-        }
+        else if (!this.walk(target)) break
       }
     }
     const alpha = this.clock.alpha
@@ -203,6 +308,12 @@ export class PlayerMotor {
     const y = this.ghost ? Math.sin(pitch) * forward + axis(input.flyUp) : 0
     const speed = this.ghost ? (input.sprint ? 16 : 8) : this.downed ? 1.8 : input.sprint ? 9.6 : 5.8
     const scale = speed / Math.max(1, Math.hypot(x, y, z))
+    const blocked = this.blockedDirection
+    if (blocked) {
+      const dot = x * blocked[0] + z * blocked[2]
+      if (dot > .92 * Math.hypot(x, z) * Math.hypot(blocked[0], blocked[2])) return [0, 0, 0]
+      this.blockedDirection = undefined
+    }
     return [x * scale, y * scale, z * scale]
   }
 
@@ -227,30 +338,7 @@ export class PlayerMotor {
     this.syncBody()
   }
 
-  private walk(target: Vec3) {
-    if (this.checkGroundOnNextTick) {
-      this.checkGroundOnNextTick = false
-      if (!this.hasGroundBelow(this.position)) {
-        this.awaitingGround = true
-        this.awaitingGroundTimer = 1.5
-      }
-    }
-    if (this.awaitingGround) {
-      const movingIntent = Math.hypot(target[0], target[2]) >= IDLE_SPEED
-      if (this.hasGroundBelow(this.position) || movingIntent || this.jumpBuffer > 0 || this.awaitingGroundTimer <= 0) {
-        this.awaitingGround = false
-        this.awaitingGroundTimer = 0
-      } else {
-        this.awaitingGroundTimer = Math.max(0, this.awaitingGroundTimer - FIXED_DT)
-        this.drive.fill(0)
-        this.velocity.fill(0)
-        this.supported = true
-        this.grounded = true
-        this.renderY = this.position[1]
-        this.syncBody()
-        return
-      }
-    }
+  private walk(target: Vec3): boolean {
     this.tryJump()
     this.jumpBuffer = Math.max(0, this.jumpBuffer - FIXED_DT)
     this.coyote = Math.max(0, this.coyote - FIXED_DT)
@@ -263,10 +351,20 @@ export class PlayerMotor {
     const speed = Math.hypot(vx, vz)
     const idle = speed < IDLE_SPEED
     const wasGrounded = this.grounded
-    const count = Math.ceil(Math.max(1, speed * FIXED_DT / MAX_SUBSTEP_DIST))
+    const count = Math.max(1, Math.ceil(Math.hypot(speed, this.drive[1]) * FIXED_DT / MAX_SUBSTEP_DIST))
     const dt = FIXED_DT / count
     const startX = this.position[0], startZ = this.position[2]
 
+    if (this.edge && this.safety.loaded(this.edge[0], this.edge[2]) && this.safety.hasFloorBelow(this.edge)) {
+      this.edge = this.blockedDirection = undefined
+    }
+    if (!idle && this.safety.campus.getChunkColliderReady) {
+      const x = startX + vx / speed * 1.5, z = startZ + vz / speed * 1.5
+      if (this.safety.inside(x, z) && !this.safety.loaded(x, z)) {
+        if (!this.edge) this.bus.emit('ui:toast', { level: 'info', text: '正在加载前方区域…' })
+        this.edge = [x, this.position[1], z]
+      } else if (!this.blockedDirection) this.edge = undefined
+    }
     for (let step = 0; step < count; step++) {
       if (!this.supported) this.drive[1] = Math.max(-65, this.drive[1] - 22 * dt)
       const dy = this.supported ? -.0005 : this.drive[1] * dt
@@ -280,7 +378,30 @@ export class PlayerMotor {
       }
       const previousY = this.position[1]
       this.position[1] += motion.y
+      const [x, y, z] = this.position
+      if (!this.safety.inside(x, z) || !Number.isFinite(y)) {
+        this.recover('out-of-bounds', target)
+        return false
+      }
+      if (!this.safety.loaded(x, z)) {
+        this.edge = [...this.position]
+        this.recover('unloaded', target)
+        return false
+      }
+      if (y <= this.safety.catchY + .1) {
+        this.recover('void', target)
+        return false
+      }
       this.resolveGround(dt, previousY)
+      if (!this.supported && this.drive[1] < 0) {
+        this.unsupportedTime += dt
+        // Bridge narrow seams and complete jump arcs. Look all the way down
+        // for legitimate lower storeys before treating a descent as a void.
+        if (this.unsupportedTime > .14 && y < this.lastSupportY - .25 && !this.safety.hasFloorBelow(this.position)) {
+          this.recover('void', target)
+          return false
+        }
+      }
       this.syncBody()
     }
 
@@ -307,9 +428,10 @@ export class PlayerMotor {
     if (Math.hypot(this.pushX, this.pushZ) < IDLE_SPEED) this.pushX = this.pushZ = 0
 
     const delta = this.position[1] - this.renderY
-    if (wasGrounded && this.grounded && Math.abs(delta) < .065) {
+    if (wasGrounded && this.grounded && Math.abs(delta) < MAX_STEP) {
       if (Math.abs(delta) > .0005) this.renderY += delta * (1 - Math.exp(-32 * FIXED_DT))
     } else this.renderY = this.position[1]
+    return true
   }
 
   private resolveGround(dt: number, previousY: number) {
@@ -319,9 +441,11 @@ export class PlayerMotor {
     // Include the downward sweep, since a wall's snap-to-ground can otherwise
     // put the starting point of this ray just inside the floor.
     const drop = Math.max(0, previousY - y)
-    const support = falling && (contact || this.grounded) ? this.supportRay([x, y + drop + .08, z], .19 + drop) : null
+    const support = falling && (contact || this.grounded) ? this.safety.supportRay([x, y + drop + .08, z], .31 + drop) : null
     const floorY = support ? support.point[1] + CLEARANCE : y
-    const flat = !!support && support.normal[1] > .9995 && floorY > y - .042 && floorY < y + drop + .042
+    // The leading hemisphere meets a ramp before the centre ray leaves
+    // the flat apron. Never undo that lift by snapping back into the ramp.
+    const flat = !!support && support.normal[1] > .9995 && floorY > y - .0005 && floorY < y + drop + .042
     // Rapier alternates tiny separation nudges on adjacent triangles. Use a
     // stable centre height on flat tiles, retaining the capsule result on slopes.
     if (flat) this.position[1] = Math.round(floorY * 1e5) / 1e5
@@ -331,14 +455,20 @@ export class PlayerMotor {
       this.drive[1] = 0
       this.coyote = .12
       this.groundGrace = GROUND_GRACE
-      if (support && support.normal[1] > .65) {
-        const tag = support.tag
-        this.surface = tag === 'stone' || tag === 'grass' || tag === 'wood' || tag === 'tile' || tag === 'road' ? tag : undefined
-        if (tag !== 'destructible' && Math.hypot(x - this.lastSafe[0], y - this.lastSafe[1], z - this.lastSafe[2]) > .6) {
-          this.lastSafe = [...this.position]
+      this.unsupportedTime = 0
+      this.lastSupportY = this.position[1]
+      this.stableTime += dt
+      this.surface = material(support?.tag)
+      if (support && this.stableTime >= .1) {
+        this.stableTime = 0
+        const last = this.lastSafe[0]?.feet
+        if (!last || Math.hypot(x - last[0], y - last[1], z - last[2]) > .6) {
+          const anchor = this.safety.validate(this.position)
+          if (anchor) this.remember(anchor)
         }
       }
     } else {
+      this.stableTime = 0
       this.groundGrace = Math.max(0, this.groundGrace - dt)
     }
     // Grace affects the pose only. Gravity continues immediately off a ledge.
@@ -349,10 +479,6 @@ export class PlayerMotor {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    try {
-      this.world.removeCharacterController(this.controller)
-    } catch {
-      // Ignore already-freed character controller handle.
-    }
+    this.world.removeCharacterController(this.controller)
   }
 }

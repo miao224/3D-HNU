@@ -1,11 +1,27 @@
 import { shoulderOffset } from '../avatar/CameraRig'
+import { resolveHideSeekArenas } from '../gameplay/ArenaBoundary'
 import type { CameraMode } from '../types/avatar'
-import type { BuildingDamageState } from '../types/gameplay'
+import type { BuildingDamageState, GameplayState } from '../types/gameplay'
 import type { RemotePlayerState } from '../types/network'
 import type { IPhysicsWorld } from '../types/physics'
-import type { DestructibleTargetSpec, Vec3 } from '../types/world'
+import type { DestructibleTargetSpec, HideSeekArenaSpec, IWorldSystem, LandmarkInfo, Vec3 } from '../types/world'
 
 type Raycasts = Pick<IPhysicsWorld, 'raycast'>
+
+export function activeHuntArena(world: Pick<IWorldSystem, 'getHideSeekArenas'>, state: GameplayState) {
+  const hunt = state.hideSeek
+  if (state.mode !== 'hide-and-seek' || (hunt.phase !== 'hiding' && hunt.phase !== 'seeking')) return
+  const arenas = resolveHideSeekArenas(world)
+  return arenas.find(a => a.id === hunt.arenaId) ?? arenas[0]
+}
+
+/** Check both the manifest permit list and the actual landing. The old arena
+ * lists include a few distant landmarks beyond the six-metre warning band. */
+export function arenaAllowsLandmark(arena: HideSeekArenaSpec | undefined, landmark: LandmarkInfo, at = landmark.position) {
+  if (!arena || arena.id === 'full-campus') return true
+  return arena.landmarkIds.includes(landmark.id) &&
+    Math.hypot(at[0] - arena.center[0], at[2] - arena.center[2]) <= arena.radius - 6
+}
 
 /** Keep the host's exact arrival point. Only move a joining guest who would
  * otherwise overlap another avatar, and require a clear path to a level floor. */

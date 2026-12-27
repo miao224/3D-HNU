@@ -35,9 +35,12 @@ export function resolveNameplateVisibility(
   const distantSeeker = hunt && viewer.role === 'hider' && target.role === 'seeker'
     && (!unobstructed || distance > 28)
   const visible = avatar && !hiddenHider && !distantSeeker
+  // Map privacy only. Do not remove a hidden hider from the world, scanner
+  // targets or positional audio. Public modes ignore stale round roles.
+  const mapDot = hunt && viewer.role === 'seeker' ? avatar && target.role === 'seeker' : visible
   const opacity = mode === 'free-roam' ? Math.max(0, Math.min(1, (85 - distance) / 20)) : 1
   return {
-    avatar, mapDot: visible, bubble: visible, nameplate: visible && opacity > 0, opacity,
+    avatar, mapDot, bubble: visible, nameplate: visible && opacity > 0, opacity,
     depthTest: !downed,
     style: ghost ? 'ghost' : downed ? 'downed' : mode === 'demolition' ? 'combat'
       : mode === 'hide-and-seek' && target.role !== 'spectator' ? target.role : 'campus',

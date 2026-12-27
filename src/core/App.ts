@@ -6,8 +6,8 @@ import { sightCheck } from './PlayerVisibility'
 import { connectChat } from './Chat'
 import { Engine } from './Engine'
 import { EventBus } from './EventBus'
-import { demolitionView, guestArrival } from './Placement'
-import { connectWorldPhysics } from './WorldPhysics'
+import { activeHuntArena, arenaAllowsLandmark, demolitionView, guestArrival } from './Placement'
+import { loadPlayableCampus } from './WorldPhysics'
 import { createGameplaySystem } from '../gameplay'
 import { createNetworkManager } from '../network'
 import { localFacing } from '../network/LocalFacing'
@@ -16,10 +16,12 @@ import { createPhysicsWorld } from '../physics'
 import { createUI } from '../ui'
 import { createWorldSystem } from '../world'
 import type { AvatarPoseState, EmoteId, LifeState, PlayerProfile } from '../types/avatar'
+import type { ControlFrame } from '../types/controls'
+import type { IEventBus } from '../types/events'
 import type { GameplayState } from '../types/gameplay'
 import type { RoomAction } from '../types/network'
-import type { UISettings } from '../types/ui'
-import type { LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
+import type { IUI, UISettings, UIState } from '../types/ui'
+import type { IWorldSystem, LandmarkInfo, TimeOfDay, Vec3 } from '../types/world'
 
 export function landmarkHeading(position: Vec3, lookAt: Vec3): { yaw: number; pitch: number } {
   const dx = position[0] - lookAt[0]
@@ -43,7 +45,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   const gameplay = createGameplaySystem(bus)
   const sound = createSoundEngine(bus)
   const network = createNetworkManager(bus)
-  const ui = createUI(bus)
+  const makeUI: (events: IEventBus, ready?: IWorldSystem['getChunkColliderReady']) => IUI = createUI
+  const ui = makeUI(bus, world.getChunkColliderReady?.bind(world))
   const listeners = new AbortController()
   const profile: PlayerProfile = { peerId: 'local', nickname: '湖大学子', presetId: 'hnu-sakura' }
   const settings: UISettings = {
@@ -59,6 +62,10 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   let joining = false
   let lastMode: GameplayState['mode'] = 'free-roam'
   let lifeState: LifeState = 'alive'
+  let spawn: LandmarkInfo | undefined
+  let arriving: ReturnType<typeof landmarkHeading> | undefined
+  let sampling: ControlFrame | undefined
+  let arena: ReturnType<typeof activeHuntArena>
 
   function dispose() {
     if (listeners.signal.aborted) return
@@ -86,23 +93,21 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   }
 
   try {
-    ui.mount(root, {
+    const uiState: UIState = {
       hasLineOfSight, profile: { ...profile }, settings: { ...settings }, weapon: 'c4',
       session: network.getSession(), gameplay: gameplay.getState(), landmarks: [], propCatalog: [],
-      minimap: null, hideSeekArenas: [],
-    })
+      minimap: null, hideSeekArenas: [], interiorZone: null,
+    }
+    bus.on('world:interior-zone', status => { uiState.interiorZone = status })
+    ui.mount(root, uiState)
     await Promise.all([physics.init(), network.init(profile), world.init(scene, renderer), avatar.init(scene, camera)])
     physics.registerStaticBox('protected-monument-plinth', [0, 2.5, 0], [3.2, 2.5, 3.2], 'protected')
     if (listeners.signal.aborted) return
-    // Listen before loading. A streamed collider can arrive while a preset,
-    // gameplay or a later campus chunk is still being decoded.
-    const registerCampus = connectWorldPhysics(bus, physics)
     world.setQuality(settings.quality)
     avatar.setQuality(settings.quality)
     world.setTimeOfDay(settings.timeOfDay)
-    await world.loadInitialChunks((fraction, label) => bus.emit('app:progress', { fraction, label }))
-    if (listeners.signal.aborted) return
-    registerCampus(world)
+    spawn = await loadPlayableCampus(bus, world, physics, listeners.signal)
+    if (!spawn || listeners.signal.aborted) return
     controls.init(canvas, camera, physics)
     controls.setEnabled(false)
     controls.setCameraMode(settings.cameraMode)
@@ -133,13 +138,31 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     return view
   }
 
-  function teleport({ position: destination, lookAt }: LandmarkInfo) {
-    const heading = landmarkHeading(destination, lookAt)
-    let { yaw, pitch } = heading
-    controls.setLook(yaw, pitch)
-    localFacing(bus).yaw = yaw
-    physics.teleportPlayer(destination)
-    world.setPlayerPositionForStreaming?.(destination)
+  function permitsTravel(landmark: LandmarkInfo, at = landmark.position) {
+    if (lifeState === 'ghost' || arenaAllowsLandmark(arena, landmark, at)) return true
+    bus.emit('ui:toast', { level: 'warning', text: '只能传送到当前躲猫猫活动圈内的可用地标' })
+    return false
+  }
+
+  function teleport(landmark: LandmarkInfo) {
+    if (!permitsTravel(landmark)) return
+    physics.teleportPlayer(landmark.position, feet => {
+      // An arena or role can change while another region loads. Recheck the
+      // final coordinates before changing either the motor or the map heading.
+      if (!permitsTravel(landmark, feet)) return false
+      arriving = landmarkHeading(feet, landmark.lookAt)
+      controls.setLook(arriving.yaw, arriving.pitch)
+      localFacing(bus).yaw = arriving.yaw
+      return true
+    })
+  }
+
+  function onArrival(feet: Vec3) {
+    position = feet
+    if (!arriving) return
+    let { yaw, pitch } = arriving
+    arriving = undefined
+    world.setPlayerPositionForStreaming?.(feet)
     if (lastMode === 'demolition') {
       const view = guideDemolition(gameplay.getState())
       if (view) {
@@ -148,12 +171,18 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       }
     }
     localFacing(bus).yaw = yaw
+    if (sampling) {
+      // Delayed arrival inside stepPlayer. The current frame will publish it.
+      sampling.yaw = yaw
+      sampling.pitch = pitch
+      return
+    }
     const pose: AvatarPoseState = {
-      position: [...destination], grounded: true, yaw, pitch,
+      position: [...feet], grounded: lifeState !== 'ghost', yaw, pitch,
       speed: 0, emote, morphedPropId, lifeState,
     }
     controls.updateCamera(pose, 0)
-    bus.emit('physics:player', { position: [...destination], velocity: [0, 0, 0], grounded: true })
+    bus.emit('physics:player', { position: [...feet], velocity: [0, 0, 0], grounded: pose.grounded })
     network.sendPose(pose, gameplay.getRole(network.getSession().localId))
   }
 
@@ -233,8 +262,14 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   bus.on('network:demolition', event => gameplay.applyDemolitionEvent(event))
   bus.on('network:peer-left', id => avatar.removeRemotePlayer(id))
   bus.on('physics:player', player => { position = player.position })
-  bus.on('physics:teleported', feet => { position = feet })
+  bus.on('physics:teleported', onArrival)
+  bus.on('physics:void-rescue', ({ to }) => {
+    position = to
+    world.setPlayerPositionForStreaming?.(to)
+    // The HUD announces recovery. Normal frame poses already carry the move.
+  })
   bus.on('gameplay:state', state => {
+    arena = activeHuntArena(world, state)
     lifeState = state.localLifeState ?? 'alive'
     if (state.mode !== lastMode && state.mode === 'demolition') guideDemolition(state)
     lastMode = state.mode
@@ -349,8 +384,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     minimap: world.getMinimapConfig?.() ?? null,
     hideSeekArenas: world.getHideSeekArenas?.() ?? [],
   })
-  const spawn = landmarks.find(item => item.id === 'dongfanghong_square') ?? landmarks[0]
-  if (spawn) teleport(spawn)
+  teleport(spawn)
   if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').has('qa')) {
     ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
       engine, world, physics, gameplay, controls, avatar, bus,
@@ -364,8 +398,10 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     const input = controls.sample(dt)
     input.ghostMode = lifeState === 'ghost'
     input.downed = lifeState === 'downed'
+    sampling = input
     const player = physics.stepPlayer(input, dt)
-    world.setPlayerPositionForStreaming?.(player.position)
+    sampling = undefined
+    world.setPlayerPositionForStreaming?.(physics.streamingTarget ?? player.position)
     world.update(dt)
     if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId)) {
       emote = 'none'

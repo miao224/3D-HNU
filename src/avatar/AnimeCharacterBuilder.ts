@@ -3,6 +3,7 @@ import {
   Mesh, MeshBasicMaterial, MeshToonMaterial, NearestFilter, RGBAFormat, SphereGeometry,
   TorusGeometry, TubeGeometry, Vector3,
 } from 'three'
+import { INK_WIDTH, PleatedSkirt } from './PleatedSkirt'
 import { Model, TAU } from '../gameplay/geometry'
 import type { AvatarPresetId, EmoteId } from '../types/avatar'
 import type { Vec3 } from '../types/world'
@@ -23,6 +24,7 @@ const colours = {
   'lushan-photo': [0x8d452b, 0xb75e37, 0xf8ae73],
 } as const
 const sides = [-1, 1] as const
+const skirts = new WeakMap<Group, PleatedSkirt>()
 
 /** Merge each articulated part into a single vertex-coloured cel mesh. */
 class Part extends Model {
@@ -32,19 +34,6 @@ class Part extends Model {
 
   band(color: number, y: number, top: number, bottom: number, height: number, depth = 1, z = 0) {
     this.add(new CylinderGeometry(top, bottom, height, 24).scale(1, 1, depth), color, [0, y, z])
-  }
-
-  pleats(color: number, y: number, top: number, bottom: number, h: number) {
-    const geo = new CylinderGeometry(top, bottom, h, 48, 1, false)
-    const pos = geo.attributes.position
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i)
-      const fold = Math.round(Math.atan2(x, z) * 48 / TAU)
-      const r = fold % 2 ? 1 : .936
-      pos.setXYZ(i, x * r, pos.getY(i), z * r * .8)
-    }
-    geo.computeVertexNormals()
-    this.add(geo, color, [0, y, 0])
   }
 
   /** A tapered spline for hair, seams and embroidered trim. */
@@ -87,8 +76,8 @@ class Part extends Model {
     const shell = batch.geometry.clone()
     const { position, normal } = shell.attributes
     for (let i = 0; i < position.count; i++) {
-      position.setXYZ(i, position.getX(i) + .004 * normal.getX(i),
-        position.getY(i) + .004 * normal.getY(i), position.getZ(i) + .004 * normal.getZ(i))
+      position.setXYZ(i, position.getX(i) + INK_WIDTH * normal.getX(i),
+        position.getY(i) + INK_WIDTH * normal.getY(i), position.getZ(i) + INK_WIDTH * normal.getZ(i))
     }
     const line = new Mesh(shell, new MeshBasicMaterial({ color: ink, side: BackSide }))
     line.name = 'ink'
@@ -196,7 +185,8 @@ function buildUniform(torso: Group, hips: Group, preset: AvatarPresetId) {
   top.band(skin, .51, .089, .08, .155)
   top.band(colour, .266, .206, .153, .366, .727)
   top.oval(colour, [0, .431, 0], [.219, .09, .143])
-  lower.band(colour, .081, .154, .174, .125, .72)
+  if (tech) lower.band(colour, .081, .154, .174, .125, .72)
+  else lower.oval(ink, [0, .023, 0], [.167, .074, .108])
   if (sailor) {
     top.box(navy, [0, .408, .114], [.364, .173, .066])
     top.box(ivory, [0, .349, .149], [.355, .011, .006])
@@ -207,25 +197,17 @@ function buildUniform(torso: Group, hips: Group, preset: AvatarPresetId) {
       top.rod(rose, [0, .35, -.162], [s * .052, .235, -.136], .023)
     }
     top.oval(gold, [0, .342, -.193], [.024, .024, .011])
-    lower.pleats(navy, -.056, .169, .311, .288)
-    lower.pleats(rose, -.193, .311, .321, .035)
-    lower.pleats(ivory, -.168, .302, .306, .009)
-    lower.band(navy, .09, .162, .174, .04, .8)
   } else if (hanfu) {
-    lower.pleats(0xc7f4df, -.205, .162, .375, .83)
-    lower.pleats(jade, -.59, .373, .395, .083)
-    lower.pleats(gold, -.531, .357, .362, .012)
-    lower.band(jade, .165, .185, .18, .124, .78)
     for (const s of sides) {
       top.rod(jade, [s * .12, .476, -.116], [-s * .092, .178, -.122], .027)
       lower.oval(jade, [s * .08, .14, .178], [.115, .053, .036], s * .45)
-      lower.strand(jade, [[0, .14, .177], [s * .112, -.096, .216], [s * .152, -.499, .295]], .033, .8)
     }
     lower.flower(0, .135, .229, .035, gold)
   } else {
-    lower.band(tech ? navy : 0x713f37, -.01, .177, .196, .175, .75)
-    if (photo) lower.pleats(0x743549, -.085, .18, .272, .29)
-    top.band(tech ? navy : 0xc9553c, .057, .179, .186, .06, .77)
+    if (tech) {
+      lower.band(navy, -.01, .177, .196, .175, .75)
+      top.band(navy, .057, .179, .186, .06, .77)
+    }
     top.oval(tech ? 0x6095de : 0xd7613a, [0, .459, .044], [.246, .089, .184])
     for (const s of sides) {
       top.strand(tech ? ivory : ink, [[s * .087, .472, -.135], [s * .077, .342, -.152], [s * .059, .24, -.168]], .009, .85)
@@ -261,6 +243,7 @@ export class AnimeCharacterBuilder {
     const parts: Record<string, Group> = { root, hips, torso, head, hairSwing }
     buildHead(head, hairSwing, preset)
     buildUniform(torso, hips, preset)
+    if (preset !== 'tech-hoodie') skirts.set(root, new PleatedSkirt(hips, preset, ramp, ink))
     for (const s of sides) {
       const side = s < 0 ? 'left' : 'right'
       const arm = parts[side + 'Arm'] = joint(torso, side + 'Arm', s * .208, .41)
@@ -276,21 +259,83 @@ export class AnimeCharacterBuilder {
       sleeve.oval(skin, [0, -.457, -.006], [.046, .077, .053])
       sleeve.oval(skin, [0, -.449, -.049], [.029, .043, .024], s * .23)
       sleeve.attach(arm, side + '-sleeve')
-      thigh.band(tech ? navy : skin, -.169, .082, .063, .329)
+      if (tech) thigh.band(navy, -.169, .082, .063, .329)
+      else {
+        // Fitted shorts articulate with the upper leg, including the cuffs.
+        thigh.band(ink, -.062, .086, .078, .128)
+        thigh.band(navy, -.12, .079, .079, .012)
+        thigh.band(skin, -.228, .075, .063, .211)
+      }
       thigh.oval(tech ? navy : skin, [0, -.328, 0], [.064, .065, .066])
       thigh.attach(leg, side + '-thigh')
       foot.band(tech ? navy : skin, -.153, .063, .046, .3)
       foot.band(tech ? navy : ivory, -.188, .068, .05, .223)
       foot.band(tech ? denim : navy, -.088, .069, .068, .018)
-      foot.oval(tech ? ivory : 0x592f3d, [0, -.316, -.043], [.081, .065, .138])
-      foot.oval(tech ? denim : ink, [0, -.365, -.046], [.083, .029, .143])
-      foot.band(tech ? ivory : 0x592f3d, -.284, .067, .078, .064, 1.05)
-      foot.attach(knee, side + '-shoe')
+      const ankle = tech ? knee : parts[side + 'Ankle'] = joint(knee, side + 'Ankle', 0, -.30)
+      const shoe = tech ? foot : new Part()
+      if (!tech) foot.attach(knee, side + '-calf')
+      const y = tech ? 0 : -ankle.position.y
+      shoe.oval(tech ? ivory : 0x592f3d, [0, y - .316, -.043], [.081, .065, .138])
+      shoe.oval(tech ? denim : ink, [0, y - .365, -.046], [.083, .029, .143])
+      shoe.band(tech ? ivory : 0x592f3d, y - .284, .067, .078, .064, 1.05)
+      shoe.attach(ankle, side + '-shoe')
     }
     root.userData.parts = parts
     setCharacterAnimation(root, 0, true, 'none', 0)
     return root
   }
+}
+
+/** A discontinuity (morph, spectator switch or a network warp) must not
+ * bring a stored recovery kick or a stretched hem into the next pose. */
+export function resetSkirtPose(root: Group) {
+  const skirt = skirts.get(root)
+  if (!skirt) return
+  skirt.reset()
+  root.userData.animSpeed = root.userData.stride = 0
+}
+
+function blend(previous: number, active: boolean, retention: number) {
+  const target = active ? 1 : 0
+  return Math.abs(previous - target) * retention < .0005 ? target : target + (previous - target) * retention
+}
+
+/** The advancing knee folds on recovery. The stance ankle rolls over
+ * the toe while the shoe of the leading foot levels out for contact. */
+function dressStride(skirt: PleatedSkirt, parts: Record<string, Group>, run: number, phase: number,
+  grounded: boolean, sit: boolean, downed: boolean, dt: number) {
+  const retention = dt > 0 ? Math.exp(-dt * 18) : 0
+  const seat = skirt.sit = blend(skirt.sit, sit && !downed, retention)
+  const prone = skirt.prone = blend(skirt.prone, downed, retention)
+  const air = skirt.air = blend(skirt.air, !grounded, retention)
+  const stand = 1 - seat - prone
+  const walk = stand * (1 - air) * run
+  let height = 0
+  for (const sign of sides) {
+    const left = sign < 0
+    const leg = left ? parts.leftLeg : parts.rightLeg
+    const knee = left ? parts.leftKnee : parts.rightKnee
+    const ankle = left ? parts.leftAnkle : parts.rightAnkle
+    const swing = sign * Math.sin(phase), recover = Math.max(0, sign * Math.cos(phase))
+    const hip = .095 + .485 * swing
+    const shin = hip - .13 - .08 * Math.abs(swing) - .7 * recover
+    const foot = .16 * Math.max(0, swing) + .43 * Math.min(0, swing) - .68 * recover
+    const p = hip * walk + stand * air * (left ? -.24 : .46) + 1.6 * seat - .28 * prone
+    const q = shin * walk + stand * air * (left ? -.88 : .12) + 1.22 * seat - .8 * prone
+    const shoe = foot * walk + stand * air * (left ? -.67 : -.18) + .95 * seat - .9 * prone
+    leg.rotation.x = p
+    knee.rotation.x = q - p
+    ankle.rotation.x = shoe - q
+    // Use the lower supporting point of the sole ellipse to place the
+    // pelvis. A straight stance no longer bobs both feet off the paving.
+    const pitch = hip * run, calf = shin * run, roll = foot * run
+    const c = Math.cos(roll), s = Math.sin(roll)
+    const sole = .065 * c - .046 * s + Math.hypot(.029 * c, .143 * s)
+    height = Math.max(height, .326 * Math.cos(pitch) + .3 * Math.cos(calf) + sole + INK_WIDTH)
+  }
+  parts.hips.position.y = (height * (1 - air) + .72 * air) * stand + .222 * seat + .316 * prone
+  parts.hips.rotation.x = -.9 * prone
+  skirt.update(parts, dt)
 }
 
 /** Articulate in joint space. The outer group is reserved for feet and network yaw. */
@@ -308,8 +353,18 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
   const downed = root.userData.lifeState === 'downed'
   const sit = emote === 'sit', dance = emote === 'dance', cheer = emote === 'cheer'
   const beat = Math.sin(t * 6)
-  p.hips.position.y = downed ? .31 : sit ? .152 : .72 + (grounded ? .042 * Math.abs(stride) : 0)
-  p.hips.rotation.x = downed ? -.78 : 0
+  const skirt = skirts.get(root)
+  if (skirt) dressStride(skirt, p, run, phase, grounded, sit, downed, dt)
+  else {
+    p.hips.position.y = downed ? .31 : sit ? .152 : .72 + (grounded ? .042 * Math.abs(stride) : 0)
+    p.hips.rotation.x = downed ? -.78 : 0
+    for (const sign of sides) {
+      const side = sign < 0 ? 'left' : 'right'
+      const swing = sign * stride
+      p[side + 'Leg'].rotation.x = downed ? 1.1 : sit ? 1.49 : swing
+      p[side + 'Knee'].rotation.x = downed ? -.65 : sit ? 0 : -Math.max(0, -swing) * .83
+    }
+  }
   p.hips.rotation.z = dance ? beat * .085 : 0
   p.torso.position.y = Math.sin(t * 2.25) * .008
   p.torso.rotation.x = downed ? -.45 : sit ? .09 : -.13 * run
@@ -321,11 +376,8 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
   for (const sign of sides) {
     const side = sign < 0 ? 'left' : 'right'
     const arm = p[side + 'Arm']
-    const leg = p[side + 'Leg']
     const swing = sign * stride
-    leg.rotation.x = downed ? 1.1 : sit ? 1.49 : swing
-    p[side + 'Knee'].rotation.x = downed ? -.65 : sit ? 0 : -Math.max(0, -swing) * .83
-    arm.rotation.x = downed ? -.95 : sit ? .64 : -swing * .84
+    arm.rotation.x = downed ? (skirt ? 2.02 : -.95) : sit ? .64 : -swing * .84
     arm.rotation.z = sign * (downed ? .55 : grounded ? .146 : .72)
     if (emote === 'wave' && sign > 0) arm.rotation.z = 2.39 + Math.sin(t * 8) * .35
     if (cheer) arm.rotation.z = sign * (2.29 + Math.sin(t * 6) * .16)

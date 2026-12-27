@@ -10,6 +10,7 @@ export type FrameUpdate = (dt: number) => void
 const FRAME_PRESSURE_MS = 80
 const FRAME_PRESSURE_MAX_SAMPLE_MS = 2000
 const FRAME_PRESSURE_HOLD_MS = 5000
+const FRAME_RECOVERY_HOLD_MS = 10000
 const ADAPTIVE_DPR_STEP = 0.25
 const ADAPTIVE_DPR_FLOOR = 1.0
 
@@ -29,6 +30,7 @@ export class Engine {
   private disposed = false
   private adaptiveMaxPixelRatio?: number
   private pressureMs = 0
+  private recoveryMs = 0
   private lastFrameError?: string
 
   constructor(
@@ -70,7 +72,7 @@ export class Engine {
   setQuality(tier: QualityTier): void {
     this.tier = tier
     this.adaptiveMaxPixelRatio = undefined
-    this.pressureMs = 0
+    this.pressureMs = this.recoveryMs = 0
     const config = QUALITY_CONFIG[tier]
     this.renderer.shadowMap.enabled = config.shadows
     this.renderer.shadowMap.needsUpdate = config.shadows
@@ -98,7 +100,7 @@ export class Engine {
 
   private readonly resetClock = (): void => {
     this.lastTime = undefined
-    this.pressureMs = 0
+    this.pressureMs = this.recoveryMs = 0
   }
 
   private readonly onContextLost = (event: Event): void => {
@@ -130,7 +132,18 @@ export class Engine {
   }
 
   private checkFramePressure(rawMs: number): void {
-    if (this.tier !== 'high' || rawMs <= FRAME_PRESSURE_MS || rawMs >= FRAME_PRESSURE_MAX_SAMPLE_MS) {
+    // Keep near geometry intact and restore crisp edges after a temporary
+    // burst of expensive frames. Ignore pauses, hidden tabs and slow resumes.
+    if (this.adaptiveMaxPixelRatio !== undefined && rawMs > 0 && rawMs <= 20) {
+      this.recoveryMs += rawMs
+      if (this.recoveryMs >= FRAME_RECOVERY_HOLD_MS) {
+        this.recoveryMs = 0
+        const next = this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP
+        this.adaptiveMaxPixelRatio = next < QUALITY_CONFIG[this.tier].maxPixelRatio ? next : undefined
+        this.resize()
+      }
+    } else this.recoveryMs = 0
+    if (this.tier === 'low' || rawMs <= FRAME_PRESSURE_MS || rawMs >= FRAME_PRESSURE_MAX_SAMPLE_MS) {
       this.pressureMs = 0
       return
     }

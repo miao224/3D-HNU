@@ -95,8 +95,8 @@ afterEach(() => {
 describe('QUALITY_CONFIG VRAM & DPR safety caps', () => {
   it('enforces safe DPR and shadow map caps for low, medium and high tiers', () => {
     expect(QUALITY_CONFIG.low).toMatchObject({ maxPixelRatio: 1.0, shadowMapSize: 512, shadows: false })
-    expect(QUALITY_CONFIG.medium).toMatchObject({ maxPixelRatio: 1.25, shadowMapSize: 1024, shadows: true })
-    expect(QUALITY_CONFIG.high).toMatchObject({ maxPixelRatio: 1.5, shadowMapSize: 1536, shadows: true })
+    expect(QUALITY_CONFIG.medium).toMatchObject({ maxPixelRatio: 1.3, shadowMapSize: 1024, shadows: true })
+    expect(QUALITY_CONFIG.high).toMatchObject({ maxPixelRatio: 1.75, shadowMapSize: 2048, shadows: true })
   })
 })
 
@@ -180,7 +180,7 @@ describe('Engine WebGL context recovery & stability', () => {
     bus.on('engine:resize', ({ pixelRatio }) => dprs.push(pixelRatio))
 
     const engine = new Engine(canvas as unknown as HTMLCanvasElement, bus, 'high')
-    expect(dprs.at(-1)).toBe(1.5)
+    expect(dprs.at(-1)).toBe(1.75)
 
     engine.start(() => {})
     let t = 0
@@ -190,18 +190,20 @@ describe('Engine WebGL context recovery & stability', () => {
       t += 100
       rendererState.loop!(t)
     }
-    expect(dprs.at(-1)).toBe(1.25)
+    expect(dprs.at(-1)).toBe(1.5)
 
-    // Sustain another >5 seconds to step down to 1.0 floor
-    for (let i = 0; i < 52; i++) {
+    // More sustained pressure bottoms out at 1, then fast frames restore detail.
+    for (let i = 0; i < 156; i++) {
       t += 100
       rendererState.loop!(t)
     }
     expect(dprs.at(-1)).toBe(1.0)
+    for (let i = 0; i < 630; i++) rendererState.loop!(t += 16)
+    expect(dprs.at(-1)).toBe(1.25)
 
     // Manual quality reset restores configured DPR cap
     engine.setQuality('high')
-    expect(dprs.at(-1)).toBe(1.5)
+    expect(dprs.at(-1)).toBe(1.75)
     engine.dispose()
   })
 })

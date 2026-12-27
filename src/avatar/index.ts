@@ -4,7 +4,7 @@ import type { RemotePlayerState } from '../types/network'
 import type { GameplayState } from '../types/gameplay'
 import { peerVisibility, type SightCheck } from '../core/PlayerVisibility'
 import type { IEventBus } from '../types/events'
-import { AnimeCharacterBuilder, setCharacterAnimation } from './AnimeCharacterBuilder'
+import { AnimeCharacterBuilder, resetSkirtPose, setCharacterAnimation } from './AnimeCharacterBuilder'
 import { Nameplate, attachNameplate } from './Nameplate'
 import { showSpeechBubble, type SpeechBubble } from './SpeechBubble'
 import { GhostVisual, createDownedRing } from './GhostVisual'
@@ -130,6 +130,7 @@ export class AvatarSystem implements IAvatarSystem {
   // every frame would reveal the human inside a disguise and stale bubbles.
   private applyLife(root: Group, life: LifeState, morph: string | null) {
     if (root.userData.lifeState !== life) {
+      resetSkirtPose(root)
       this.props.set(root, null)
       bubbleOn(root)?.dispose()
       for (const child of this.hiddenByGhost.get(root) ?? []) child.visible = true
@@ -155,7 +156,10 @@ export class AvatarSystem implements IAvatarSystem {
       }
     }
     const next = life === 'alive' ? morph : null
-    if (root.userData.morphPropId !== next) this.props.set(root, next)
+    if (root.userData.morphPropId !== next) {
+      resetSkirtPose(root)
+      this.props.set(root, next)
+    }
   }
 
   private updateVisuals(root: Group, pose: AvatarPoseState, dt: number) {
@@ -221,7 +225,9 @@ export class AvatarSystem implements IAvatarSystem {
 
   updateLocal(pose: AvatarPoseState, dt: number): void {
     if (!this.localRoot) return
-    this.localRoot.position.set(...pose.position)
+    this.target.set(...pose.position)
+    if (this.localRoot.position.distanceToSquared(this.target) > 9 ** 2) resetSkirtPose(this.localRoot)
+    this.localRoot.position.copy(this.target)
     this.localRoot.rotation.y = pose.yaw
     this.setLocalLifeState(pose.lifeState ?? this.localLifeState)
     this.updateVisuals(this.localRoot, pose, dt)
@@ -267,8 +273,10 @@ export class AvatarSystem implements IAvatarSystem {
       const target = state.pose.position
       const alpha = 1 - Math.exp(-Math.max(0, Math.min(0.05, dt)) * 14)
       this.target.set(...target)
-      if (current.root.position.distanceToSquared(this.target) > 9 ** 2) current.root.position.copy(this.target)
-      else current.root.position.lerp(this.target, alpha)
+      if (current.root.position.distanceToSquared(this.target) > 9 ** 2) {
+        resetSkirtPose(current.root)
+        current.root.position.copy(this.target)
+      } else current.root.position.lerp(this.target, alpha)
       const delta = state.pose.yaw - current.root.rotation.y
       current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * alpha
       current.state = state
