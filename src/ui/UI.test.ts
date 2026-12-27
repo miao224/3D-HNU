@@ -39,14 +39,17 @@ class ElementStub extends EventTarget {
   textContent = ''
   innerHTML = ''
   value = ''
+  type = ''
   hidden = false
   disabled = false
   clientWidth = 640
   clientHeight = 400
   getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight } }
   onclick?: (event: { detail: number }) => void
+  onpointerdown?: (event: { button: number; preventDefault(): void; stopPropagation(): void }) => void
   onkeydown?: (event: { key: string; preventDefault(): void }) => void
   oninput?: () => void
+  onchange?: () => void
   onsubmit?: (event: { preventDefault(): void }) => void
   ondrop?: (event: { preventDefault(): void; dataTransfer: { files: File[] } }) => void
   constructor(readonly tagName = 'DIV') { super() }
@@ -451,6 +454,214 @@ describe('live campus HUD', () => {
     bus.emit('gameplay:state', { ...game, hideSeek: end })
     expect(root.find('victory-modal').shown).toBe(false)
     ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('look sensitivity', () => {
+  it('publishes input, change and reset once each without exposing a nickname field in settings', () => {
+    localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+    const { root, bus, play, ui, state } = render()
+    const changes = vi.fn()
+    const applied = vi.fn()
+    bus.on('ui:settings', changes)
+    bus.on('controls:sensitivity', applied)
+    play()
+    root.find('settings-button').click()
+    const settings = root.find('settings-modal')
+    const slider = settings.find('look-sensitivity')
+    expect(slider).toMatchObject({ type: 'range', min: '0.2', max: '3.0', step: '0.05', defaultValue: '1.0', value: '1' })
+    expect(settings.find('sensitivity-value').text).toBe('1.00×')
+    const settingsNickInputs = settings.all().filter(node => node.tagName === 'INPUT'
+      && (node.attributes.get('autocomplete') === 'nickname' || !['file', 'range'].includes(node.type)))
+    expect(settingsNickInputs).toHaveLength(0)
+    expect(root.find('lobby').find('我的校园昵称').tagName).toBe('INPUT')
+    slider.value = '0.2'
+    slider.oninput?.()
+    expect(applied).toHaveBeenCalledExactlyOnceWith({ value: .2 })
+    expect(settings.find('sensitivity-value').text).toBe('0.20×')
+    slider.onchange?.()
+    slider.value = '3'
+    slider.onchange?.()
+    expect(slider.attributes.get('aria-valuetext')).toBe('3.00×')
+    settings.find('重置').click()
+    expect(changes.mock.calls).toEqual([[{ lookSensitivity: .2 }], [{ lookSensitivity: 3 }], [{ lookSensitivity: 1 }]])
+    expect(applied.mock.calls).toEqual([[{ value: .2 }], [{ value: 3 }], [{ value: 1 }]])
+    expect(slider.value).toBe('1')
+    expect(settings.find('sensitivity-value').text).toBe('1.00×')
+    expect(state.settings.lookSensitivity).toBeUndefined()
+    ui.dispose()
+  })
+
+  it('syncs the startup value, settings refreshes and synchronous core responses without a feedback loop', () => {
+    localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+    const { root, bus, play, ui, state } = render()
+    const applied = vi.fn()
+    const requests = vi.fn()
+    bus.on('ui:settings', requests)
+    bus.on('ui:settings', ({ lookSensitivity }) => {
+      if (lookSensitivity === undefined) return
+      bus.emit('controls:sensitivity', { value: lookSensitivity })
+      bus.emit('ui:settings-changed', { ...state.settings, lookSensitivity })
+    })
+    bus.emit('controls:sensitivity', { value: 2.2 })
+    play()
+    root.find('settings-button').click()
+    const slider = root.find('look-sensitivity')
+    expect(slider.value).toBe('2.2')
+    expect(root.find('sensitivity-value').text).toBe('2.20×')
+    for (const [value, display] of [[-1, '0.20×'], [4, '3.00×'], [1.36, '1.35×'], [NaN, '1.00×']] as const) {
+      bus.emit('controls:sensitivity', { value })
+      expect(root.find('sensitivity-value').text).toBe(display)
+    }
+    bus.emit('controls:sensitivity', { value: 1.65 })
+    bus.emit('ui:settings-changed', { ...state.settings, muted: true })
+    expect(slider.value).toBe('1.65')
+    expect(requests).not.toHaveBeenCalled()
+    bus.on('controls:sensitivity', applied)
+    slider.value = '1.35'
+    slider.oninput?.()
+    slider.onchange?.()
+    expect(requests).toHaveBeenCalledExactlyOnceWith({ lookSensitivity: 1.35 })
+    expect(applied).toHaveBeenCalledExactlyOnceWith({ value: 1.35 })
+    expect(root.find('sensitivity-value').text).toBe('1.35×')
+    ui.dispose()
+    bus.emit('controls:sensitivity', { value: 2.5 })
+    expect(slider.value).toBe('1.35')
+  })
+})
+
+describe('free-roam sports', () => {
+  const football = { prompt: '按 F / 点击 射门', sport: 'football', score: 2 } as const
+  const goal = { sport: 'football', label: '进球啦！⚽', score: 3 } as const
+  const basket = { sport: 'basketball', label: '空心入网！🏀', score: 5 } as const
+
+  it.each(['desktop', 'touch'])('updates and clears prompts, live scores and celebrations on %s', layout => {
+    localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+    const touch = layout === 'touch'
+    Object.assign(navigator, { maxTouchPoints: touch ? 5 : 0 })
+    const { root, bus, play, ui } = render()
+    const interact = vi.fn()
+    const primary = vi.fn()
+    const network = vi.fn()
+    bus.on('sports:interact', interact)
+    bus.on('controls:primary', primary)
+    bus.on('room:action', network)
+    play()
+    const thumb = root.find('thumb-primary')
+    expect(thumb.shown).toBe(touch)
+    expect(root.find('sports-hud').shown).toBe(false)
+    bus.emit('sports:hud', football)
+    expect(root.find('sports-hud').shown).toBe(true)
+    expect(root.find('sports-prompt').text).toBe('按 F / 点击 射门')
+    expect(root.find('sports-score').text).toBe('⚽ 2')
+    if (touch) {
+      expect(thumb.text).toBe('射门')
+      thumb.onpointerdown?.({ button: 0, preventDefault() {}, stopPropagation() {} })
+      thumb.onclick?.({ detail: 1 })
+    } else root.find('sports-prompt').click()
+    expect(interact).toHaveBeenCalledOnce()
+    bus.emit('sports:score', goal)
+    expect(root.find('sports-score').text).toBe('⚽ 3')
+    expect(root.find('toast-sports').text).toBe('⚽ 进球啦！当前进球：3')
+    bus.emit('sports:hud', { prompt: '按 F / 点击 拾球', sport: 'basketball', score: 0 })
+    expect(root.find('sports-score').text).toBe('🏀 0')
+    if (touch) expect(thumb.attributes.get('aria-label')).toBe('拾球')
+    bus.emit('sports:hud', { prompt: '按 F / 点击 投篮', sport: 'basketball', score: 4, holdingBall: true })
+    expect(root.find('sports-prompt').text).toBe('按 F / 点击 投篮')
+    expect(root.find('sports-score').text).toBe('🏀 4')
+    if (touch) {
+      expect(thumb.text).toBe('投篮')
+      thumb.click()
+    } else root.find('sports-prompt').click()
+    expect(interact).toHaveBeenCalledTimes(2)
+    expect(primary).not.toHaveBeenCalled()
+    bus.emit('sports:score', basket)
+    expect(root.find('sports-score').text).toBe('🏀 5')
+    expect(root.find('toast-stack').text).toBe('🏀 空心入网！当前得分：5')
+    vi.advanceTimersByTime(1000)
+    bus.emit('sports:score', basket)
+    expect(root.visible('toast-sports')).toHaveLength(1)
+    vi.advanceTimersByTime(1600)
+    expect(root.visible('toast-sports')).toHaveLength(0)
+    bus.emit('sports:hud', null)
+    expect(root.find('sports-hud').shown).toBe(false)
+    expect(root.find('sports-hud').text).toBe('')
+    if (touch) {
+      expect(thumb.text).toBe('主动作')
+      thumb.click()
+      expect(primary).toHaveBeenCalledOnce()
+    }
+    expect(interact).toHaveBeenCalledTimes(2)
+    expect(network).not.toHaveBeenCalled()
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps late scores separate from the current sport and leaves rescue feedback intact', () => {
+    localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+    const { bus, root, play, ui } = render()
+    play()
+    bus.emit('physics:void-rescue', { from: [0, -30, 0], to: [0, 0, 0], reason: 'void' })
+    bus.emit('sports:hud', football)
+    bus.emit('sports:score', { ...goal, score: NaN })
+    expect(root.visible('toast-sports')).toHaveLength(0)
+    bus.emit('sports:score', basket)
+    expect(root.find('sports-score').text).toBe('⚽ 2')
+    bus.emit('sports:hud', null)
+    bus.emit('sports:score', { ...goal, label: '进球啦！⚽\uFE0F' })
+    expect(root.find('sports-hud').shown).toBe(false)
+    expect(root.visible('toast-sports').map(toast => toast.text)).toEqual(['⚽ 进球啦！当前进球：3'])
+    expect(root.visible('toast-rescue')).toHaveLength(1)
+    ui.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('suppresses actions in panels and chat, then discards stale state on ghost and mode transitions', () => {
+    localStorage.setItem('3dhnu_solemn_notice_accepted_v1', '1')
+    const { root, bus, play, ui, state } = render()
+    const interact = vi.fn()
+    bus.on('sports:interact', interact)
+    play()
+    bus.emit('sports:hud', { holdingBall: true, score: 0 })
+    const prompt = root.find('sports-prompt')
+    expect(prompt.text).toContain('投篮')
+    root.find('settings-button').click()
+    root.find('开启').click()
+    prompt.onclick?.({ detail: 0 })
+    root.find('close').click()
+    const thumb = root.find('thumb-primary')
+    expect(thumb.text).toBe('投篮')
+    bus.emit('ui:toggle-chat')
+    expect(root.find('sports-hud').shown).toBe(false)
+    thumb.onclick?.({ detail: 0 })
+    bus.emit('sports:score', basket)
+    expect(root.visible('toast-sports')).toHaveLength(0)
+    bus.emit('ui:toggle-chat')
+    expect(root.find('sports-score').text).toBe('🏀 5')
+    bus.emit('avatar:life-state', { peerId: 'local', state: 'ghost' })
+    expect(root.find('sports-hud').shown).toBe(false)
+    bus.emit('sports:hud', football)
+    bus.emit('avatar:life-state', { peerId: 'local', state: 'alive' })
+    expect(root.find('sports-hud').shown).toBe(false)
+    bus.emit('sports:hud', { sport: 'football', score: 0 })
+    expect(prompt.shown).toBe(false)
+    expect(root.find('sports-score').text).toBe('⚽ 0')
+    expect(thumb.text).toBe('主动作')
+    bus.emit('sports:hud', football)
+    bus.emit('gameplay:state', { ...state.gameplay, mode: 'demolition' })
+    bus.emit('sports:score', goal)
+    expect(root.find('sports-hud').shown).toBe(false)
+    expect(root.visible('toast-sports')).toHaveLength(0)
+    expect(thumb.text).toBe('主动作')
+    bus.emit('gameplay:state', state.gameplay)
+    expect(root.find('sports-hud').shown).toBe(false)
+    bus.emit('sports:hud', null)
+    ui.dispose()
+    bus.emit('sports:hud', football)
+    bus.emit('sports:score', goal)
+    prompt.onclick?.({ detail: 0 })
+    expect(interact).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 })

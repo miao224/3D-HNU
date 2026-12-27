@@ -1,3 +1,5 @@
+export const sportIcon = { football: '⚽', basketball: '🏀' }
+
 // Small, local outline icons keep the controls legible without an icon font.
 const strokes = {
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',

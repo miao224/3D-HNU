@@ -1,5 +1,5 @@
 import type { IEventBus, Unsubscribe } from '../types/events'
-import type { IUI, UIState } from '../types/ui'
+import type { IUI, SportsHud, UIState } from '../types/ui'
 import type { IWorldSystem } from '../types/world'
 import { localFacing } from '../network/LocalFacing'
 import { createChatAndEmotePanel } from './ChatAndEmotePanel'
@@ -65,7 +65,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   const touch = createMobileTouchHud(context, conversation.toggleEmotes)
   const feedback = createToastAndCrosshair(context)
   const panels = { lobby: lobby.element, settings: settings.element, room: lobby.room, map: map.element, victory: victory.element }
-  hud.append(top.element, mode.element, mode.combat, ghost.element, guide.element, conversation.element, touch.element)
+  hud.append(top.element, mode.element, mode.combat, ghost.element, top.sports, guide.element, conversation.element, touch.element)
   veil.append(panels.settings, panels.room, panels.map, panels.victory)
   surface.append(hud, veil, mode.blind, lobby.element, loading, solemn.element, feedback.element)
   root.append(surface)
@@ -128,6 +128,32 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   let typing = false
   let blind = false
 
+  // Gameplay publishes changes only. Retain the last hint across temporary
+  // panels, but discard it when the player leaves free roam or loses eligibility.
+  let sports: SportsHud | null = null
+  const canPlaySports = () => state.gameplay.mode === 'free-roam' && life(state) === 'alive'
+  function refreshSports() {
+    const current = hud.hidden || state.chatOpen ? null : sports
+    top.setSports(current)
+    touch.setSports(current)
+  }
+  on('sports:hud', next => {
+    sports = next && canPlaySports() ? {
+      ...next,
+      sport: next.sport ?? (next.holdingBall ? 'basketball' : undefined),
+      prompt: next.prompt?.trim() || (next.holdingBall ? '按 F / 点击 投篮' : ''),
+    } : null
+    refreshSports()
+  })
+  on('sports:score', event => {
+    if (!canPlaySports() || !Number.isFinite(event.score)) return
+    if (sports?.sport === event.sport && sports.score !== event.score) {
+      sports = { ...sports, score: event.score }
+      refreshSports()
+    }
+    if (!hud.hidden && !state.chatOpen) feedback.celebrate(event)
+  })
+
   function updateTouch() {
     state.touch = state.preference === 'on'
       || (state.preference === 'auto' && (!!coarse?.matches || navigator.maxTouchPoints > 0))
@@ -152,6 +178,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     }
     hud.hidden = !state.ready || !!state.panel || blind
     hud.classList.toggle('chatting', state.chatOpen)
+    if (sports) refreshSports()
     mode.blind.hidden = !blind
     veil.hidden = !state.ready || !state.panel || state.panel === 'lobby'
     veil.classList.toggle('celebrating', state.panel === 'victory')
@@ -190,6 +217,10 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   }
 
   function refreshGame() {
+    if (sports && !canPlaySports()) {
+      sports = null
+      refreshSports()
+    }
     top.refresh()
     refreshPolicy()
     guide.refresh()
@@ -293,6 +324,10 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     state.settings = { ...state.settings, timeOfDay }
     top.refresh()
   })
+  on('controls:sensitivity', ({ value }) => {
+    state.settings = { ...state.settings, lookSensitivity: value }
+    settings.refreshSensitivity()
+  })
   on('ui:settings-changed', next => {
     state.settings = { ...state.settings, ...next }
     top.refresh()
@@ -336,6 +371,8 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   function dispose() {
     state.interiorZone = null
     top.refreshLocation()
+    sports = null
+    refreshSports()
     solemn.dispose()
     lifetime.abort()
     subscriptions.forEach(off => off())

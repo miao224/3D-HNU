@@ -357,6 +357,60 @@
 .expanded .emotes { flex: 1; padding: 0; min-height: 34px; background: transparent; border: 0; box-shadow: none; }
 .expanded .emote { flex: 1; }
 
+.sports-hud {
+  position: absolute;
+  bottom: calc(var(--bottom) + 54px);
+  left: var(--left);
+  right: var(--right);
+  margin-inline: auto;
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 999px;
+  background: #fffcf6f5;
+  pointer-events: none;
+}
+.sports-prompt {
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.sports-prompt:focus-visible, .sports-prompt:hover { color: var(--red); background: #fff0f2; }
+.sports-score {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #d5f5e9;
+  color: #105c4c;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sports-hud[data-sport="basketball"] .sports-score { color: #8f3d18; background: #ffe5c2; }
+.toast.toast-sports {
+  justify-self: end;
+  border-radius: 999px;
+  color: #803649;
+  background: linear-gradient(115deg, #ffefb8, #fff8e8 47%, #ffe0eb);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.toast.toast-sports .icon { color: #a95412; }
+/* A fine pointer can still have touch controls enabled in Settings. */
+.touch .feedback[data-layer="game"] .toast-stack:has(.toast-sports) {
+  top: calc(var(--top) + 94px);
+  bottom: auto;
+}
+/* Reserve the space above chat for the hint on narrow screens. */
+@media (max-width: 1050px) {
+  .sports-hud:not([hidden]) ~ .chat-panel:not(.expanded) .chat-log { margin-bottom: 62px; }
+}
+
 .mobile-touch-hud { position: absolute; inset: 0; pointer-events: none; }
 .joystick, .thumb {
   position: absolute;
@@ -407,6 +461,14 @@
 .thumb .icon { width: 21px; height: 21px; margin-bottom: 3px; }
 .thumb-primary { bottom: 66px; right: 0; width: 67px; height: 67px; color: white; background: #be3348ef; }
 .thumb-primary .icon { width: 26px; height: 26px; }
+.thumb-primary.sports-action {
+  background: linear-gradient(145deg, #d53d5a, #a41d40);
+  border-color: #fff3ba;
+  box-shadow: 0 0 0 3px #ffdf925c, var(--shadow);
+  font-size: 13px;
+}
+.sports-action[data-ball] .icon { display: none; }
+.sports-action[data-ball]::before { content: attr(data-ball); font-size: 23px; margin-bottom: 2px; }
 .thumb-secondary { bottom: 1px; right: 8px; }
 .thumb-jump { bottom: 0; right: 76px; width: 60px; height: 60px; }
 .thumb-camera { bottom: 74px; right: 78px; }
@@ -414,6 +476,18 @@
 .thumb.fly-up { bottom: 67px; right: 0; color: #5e49a5; background: #e7e1ffeb; }
 .thumb.fly-down { bottom: 2px; right: 0; color: #4f63a0; background: #dff4ffeb; }
 .touch .chat-panel:not(.expanded) { bottom: calc(var(--bottom) + 149px); }
+.touch .sports-hud { bottom: calc(var(--bottom) + 201px); }
+.touch .sports-prompt { min-height: 42px; }
+/* Fit the expanded guide between the score toast and the touch prompt. */
+.touch .sports-hud:not([hidden]) ~ .mode-guide-wrap:has(.mode-guide.visible) {
+  top: calc(var(--top) + 148px);
+  bottom: calc(var(--bottom) + 264px);
+}
+.touch .sports-hud:not([hidden]) ~ .mode-guide-wrap .mode-guide.visible {
+  margin-bottom: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
 .touch .chat-panel:not(.expanded) .emotes:not(.show-emotes) { display: none; }
 .touch .chat-panel:not(.expanded) .chat-log { width: min(325px, calc(100vw - 32px)); max-height: 73px; }
 .touch .chat-panel:not(.expanded) .chat-line:nth-last-child(n + 3) { display: none; }
@@ -502,6 +576,7 @@
   .emote { padding: 0 9px; }
   .hider-actions .quiet { padding: 0 3px; font-size: 12px; }
   .chatting .mode-panel { display: none; }
+  .sports-hud { font-size: 13px; }
 }
 
 @media (max-width: 365px) {
@@ -551,12 +626,34 @@
   .touch .chat-toggle, .touch .emotes { min-height: 39px; }
   .touch .emote { padding-inline: 8px; }
   .joystick { width: min(110px, 29vh); }
+  /* Keep the hint between the joystick and all three upper action buttons. */
+  .touch .sports-hud {
+    left: calc(var(--left) + 126px);
+    right: calc(var(--right) + 202px);
+    bottom: calc(var(--bottom) + 52px);
+    font-size: 13px;
+  }
+  .touch .sports-hud:not([hidden]) ~ .mode-guide-wrap {
+    right: auto;
+    left: var(--left);
+    bottom: calc(var(--bottom) + 141px);
+    transform: none;
+  }
+  .touch .sports-hud:not([hidden]) ~ .mode-guide-wrap:has(.mode-guide.visible) {
+    top: var(--panel-top);
+    bottom: calc(var(--bottom) + 141px);
+    max-width: calc(100vw - var(--left) - var(--right) - 212px);
+  }
+  .touch .sports-hud:not([hidden]) ~ .mode-guide-wrap .mode-guide { max-width: 100%; }
 }
 
 @media (orientation: landscape) and (max-width: 760px) and (max-height: 460px) {
   .touch .chat-panel:not(.expanded) { left: calc(var(--left) + 119px); }
   .hider-actions .icon { display: none; }
   .touch-actions { scale: .88; transform-origin: right bottom; }
+  .touch .sports-hud { left: calc(var(--left) + min(126px, 29vh + 17px)); right: calc(var(--right) + 178px); }
+  .touch .sports-prompt { padding-inline: 6px; }
+  .touch .sports-score { padding-inline: 7px; font-size: 14px; }
   .chat-log.recent { max-height: 40px; }
 }
 

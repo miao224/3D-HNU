@@ -45,6 +45,27 @@
 .volume-row { display: flex; align-items: center; gap: 10px; }
 .volume-row input { flex: 1; accent-color: var(--red); cursor: pointer; }
 .volume-row output { min-width: 3em; font-variant-numeric: tabular-nums; text-align: right; }
+.sensitivity-setting h3 small { margin-left: 8px; color: var(--soft); font-weight: 500; }
+.sensitivity-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.look-sensitivity { width: 100%; height: 36px; margin: 0; accent-color: var(--red); cursor: pointer; }
+.sensitivity-value {
+  min-width: 4.4em;
+  padding: 4px 7px;
+  border-radius: 10px;
+  color: #9b233a;
+  background: #ffe6eb;
+  font-size: 13px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.sensitivity-reset { font-size: 13px; }
+.touch .sensitivity-reset, .touch .look-sensitivity { min-height: 42px; }
 .wardrobe .preset .button-text { font-size: 11px; letter-spacing: -.025em; white-space: normal; line-height: 1.25; }
 .cheatsheet { margin-top: 16px; padding: 12px 14px; border-radius: 14px; background: #eaf6fc; color: #38586e; }
 .cheatsheet p { font-size: 12px; line-height: 1.7; }
@@ -535,8 +556,9 @@
   .settings-layout { gap: 16px; grid-template-columns: minmax(0, 1fr); }
   .settings-controls { gap: 8px; }
   .settings-layout h3 { margin-bottom: 5px; font-size: 13px; }
-  .setting:not(:first-child) { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; }
+  .setting:not(:first-child, .sensitivity-setting) { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; }
   .setting:not(:first-child) h3 { margin: 0; }
+  .setting .quiet-zone-note { grid-column: 1 / -1; }
   .volume-row { gap: 5px; }
   .volume-row input { min-width: 0; width: 0; }
   .cheatsheet { padding: 8px 10px; margin-top: 10px; }
