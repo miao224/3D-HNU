@@ -1,4 +1,5 @@
-import { Group, PerspectiveCamera, Scene } from 'three'
+import { Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { VRMHumanBoneName, type VRM } from '@pixiv/three-vrm'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import type { RemotePlayerState } from '../types/network'
@@ -34,6 +35,127 @@ function remote(peerId: string, lifeState: 'alive' | 'downed' | 'ghost'): Remote
     },
   }
 }
+
+/** A complete VRM 1 humanoid without render geometry. Exercise the real
+ * normalized rig and loader, including the VRM-to-player axis conversion. */
+function humanoidUrl() {
+  const nodes: { name: string; children: number[]; translation: number[] }[] = []
+  const humanBones: Record<string, { node: number }> = {}
+  function bone(name: string, parent: string, x: number, y: number) {
+    if (parent) nodes[humanBones[parent].node].children.push(nodes.length)
+    humanBones[name] = { node: nodes.length }
+    nodes.push({ name, children: [], translation: [x, y, 0] })
+  }
+  bone('hips', '', 0, .86)
+  bone('spine', 'hips', 0, .25)
+  bone('head', 'spine', 0, .33)
+  for (const side of ['left', 'right']) {
+    const sign = side === 'right' ? -1 : 1
+    bone(side + 'UpperArm', 'spine', sign * .17, .18)
+    bone(side + 'LowerArm', side + 'UpperArm', sign * .25, 0)
+    bone(side + 'Hand', side + 'LowerArm', sign * .22, 0)
+    bone(side + 'UpperLeg', 'hips', sign * .09, -.04)
+    bone(side + 'LowerLeg', side + 'UpperLeg', 0, -.39)
+    bone(side + 'Foot', side + 'LowerLeg', 0, -.39)
+  }
+  const data = {
+    asset: { version: '2.0' }, extensionsUsed: ['VRMC_vrm'], nodes, scene: 0, scenes: [{ nodes: [0] }],
+    extensions: { VRMC_vrm: {
+      specVersion: '1.0', humanoid: { humanBones },
+      meta: { name: 'Test rig', authors: ['QA'], licenseUrl: 'https://vrm.dev/licenses/1.0/' },
+    } },
+  }
+  return 'data:model/gltf+json,' + encodeURIComponent(JSON.stringify(data))
+}
+
+describe('third-person right-hand attachment', () => {
+  it('animates the local and remote palm of each preset and releases borrowed equipment on replacement', async () => {
+    const restore = installCanvas()
+    const avatar = createAvatarSystem(new EventBus())
+    const scene = new Scene()
+    const weapon = new Mesh(undefined, new MeshBasicMaterial())
+    const disposed = vi.spyOn(weapon.geometry, 'dispose')
+    try {
+      await avatar.init(scene, new PerspectiveCamera())
+      const peer = remote('seeker', 'alive')
+      peer.pose.position = [70, 0, 20]
+      for (const preset of ['hnu-sakura', 'yuelu-hanfu', 'lushan-photo', 'tech-hoodie'] as const) {
+        await avatar.setLocalPreset(preset)
+        peer.presetId = preset
+        peer.pose.emote = 'none'
+        avatar.updateLocal(peer.pose, 0)
+        avatar.syncRemotePlayers([peer], 0)
+        const roots = [scene.children.find(o => o.userData.isLocal)!, ...avatar.getRemoteHitTargets()]
+        expect(roots).toHaveLength(2)
+        const sockets = roots.map(root => {
+          const socket: Object3D = root.userData.rightHandSocket
+          expect(socket).toBeInstanceOf(Object3D)
+          expect(socket).toBe(root.getObjectByName('rightHandSocket'))
+          expect(socket.parent).toBe(root.userData.parts.rightArm)
+          expect(socket.position.y).toBeCloseTo(-.457, 3)
+          return socket
+        })
+        expect(sockets[0]).not.toBe(sockets[1])
+        expect(weapon.parent).toBeNull()
+        sockets[1].add(weapon)
+        const before = sockets.map(s => s.getWorldPosition(new Vector3()))
+        peer.pose.emote = 'wave'
+        avatar.updateLocal(peer.pose, .05)
+        avatar.syncRemotePlayers([peer], .05)
+        sockets.forEach((s, i) => expect(s.getWorldPosition(new Vector3()).distanceTo(before[i])).toBeGreaterThan(.5))
+        avatar.setCameraMode('first-person')
+        expect(roots[0].visible).toBe(false)
+        avatar.setCameraMode('third-person')
+        expect(roots[0].userData.rightHandSocket).toBe(sockets[0])
+      }
+      avatar.removeRemotePlayer('seeker')
+      expect(weapon.parent).toBeNull()
+      const local = scene.children.find(o => o.userData.isLocal)!
+      local.userData.rightHandSocket.add(weapon)
+      await avatar.setLocalPreset('hnu-sakura')
+      expect(weapon.parent).toBeNull()
+      expect(disposed).not.toHaveBeenCalled()
+    } finally {
+      avatar.dispose()
+      weapon.geometry.dispose()
+      weapon.material.dispose()
+      restore()
+    }
+  })
+
+  it('binds a VRM hand in player space, follows emotes and detaches equipment before deep disposal', async () => {
+    vi.stubGlobal('ProgressEvent', class {})
+    const scene = new Scene()
+    const avatar = createAvatarSystem(new EventBus())
+    const weapon = new Mesh(undefined, new MeshBasicMaterial())
+    const disposed = vi.spyOn(weapon.material, 'dispose')
+    try {
+      await avatar.init(scene, new PerspectiveCamera())
+      await avatar.loadCustomVrm(humanoidUrl())
+      const root = scene.children.find(o => o.userData.isLocal)!
+      const socket: Object3D = root.userData.rightHandSocket
+      const vrm: VRM = root.userData.vrm
+      expect(socket.parent).toBe(vrm.humanoid.getNormalizedBoneNode(VRMHumanBoneName.RightHand))
+      socket.add(weapon)
+      const pose = remote('local', 'alive').pose
+      avatar.updateLocal(pose, 0)
+      expect(socket.getWorldDirection(new Vector3()).z).toBeCloseTo(1, 6)
+      const before = weapon.getWorldPosition(new Vector3())
+      expect(before.x).toBeGreaterThan(.2)
+      avatar.updateLocal({ ...pose, emote: 'wave' }, .05)
+      expect(weapon.getWorldPosition(new Vector3()).distanceTo(before)).toBeGreaterThan(.5)
+      await avatar.loadCustomVrm(humanoidUrl())
+      expect(weapon.parent).toBeNull()
+      expect(socket.parent).toBeNull()
+      expect(disposed).not.toHaveBeenCalled()
+    } finally {
+      avatar.dispose()
+      weapon.geometry.dispose()
+      weapon.material.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+})
 
 describe('avatar life-state visibility and speech', () => {
   it('updates actual sprite depth, opacity and visibility on role and health changes', async () => {

@@ -11,6 +11,7 @@ import { GhostVisual, createDownedRing } from './GhostVisual'
 import { CameraRig } from './CameraRig'
 import { PropMorphVisuals } from './PropMorphVisuals'
 import { VrmAvatarAdapter } from './VrmAvatarAdapter'
+import { releaseRightHandSocket } from './RightHandSocket'
 import { sanctuaryId } from '../core/Monuments'
 import type { PropCatalogItem, QualityTier } from '../types/world'
 
@@ -176,6 +177,7 @@ export class AvatarSystem implements IAvatarSystem {
   }
 
   private clearVisuals(root: Group) {
+    releaseRightHandSocket(root)
     this.props.set(root, null)
     bubbleOn(root)?.dispose()
     delete root.userData.speechBubble

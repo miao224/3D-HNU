@@ -1,10 +1,11 @@
 import type { PerspectiveCamera } from 'three'
 import type { IEventBus } from '../types/events'
-import type { CameraMode, AvatarPoseState, EmoteId } from '../types/avatar'
+import type { CameraMode, AvatarPoseState, EmoteId, LifeState } from '../types/avatar'
 import type { ControlFrame, IControls } from '../types/controls'
-import type { WeaponId } from '../types/gameplay'
+import type { GameModeId, WeaponId } from '../types/gameplay'
 import type { IPhysicsWorld } from '../types/physics'
 import { CameraRig } from '../avatar/CameraRig'
+import { normalizeLookSensitivity } from './LookSensitivity'
 
 interface TouchPoint { x: number; y: number; side: 'left' | 'right' }
 
@@ -39,13 +40,14 @@ export class InputManager implements IControls {
   private sosQueued = false
   private chatQueued = false
   private mouseAim = false
-  private demolition = false
-  private ghost = false
+  private mode?: GameModeId
+  private life: LifeState = 'alive'
   private weapon: WeaponId = 'c4'
   private sprintTouch = false
   private touchMove = { forward: 0, right: 0 }
   private yaw = 0
   private pitch = 0
+  private lookSensitivity = 1
   private cameraMode: CameraMode = 'third-person'
   private cameraRig?: CameraRig
   private readonly lifetime = new AbortController()
@@ -56,6 +58,7 @@ export class InputManager implements IControls {
       bus.on('controls:move', ({ forward, right }) => {
         if (this.active) this.touchMove = { forward: Math.max(-1, Math.min(1, forward)), right: Math.max(-1, Math.min(1, right)) }
       }),
+      bus.on('controls:sensitivity', ({ value }) => this.setLookSensitivity(value)),
       bus.on('controls:look', ({ yawDelta, pitchDelta }) => {
         if (this.active) this.setLook(this.yaw + yawDelta, this.pitch + pitchDelta)
       }),
@@ -72,10 +75,10 @@ export class InputManager implements IControls {
       }),
       bus.on('gameplay:weapon', weapon => { this.weapon = weapon }),
       bus.on('gameplay:state', state => {
-        this.demolition = state.mode === 'demolition'
-        this.ghost = state.localLifeState === 'ghost'
+        this.mode = state.mode
+        this.life = state.localLifeState ?? 'alive'
       }),
-      bus.on('avatar:life-state', ({ peerId, state }) => { if (peerId === 'local') this.ghost = state === 'ghost' }),
+      bus.on('avatar:life-state', ({ peerId, state }) => { if (peerId === 'local') this.life = state }),
       bus.on('physics:teleported', () => this.cameraRig?.resetFollow()),
       bus.on('physics:void-rescue', () => this.cameraRig?.resetFollow()),
     )
@@ -130,7 +133,7 @@ export class InputManager implements IControls {
     if (!this.active || isEditable(event.target) || event.isComposing || event.metaKey || event.altKey || event.defaultPrevented) return
     const code = event.code
     const control = code === 'ControlLeft' || code === 'ControlRight'
-    if (event.ctrlKey && !control && !this.ghost) return
+    if (event.ctrlKey && !control && this.life !== 'ghost') return
     if (code === 'Escape') {
       if (!event.repeat && !modalOpen()) this.setPointerLockEnabled(!this.isPointerLocked())
       return
@@ -147,7 +150,11 @@ export class InputManager implements IControls {
       this.bus.emit('gameplay:weapon', code === 'Digit1' ? 'c4' : code === 'Digit2' ? 'firework-rpg' : 'shock-grenade')
     }
     if (code === 'KeyE') this.bus.emit('controls:interact')
-    if (code === 'KeyF') this.sosQueued = true
+    if (code === 'KeyF') {
+      if (this.mode === 'free-roam') {
+        if (this.life === 'alive' && !modalOpen()) this.bus.emit('sports:interact')
+      } else this.sosQueued = true
+    }
     if (code === 'KeyR') this.bus.emit('controls:secondary')
     if (code === 'KeyM') this.bus.emit('ui:toggle-menu')
     if (code === 'KeyT' || code === 'Enter') {
@@ -155,7 +162,7 @@ export class InputManager implements IControls {
       this.bus.emit('chat:open-input')
     }
     const emote = emoteKeys[code]
-    if (emote && !this.ghost) {
+    if (emote && this.life !== 'ghost') {
       event.preventDefault()
       this.bus.emit('avatar:emote', emote)
     }
@@ -220,9 +227,16 @@ export class InputManager implements IControls {
     }
   }
 
-  private look(dx: number, dy: number, sensitivity: number) {
+  setLookSensitivity(value: number): void {
+    this.lookSensitivity = normalizeLookSensitivity(value)
+  }
+
+  getLookSensitivity(): number { return this.lookSensitivity }
+
+  private look(dx: number, dy: number, radiansPerPixel: number) {
     if (Number.isFinite(dx) && Number.isFinite(dy) && (dx || dy)) {
-      this.bus.emit('controls:look', { yawDelta: -dx * sensitivity, pitchDelta: -dy * sensitivity })
+      const scale = radiansPerPixel * this.lookSensitivity
+      this.bus.emit('controls:look', { yawDelta: -dx * scale, pitchDelta: -dy * scale })
     }
   }
 
@@ -351,7 +365,7 @@ export class InputManager implements IControls {
     frame.jump = this.jumpQueued
     frame.sosPressed = this.sosQueued
     frame.interactHold = held.has('KeyE') || this.touchHeld.has('revive')
-    frame.aimingThrow = this.mouseAim || (this.demolition && this.weapon !== 'firework-rpg')
+    frame.aimingThrow = this.mouseAim || (this.mode === 'demolition' && this.weapon !== 'firework-rpg')
     let up = held.has('Space') || this.touchHeld.has('fly-up')
     let down = held.has('ControlLeft') || held.has('ControlRight') || held.has('KeyC') || this.touchHeld.has('fly-down')
     for (const name of this.buttons.values()) {
@@ -366,7 +380,7 @@ export class InputManager implements IControls {
   }
 
   updateCamera(pose: AvatarPoseState, dt: number): void {
-    if (pose.lifeState) this.ghost = pose.lifeState === 'ghost'
+    if (pose.lifeState) this.life = pose.lifeState
     this.cameraRig?.update({ ...pose, yaw: this.yaw, pitch: this.pitch }, dt)
   }
 

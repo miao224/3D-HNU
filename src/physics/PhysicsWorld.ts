@@ -13,6 +13,28 @@ interface StaticRecord {
   group: string
   colliders: RAPIER.Collider[]
   triangles: number
+  tag?: string
+}
+
+export interface DynamicBallSpawn {
+  position: Vec3
+  radius: number
+  restitution?: number
+  linearDamping?: number
+  angularDamping?: number
+  mass?: number
+}
+
+export interface DynamicBallState {
+  position: Vec3
+  rotation: [number, number, number, number]
+  velocity: Vec3
+}
+
+interface DynamicBall {
+  body: RAPIER.RigidBody
+  collider: RAPIER.Collider
+  kinematic: boolean
 }
 
 export interface ColliderStats {
@@ -23,7 +45,8 @@ export interface ColliderStats {
 
 const RAPierInit: { promise?: Promise<void> } = {}
 const VOID_CATCH = 'void-catch'
-const SUPPORT_EXCLUSIONS = ['debris', 'trigger', 'ghost']
+const SUPPORT_EXCLUSIONS = ['debris', 'trigger', 'ghost', 'sports-ball']
+const BALL_GROUPS = 0x0010_fffe
 
 interface Metadata {
   tag?: string
@@ -46,6 +69,7 @@ export class PhysicsWorld implements IPhysicsWorld {
   private readonly groups = new Map<string, RAPIER.RigidBody>()
   private readonly labels = new Map<number, Metadata>()
   private readonly staticBodies = new Map<string, StaticRecord>()
+  private readonly balls = new Map<string, DynamicBall>()
   private totalTrimeshTriangles = 0
   private queriesDirty = false
   private initialized = false
@@ -129,7 +153,7 @@ export class PhysicsWorld implements IPhysicsWorld {
   // Campus spans and room parts share a fixed body per chunk or room. Keep
   // hit attribution per collider so a projectile can still identify each ID.
   private groupFor(id: string): string {
-    return /^(?:campus|interior)\/[^/]+\//.exec(id)?.[0] ?? id
+    return /^(?:campus|interior|props)\/[^/]+\//.exec(id)?.[0] ?? id
   }
 
   private fixedBody(group: string) {
@@ -162,7 +186,7 @@ export class PhysicsWorld implements IPhysicsWorld {
     // Explicit replacements are transactional. A malformed replacement must
     // never tear a hole in a currently loaded floor.
     this.removeRecord(id)
-    this.staticBodies.set(id, { group, colliders, triangles })
+    this.staticBodies.set(id, { group, colliders, triangles, tag })
     for (const collider of colliders) this.labels.set(collider.handle, { entityId: id, tag })
     this.totalTrimeshTriangles += triangles
     this.queriesDirty = true
@@ -247,10 +271,111 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.record(id, group, [collider], tag)
   }
 
+  /** Add a vertical cylinder directly to the existing fixed chunk body. */
+  addStaticCylinder(id: string, center: Vec3, radius: number, halfHeight: number, tag?: string): void {
+    if (!this.ensureReady() || !id || !finiteVec3(center) || !Number.isFinite(radius) || !Number.isFinite(halfHeight)
+      || radius <= 0 || halfHeight <= 0) return
+    const group = this.groupFor(id)
+    const body = this.fixedBody(group)
+    const sensor = tag === 'ghost' || tag === 'trigger'
+    const collider = this.world!.createCollider(
+      RAPIER.ColliderDesc.cylinder(halfHeight, radius).setTranslation(...center)
+        .setSensor(sensor).setFriction(.85).setRestitution(0), body,
+    )
+    if (!sensor && tag !== 'destructible') this.expandCatch(
+      Math.abs(center[0]) + radius, center[1] - halfHeight, Math.abs(center[2]) + radius,
+    )
+    this.record(id, group, [collider], tag)
+  }
+
+  registerStaticCylinder(id: string, center: Vec3, radius: number, halfHeight: number, tag?: string): void {
+    this.addStaticCylinder(id, center, radius, halfHeight, tag)
+  }
+
+  /** Toggle a fixture without deleting its Rapier handle or fixed body. */
+  setStaticColliderEnabled(id: string, enabled: boolean): void {
+    if (!this.ensureReady()) return
+    const record = this.staticBodies.get(id)
+    if (!record) return
+    for (const collider of record.colliders) collider.setEnabled(enabled)
+    this.queriesDirty = true
+  }
+
+  setTreeVisible(treeId: string, visible: boolean): void {
+    if (!treeId) return
+    for (const id of this.staticBodies.keys()) {
+      if (id.includes(treeId) && /tree|trunk/i.test(id)) this.setStaticColliderEnabled(id, visible)
+    }
+  }
+
+  removeStatic(id: string): void { this.removeStaticBody(id) }
+
   removeStaticBody(id: string): void {
     if (!this.ensureReady()) return
     this.removeRecord(id)
   }
+
+  spawnDynamicBall(id: string, config: DynamicBallSpawn): boolean {
+    if (!this.ensureReady() || !id || !config || !finiteVec3(config.position) ||
+      !Number.isFinite(config.radius) || config.radius <= 0) return false
+    this.removeDynamicBall(id)
+    const body = this.world!.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+      .setUserData({ entityId: id, tag: 'sports-ball' })
+      .setLinearDamping(Number.isFinite(config.linearDamping) ? Math.max(0, config.linearDamping!) : .08)
+      .setAngularDamping(Number.isFinite(config.angularDamping) ? Math.max(0, config.angularDamping!) : .14)
+      .setCcdEnabled(true).setTranslation(...config.position))
+    const collider = this.world!.createCollider(RAPIER.ColliderDesc.ball(config.radius)
+      .setMass(Number.isFinite(config.mass) && config.mass! > 0 ? config.mass! : .43)
+      .setRestitution(Number.isFinite(config.restitution) ? Math.max(0, Math.min(1, config.restitution!)) : .72)
+      .setFriction(.42).setCollisionGroups(BALL_GROUPS), body)
+    this.balls.set(id, { body, collider, kinematic: false })
+    return true
+  }
+
+  applyBallImpulse(id: string, impulse: Vec3): void {
+    if (!this.ensureReady() || !finiteVec3(impulse)) return
+    const ball = this.balls.get(id)
+    if (ball && !ball.kinematic) ball.body.applyImpulse({ x: impulse[0], y: impulse[1], z: impulse[2] }, true)
+  }
+
+  setBallPose(id: string, position: Vec3, linearVelocity?: Vec3, kinematic = false): void {
+    if (!this.ensureReady() || !finiteVec3(position)) return
+    const ball = this.balls.get(id)
+    if (!ball) return
+    const body = ball.body
+    if (ball.kinematic !== kinematic) {
+      body.setBodyType(kinematic ? RAPIER.RigidBodyType.KinematicPositionBased : RAPIER.RigidBodyType.Dynamic, true)
+      ball.kinematic = kinematic
+    }
+    body.setTranslation({ x: position[0], y: position[1], z: position[2] }, true)
+    if (kinematic) body.setNextKinematicTranslation({ x: position[0], y: position[1], z: position[2] })
+    if (linearVelocity && finiteVec3(linearVelocity)) body.setLinvel(
+      { x: linearVelocity[0], y: linearVelocity[1], z: linearVelocity[2] }, true,
+    )
+    else if (kinematic) body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    this.queriesDirty = true
+  }
+
+  getBallState(id: string): DynamicBallState | null {
+    const ball = this.balls.get(id)
+    if (!ball) return null
+    const p = ball.body.translation(), q = ball.body.rotation(), v = ball.body.linvel()
+    return { position: [p.x, p.y, p.z], rotation: [q.x, q.y, q.z, q.w],
+      velocity: ball.kinematic ? [0, 0, 0] : [v.x, v.y, v.z] }
+  }
+
+  removeDynamicBall(id: string): void {
+    const ball = this.balls.get(id)
+    if (!ball || !this.world) return
+    this.world.removeRigidBody(ball.body)
+    this.balls.delete(id)
+  }
+
+  clearDynamicBalls(): void {
+    for (const id of [...this.balls.keys()]) this.removeDynamicBall(id)
+  }
+
+  resetDynamicBalls(): void { this.clearDynamicBalls() }
 
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState {
     if (!this.ensureReady()) {
@@ -281,7 +406,10 @@ export class PhysicsWorld implements IPhysicsWorld {
   }
 
   raycast(origin: Vec3, dir: Vec3, maxDist: number): RaycastHit | null {
-    return this.raycastWithFilter(origin, dir, maxDist)
+    // Balls are gameplay-owned dynamic actors. They must never occlude a
+    // demolition ray, landing support ray or camera probe. Gameplay reads
+    // their pose through getBallState instead.
+    return this.raycastWithFilter(origin, dir, maxDist, ['sports-ball'])
   }
 
   raycastWithFilter(origin: Vec3, dir: Vec3, maxDist: number, excludeTags?: string[]): RaycastHit | null {
@@ -330,6 +458,7 @@ export class PhysicsWorld implements IPhysicsWorld {
     if (this.disposed) return
     this.disposed = true
     this.initialized = false
+    this.clearDynamicBalls()
     this.staticBodies.clear()
     this.groups.clear()
     this.labels.clear()

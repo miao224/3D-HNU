@@ -1,6 +1,7 @@
 import { PerspectiveCamera } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
+import { CameraRig } from '../avatar/CameraRig'
 import { InputManager } from './InputManager'
 
 class FakeTarget {
@@ -63,6 +64,58 @@ function setupControls() {
 }
 
 describe('dual-platform input', () => {
+  it('normalizes direct and live sensitivity changes, including while paused, and unsubscribes', () => {
+    const { input, bus } = setupControls()
+    expect(input.getLookSensitivity()).toBe(1)
+    input.setEnabled(false)
+    for (const [raw, expected] of [[-1, .2], [0, .2], [.224, .2], [1.025, 1.05], [2.876, 2.9],
+      [3.5, 3], [NaN, 1], [Infinity, 1], [-Infinity, 1]]) {
+      input.setLookSensitivity(raw)
+      expect(input.getLookSensitivity()).toBe(expected)
+    }
+    bus.emit('controls:sensitivity', { value: 1.83 })
+    expect(input.getLookSensitivity()).toBe(1.85)
+    input.dispose()
+    bus.emit('controls:sensitivity', { value: 3 })
+    expect(input.getLookSensitivity()).toBe(1.85)
+  })
+
+  it.each([.2, 1, 1.75, 3])('scales raw mouse and right-touch once at %s× without changing scripted angles or zoom', value => {
+    const { input, doc, lock, bus, canvas, sample } = setupControls()
+    const look = vi.fn()
+    bus.on('controls:look', look)
+    const zoom = vi.spyOn(CameraRig.prototype, 'zoom')
+    try {
+      lock(true)
+      bus.emit('controls:sensitivity', { value })
+      input.setLook(.75, -.25)
+      expect(sample()).toMatchObject({ yaw: .75, pitch: -.25 })
+      doc.dispatch('mousemove', { movementX: 25, movementY: -10 })
+      expect(look).toHaveBeenCalledOnce()
+      expect(look.mock.calls[0][0].yawDelta).toBeCloseTo(-25 * .0024 * value, 12)
+      expect(look.mock.calls[0][0].pitchDelta).toBeCloseTo(10 * .0024 * value, 12)
+      expect(sample().yaw).toBeCloseTo(.75 - 25 * .0024 * value, 12)
+      expect(sample().pitch).toBeCloseTo(-.25 + 10 * .0024 * value, 12)
+
+      const touch = { pointerType: 'touch', pointerId: 7 }
+      canvas.dispatch('pointerdown', { ...touch, clientX: 600, clientY: 200 })
+      canvas.dispatch('pointermove', { ...touch, clientX: 590, clientY: 205 })
+      expect(look).toHaveBeenCalledTimes(2)
+      expect(look.mock.calls[1][0].yawDelta).toBeCloseTo(10 * .004 * value, 12)
+      expect(look.mock.calls[1][0].pitchDelta).toBeCloseTo(-5 * .004 * value, 12)
+      expect(sample().yaw).toBeCloseTo(.75 + (-25 * .0024 + 10 * .004) * value, 12)
+      expect(sample().pitch).toBeCloseTo(-.25 + (10 * .0024 - 5 * .004) * value, 12)
+      input.setLook(1.125, .25)
+      bus.emit('controls:look', { yawDelta: .125, pitchDelta: -.5 })
+      expect(sample()).toMatchObject({ yaw: 1.25, pitch: -.25 })
+      canvas.dispatch('wheel', { deltaY: 100 })
+      expect(zoom).toHaveBeenCalledExactlyOnceWith(.4)
+    } finally {
+      zoom.mockRestore()
+      input.dispose()
+    }
+  })
+
   it('normalizes keyboard movement, consumes jump and suppresses focused text input', () => {
     const { canvas, win } = setupDom()
     const bus = new EventBus()
@@ -202,6 +255,27 @@ describe('desktop pointer lock', () => {
 })
 
 describe('V2 input frame', () => {
+  it('routes a single free-roam F press to sports, keeping menus, ghosts and demolition SOS separate', () => {
+    const { input, bus, down, doc, sample } = setupControls()
+    const sports = vi.fn()
+    bus.on('sports:interact', sports)
+    bus.emit('gameplay:state', { mode: 'free-roam' } as never)
+    down('KeyF')
+    down('KeyF', { repeat: true })
+    expect(sports).toHaveBeenCalledOnce()
+    doc.querySelector.mockReturnValue({})
+    down('KeyF')
+    doc.querySelector.mockReturnValue(null)
+    bus.emit('avatar:life-state', { peerId: 'local', state: 'ghost' })
+    down('KeyF')
+    expect(sample().sosPressed).toBe(false)
+    bus.emit('gameplay:state', { mode: 'demolition', localLifeState: 'downed' } as never)
+    down('KeyF')
+    expect(sample().sosPressed).toBe(true)
+    expect(sports).toHaveBeenCalledOnce()
+    input.dispose()
+  })
+
   it('holds E and each flight key but consumes F and jump once per non-repeat press', () => {
     const { input, bus, down, up, sample } = setupControls()
     const primary = vi.fn(), interact = vi.fn(), emote = vi.fn()

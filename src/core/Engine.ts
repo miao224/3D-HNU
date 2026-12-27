@@ -7,6 +7,15 @@ import { detectQuality, QUALITY_CONFIG } from './QualityConfig'
 
 export type FrameUpdate = (dt: number) => void
 
+export interface FrameTelemetry {
+  samples: number
+  p50: number
+  p95: number
+  p99: number
+  max: number
+  burstCount: number
+}
+
 const FRAME_PRESSURE_MS = 80
 const FRAME_PRESSURE_MAX_SAMPLE_MS = 2000
 const FRAME_PRESSURE_HOLD_MS = 5000
@@ -32,6 +41,8 @@ export class Engine {
   private pressureMs = 0
   private recoveryMs = 0
   private lastFrameError?: string
+  private readonly frameSamples: number[] = []
+  private frameBurstCount = 0
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -61,6 +72,38 @@ export class Engine {
 
   get isContextLost(): boolean {
     return this.contextLost
+  }
+
+  getFrameTelemetry(): FrameTelemetry {
+    const sorted = [...this.frameSamples].sort((a, b) => a - b)
+    const percentile = (fraction: number) => sorted.length
+      ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)]
+      : 0
+    return {
+      samples: sorted.length,
+      p50: percentile(.5), p95: percentile(.95), p99: percentile(.99),
+      max: sorted.at(-1) ?? 0, burstCount: this.frameBurstCount,
+    }
+  }
+
+  /** Compile every material/program reachable from the real scene before the
+   * loading overlay is removed. WebGLRenderer.compileAsync is unavailable on
+   * some Three.js revisions and contexts, so fall back without failing boot. */
+  async prewarmScene(scene: Scene = this.scene, camera: PerspectiveCamera = this.camera): Promise<void> {
+    if (this.disposed || this.contextLost) return
+    const renderer = this.renderer as WebGLRenderer & {
+      compileAsync?: (scene: Scene, camera: PerspectiveCamera) => Promise<void>
+    }
+    try {
+      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
+      else renderer.compile(scene, camera)
+    } catch (error) {
+      // A driver can reject async compile while still supporting synchronous
+      // program creation. Retry the safe path and keep the app usable if both
+      // methods are unavailable on a test or legacy renderer.
+      try { renderer.compile(scene, camera) } catch { /* graceful fallback */ }
+      if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+    }
   }
 
   private applyRendererConfig(): void {
@@ -162,6 +205,14 @@ export class Engine {
   private readonly frame = (time: number): void => {
     if (this.disposed || this.contextLost || document.hidden || !this.update) return
     const rawMs = this.lastTime === undefined ? 0 : Math.max(0, time - this.lastTime)
+    if (this.lastTime !== undefined && rawMs > 0 && rawMs < FRAME_PRESSURE_MAX_SAMPLE_MS) {
+      this.frameSamples.push(rawMs)
+      if (rawMs > 33) this.frameBurstCount++
+      if (this.frameSamples.length > 600) {
+        const removed = this.frameSamples.shift()!
+        if (removed > 33) this.frameBurstCount--
+      }
+    }
     // Discard long pauses and cap the simulation step at 50 ms.
     const dt = Math.min(rawMs / 1000, 0.05)
     this.lastTime = time
@@ -207,5 +258,6 @@ export class Engine {
     window.removeEventListener('resize', this.resize)
     document.removeEventListener('visibilitychange', this.resetClock)
     this.renderer.dispose()
+    this.frameSamples.length = 0
   }
 }

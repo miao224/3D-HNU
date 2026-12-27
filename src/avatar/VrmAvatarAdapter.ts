@@ -1,13 +1,15 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Box3, Group, Object3D, Vector3 } from 'three'
-import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
+import { VRMHumanBoneName, VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
 import type { AvatarPoseState, EmoteId } from '../types/avatar'
+import { bindRightHandSocket, releaseRightHandSocket } from './RightHandSocket'
 
 type AnyVRM = VRM & { scene?: Group; expressionManager?: { setValue(name: string, value: number): void } }
 
 const BONE_NAMES = ['hips', 'spine', 'chest', 'head', 'leftUpperArm', 'rightUpperArm',
   'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg'] as const
+const ARM_REST = 1.27
 
 export class VrmAvatarAdapter {
   private vrm?: AnyVRM
@@ -57,6 +59,13 @@ export class VrmAvatarAdapter {
         const bone = loaded.humanoid?.getNormalizedBoneNode(name)
         if (bone) this.bones.set(name, bone)
       }
+      const arm = this.bones.get(VRMHumanBoneName.RightUpperArm)
+      if (arm) arm.rotation.z = ARM_REST
+      const hand = loaded.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.RightHand)
+        ?? loaded.humanoid?.getRawBoneNode?.(VRMHumanBoneName.RightHand)
+        ?? loaded.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.RightLowerArm)
+      const socket = bindRightHandSocket(this.model, hand ?? arm ?? this.model)
+      if (!hand) socket.position.set(arm ? -.45 : .27, arm ? 0 : .68, -.02)
       return this.model
     } finally {
       if (typeof fileOrUrl !== 'string') URL.revokeObjectURL(url)
@@ -80,8 +89,8 @@ export class VrmAvatarAdapter {
     rotate('leftUpperLeg', stride); rotate('rightUpperLeg', -stride)
     rotate('leftLowerLeg', Math.max(0, -stride) * 0.45); rotate('rightLowerLeg', Math.max(0, stride) * 0.45)
     // The normalized humanoid starts in a T-pose. Rest the arms by the sides.
-    rotate('leftUpperArm', -stride * 0.6, -1.27)
-    rotate('rightUpperArm', stride * 0.6, 1.27)
+    rotate('leftUpperArm', -stride * 0.6, -ARM_REST)
+    rotate('rightUpperArm', stride * 0.6, ARM_REST)
     rotate('head', pose.grounded ? 0 : -.12)
     if (emote === 'wave') rotate('rightUpperArm', -1.1, -.95 + Math.sin(time * 8) * 0.35)
     if (emote === 'cheer') {
@@ -107,6 +116,7 @@ export class VrmAvatarAdapter {
 
   dispose() {
     this.request++
+    if (this.model) releaseRightHandSocket(this.model)
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene)
     this.model?.removeFromParent()
     this.model?.clear()
