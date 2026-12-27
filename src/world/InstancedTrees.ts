@@ -275,7 +275,7 @@ export class InstancedTrees {
       instanced.computeBoundingSphere()
 
       const trisPerTree = (geometry.index ? geometry.index.count : geometry.getAttribute('position').count) / 3
-      this.totalTriangles += Math.round(trisPerTree)
+      this.totalTriangles += Math.round(trisPerTree) * instanced.count
       this.batches.push(instanced)
       this.group.add(instanced)
     }

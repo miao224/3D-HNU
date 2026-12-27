@@ -1,7 +1,7 @@
 import {
   ACESFilmicToneMapping, BoxGeometry, Color, DoubleSide, Group, InstancedMesh, Mesh,
   FrontSide, MeshBasicMaterial, MeshLambertMaterial, OctahedronGeometry, PCFShadowMap, PerspectiveCamera,
-  RingGeometry, Scene, SRGBColorSpace, WebGLRenderer,
+  Scene, SRGBColorSpace, WebGLRenderer,
 } from 'three'
 import type { IEventBus } from '../types/events'
 import type { QualityTier } from '../types/world'
@@ -24,6 +24,7 @@ const FRAME_PRESSURE_HOLD_MS = 5000
 const FRAME_RECOVERY_HOLD_MS = 10000
 const ADAPTIVE_DPR_STEP = 0.25
 const ADAPTIVE_DPR_FLOOR = 1.0
+const PREWARM_TIMEOUT_MS = 3000
 
 /** Owns the renderer, camera, resize observer and single render loop. Modules own their assets. */
 export class Engine {
@@ -45,6 +46,8 @@ export class Engine {
   private lastFrameError?: string
   private readonly frameSamples: number[] = []
   private frameBurstCount = 0
+  private prewarmCancel?: () => void
+  private lastResize?: { width: number; height: number; pixelRatio: number }
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -94,17 +97,18 @@ export class Engine {
   async prewarmScene(scene: Scene = this.scene, camera: PerspectiveCamera = this.camera): Promise<void> {
     if (this.disposed || this.contextLost) return
     const renderer = this.renderer as WebGLRenderer & {
-      compileAsync?: (scene: Scene, camera: PerspectiveCamera) => Promise<void>
+      compileAsync?: (scene: Scene | Group, camera: PerspectiveCamera, target?: Scene) => Promise<void>
     }
+    let cancelled = false
+    const cancel = () => { cancelled = true }
+    this.prewarmCancel = cancel
     // ExplosionVfx creates these bounded primitive/material variants lazily on
-    // the first blast. Keep one temporary representative in the real scene so
-    // compileAsync also warms the three shader programs that otherwise caused
-    // a first-blast GPU hitch. The group is removed and every temporary GPU
-    // resource is disposed immediately after compilation.
+    // the first blast. Compile them separately against the same lights and
+    // fog after the main scene is ready, without attaching them to the scene.
     const warm = new Group()
     warm.name = '__v5-prewarm-effects'
     warm.frustumCulled = false
-    const geometries = [new OctahedronGeometry(1), new RingGeometry(.9, 1, 16), new BoxGeometry(1, 1, 1)]
+    const geometries = [new OctahedronGeometry(1), new BoxGeometry(1, 1, 1)]
     const materials = [
       new MeshBasicMaterial({ color: 0xffbc46, transparent: true, opacity: .8, toneMapped: false, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
       new MeshLambertMaterial({ color: 0xb48c69, vertexColors: true }),
@@ -113,27 +117,55 @@ export class Engine {
       new MeshLambertMaterial({ color: 0xb48c69 }),
     ]
     const basic = new Mesh(geometries[0], materials[0]); basic.frustumCulled = false
-    const rubble = new Mesh(geometries[2], materials[1]); rubble.frustumCulled = false
+    const rubble = new Mesh(geometries[1], materials[1]); rubble.frustumCulled = false
     rubble.receiveShadow = true
     const sparks = new InstancedMesh(geometries[0], materials[2], 2); sparks.frustumCulled = false
     const smoke = new InstancedMesh(geometries[0], materials[3], 2); smoke.frustumCulled = false
-    const debris = new InstancedMesh(geometries[2], materials[4], 2); debris.frustumCulled = false; debris.receiveShadow = true
+    const debris = new InstancedMesh(geometries[1], materials[4], 2); debris.frustumCulled = false; debris.receiveShadow = true
     sparks.setColorAt(0, new Color(0xff8c35)); sparks.setColorAt(1, new Color(0xffffad))
     smoke.setColorAt(0, new Color(0xd7baaa)); smoke.setColorAt(1, new Color(0x84788a))
     debris.setColorAt(0, new Color(0xb48c69)); debris.setColorAt(1, new Color(0x5f5660))
     warm.add(basic, rubble, sparks, smoke, debris)
-    scene.add(warm)
     try {
-      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
-      else renderer.compile(scene, camera)
-    } catch (error) {
-      // A driver can reject async compile while still supporting synchronous
-      // program creation. Retry the safe path and keep the app usable if both
-      // methods are unavailable on a test or legacy renderer.
-      try { renderer.compile(scene, camera) } catch { /* graceful fallback */ }
-      if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+      for (const batch of [scene, warm]) {
+        if (this.disposed || this.contextLost || cancelled) break
+        try {
+          if (typeof renderer.compileAsync === 'function') {
+            const compile = renderer.compileAsync(batch, camera, scene)
+            // compileAsync may never settle after context loss on Three 0.188.
+            // Keep the underlying promise observed while allowing teardown.
+            let timer: ReturnType<typeof globalThis.setTimeout> | undefined
+            let onCancel: (() => void) | undefined
+            const previous: (() => void) | undefined = this.prewarmCancel
+            const cancellation = new Promise<void>(resolve => {
+              timer = globalThis.setTimeout(() => {
+                cancelled = true
+                resolve()
+              }, PREWARM_TIMEOUT_MS)
+              onCancel = () => {
+                cancelled = true
+                globalThis.clearTimeout(timer)
+                resolve()
+              }
+              this.prewarmCancel = onCancel
+            })
+            try {
+              await Promise.race([compile, cancellation])
+            } finally {
+              if (timer !== undefined) globalThis.clearTimeout(timer)
+              if (this.prewarmCancel === onCancel) this.prewarmCancel = previous
+            }
+          }
+          else renderer.compile(batch, camera, scene)
+        } catch (error) {
+          if (this.disposed || this.contextLost || cancelled) break
+          try { renderer.compile(batch, camera, scene) } catch { /* allow lazy compilation */ }
+          if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+        }
+      }
     } finally {
-      warm.removeFromParent()
+      if (this.prewarmCancel === cancel) this.prewarmCancel = undefined
+      for (const mesh of [sparks, smoke, debris]) mesh.dispose()
       for (const geometry of geometries) geometry.dispose()
       for (const material of materials) material.dispose()
     }
@@ -148,19 +180,35 @@ export class Engine {
   setQuality(tier: QualityTier): void {
     this.tier = tier
     this.adaptiveMaxPixelRatio = undefined
+    this.applyQuality()
+  }
+
+  private applyQuality(): void {
     this.pressureMs = this.recoveryMs = 0
-    const config = QUALITY_CONFIG[tier]
+    const config = QUALITY_CONFIG[this.tier]
     this.renderer.shadowMap.enabled = config.shadows
     this.renderer.shadowMap.needsUpdate = config.shadows
     this.resize()
-    this.bus.emit('engine:quality', tier)
+    this.bus.emit('engine:quality', this.tier)
   }
 
   private effectivePixelRatio(): number {
     const cap = this.adaptiveMaxPixelRatio !== undefined
-      ? Math.min(QUALITY_CONFIG[this.tier].maxPixelRatio, this.adaptiveMaxPixelRatio)
-      : QUALITY_CONFIG[this.tier].maxPixelRatio
-    return Math.min(window.devicePixelRatio || 1, cap)
+      ? Math.min(this.basePixelRatio(), this.adaptiveMaxPixelRatio)
+      : this.basePixelRatio()
+    // DPR alone does not bound the color, depth and MSAA buffers on large displays.
+    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
+    return Math.min(cap, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+  }
+
+  private basePixelRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, QUALITY_CONFIG[this.tier].maxPixelRatio)
+  }
+
+  private adaptiveFloor(): number {
+    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
+    const lowBudget = Math.sqrt(QUALITY_CONFIG.low.maxPixels / area)
+    return Math.max(.5, Math.min(ADAPTIVE_DPR_FLOOR, this.basePixelRatio(), lowBudget))
   }
 
   private readonly resize = (): void => {
@@ -168,6 +216,9 @@ export class Engine {
     const width = Math.max(1, this.canvas.clientWidth)
     const height = Math.max(1, this.canvas.clientHeight)
     const pixelRatio = this.effectivePixelRatio()
+    const previous = this.lastResize
+    if (previous && previous.width === width && previous.height === height && Math.abs(previous.pixelRatio - pixelRatio) < 1e-6) return
+    this.lastResize = { width, height, pixelRatio }
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setDrawingBufferSize(width, height, pixelRatio)
@@ -183,6 +234,8 @@ export class Engine {
     event.preventDefault()
     if (this.disposed || this.contextLost) return
     this.contextLost = true
+    this.lastResize = undefined
+    this.prewarmCancel?.()
     this.renderer.setAnimationLoop(null)
     this.resetClock()
     this.bus.emit('app:error', {
@@ -194,8 +247,9 @@ export class Engine {
   private readonly onContextRestored = (): void => {
     if (this.disposed) return
     this.contextLost = false
+    this.lastResize = undefined
     this.applyRendererConfig()
-    this.setQuality(this.tier)
+    this.applyQuality()
     this.resetClock()
     if (this.running && this.update) {
       this.renderer.setAnimationLoop(this.frame)
@@ -214,8 +268,12 @@ export class Engine {
       this.recoveryMs += rawMs
       if (this.recoveryMs >= FRAME_RECOVERY_HOLD_MS) {
         this.recoveryMs = 0
-        const next = this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP
-        this.adaptiveMaxPixelRatio = next < QUALITY_CONFIG[this.tier].maxPixelRatio ? next : undefined
+        const area = this.canvas.clientWidth * this.canvas.clientHeight
+        const ceiling = area > 0
+          ? Math.min(this.basePixelRatio(), Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
+          : this.basePixelRatio()
+        const next = Math.min(ceiling, this.adaptiveMaxPixelRatio + ADAPTIVE_DPR_STEP)
+        this.adaptiveMaxPixelRatio = next < ceiling ? next : undefined
         this.resize()
       }
     } else this.recoveryMs = 0
@@ -227,9 +285,10 @@ export class Engine {
     if (this.pressureMs < FRAME_PRESSURE_HOLD_MS) return
     this.pressureMs = 0
     const current = this.effectivePixelRatio()
-    if (current <= ADAPTIVE_DPR_FLOOR) return
+    const floor = Math.max(ADAPTIVE_DPR_FLOOR * .5, this.adaptiveFloor())
+    if (current <= floor) return
     this.adaptiveMaxPixelRatio = Math.max(
-      ADAPTIVE_DPR_FLOOR,
+      floor,
       Math.round((current - ADAPTIVE_DPR_STEP) * 100) / 100,
     )
     this.resize()
@@ -284,6 +343,8 @@ export class Engine {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.prewarmCancel?.()
+    this.prewarmCancel = undefined
     this.stop()
     this.observer.disconnect()
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)

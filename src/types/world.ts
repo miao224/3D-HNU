@@ -235,6 +235,7 @@ export interface IWorldSystem {
   getHideSeekArenas?(): HideSeekArenaSpec[]
   setTreeVisible?(treeId: string, visible: boolean): void
   restoreAllTreesVisual?(): void
+  /** Loaded campus and tree triangles include all instances, independent of view and shadow passes. */
   getMemoryStats?(): { meshes: number; triangles: number; interiorsLoaded: number }
   /** Static, non-destructible surfaces with unique names and current world matrices. */
   getColliderMeshes(): Mesh[]
