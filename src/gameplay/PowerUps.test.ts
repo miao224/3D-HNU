@@ -50,6 +50,26 @@ it('pools all nine Chinese nameplates and disposes each shared texture once', ()
 })
 
 describe('balanced power-ups', () => {
+  it('grants and replicates chest buffs without allocating pads or replaying teleport receipts', () => {
+    const scene = new Scene()
+    const host = new PowerUps(scene,'demolition',undefined,'chests')
+    const guest = new PowerUps(scene,'demolition',undefined,'chests')
+    const teleport = new TeleportCooldown(18)
+    teleport.consume()
+    guest.registerTeleportCooldown('p',teleport)
+    expect(host.spawn(22)).toEqual([])
+    host.grant('p','speed-boost')
+    host.grant('p','teleport-charge')
+    guest.applySnapshot(host.getSnapshot())
+    guest.applySnapshot(host.getSnapshot())
+    expect(teleport.remainingSec()).toBeCloseTo(10)
+    expect(guest.getMovementModifiers('p').speedMultiplier).toBe(1.3)
+    guest.update(8)
+    expect(guest.getMovementModifiers('p').speedMultiplier).toBe(1)
+    expect(scene.children).toHaveLength(0)
+    host.dispose(); guest.dispose()
+  })
+
   it('spawns deterministic protected-safe pickups inside a hide-and-seek arena', () => {
     const scene = new Scene()
     const arena = DEFAULT_HIDE_SEEK_ARENAS[0]

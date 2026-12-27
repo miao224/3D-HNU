@@ -49,7 +49,7 @@ function shuffled<T>(items: T[], next: () => number) {
 /** Deterministic, pooled short-duration power-ups shared by both modes. */
 export class PowerUps {
   private readonly context?: GameplayContext
-  private readonly display: PickupDisplay
+  private readonly display?: PickupDisplay
   private readonly receipts = new Map<string, PickupReceipt>()
   private readonly pickupSlots: Slot[] = []
   private readonly buffs = new Map<string, Buff[]>()
@@ -61,9 +61,12 @@ export class PowerUps {
   private arena?: HideSeekArenaSpec
   private disposed = false
 
-  constructor(contextOrScene: GameplayContext | Scene, mode: GameModeId = 'demolition', arena?: HideSeekArenaSpec) {
+  /** Use 'chests' to retain buff timers and receipts without allocating ground pads.
+   * The independent playground jetpack pad stays under Gear's control. */
+  constructor(contextOrScene: GameplayContext | Scene, mode: GameModeId = 'demolition', arena?: HideSeekArenaSpec,
+    source: 'pads' | 'chests' = 'pads') {
     this.context = 'scene' in contextOrScene ? contextOrScene : undefined
-    this.display = new PickupDisplay(this.context?.scene ?? contextOrScene as Scene)
+    if (source === 'pads') this.display = new PickupDisplay(this.context?.scene ?? contextOrScene as Scene)
     this.mode = mode
     this.arena = arena
   }
@@ -90,6 +93,7 @@ export class PowerUps {
     this.health.clear()
     this.receipts.clear()
     this.pickupSlots.length = 0
+    if (!this.display) return []
     const next = layoutRandom(this.seed)
     const pool = this.mode === 'hide-and-seek' ? hideSeekPool : demolitionPool
     for (const district of PICKUP_SITES) {
@@ -109,7 +113,7 @@ export class PowerUps {
     return this.pickupSlots
   }
 
-  private draw() { this.display.draw(this.pickupSlots, this.elapsed, this.context?.camera.position) }
+  private draw() { this.display?.draw(this.pickupSlots, this.elapsed, this.context?.camera.position) }
 
   update(dt: number): boolean {
     if (this.disposed || !Number.isFinite(dt) || dt < 0) return false
@@ -161,7 +165,10 @@ export class PowerUps {
     slot.respawnAt = this.elapsed + recharge(slot.id, slot.kind)
     slot.respawnInSec = slot.respawnAt - this.elapsed
     this.draw()
-    const kind = slot.kind
+    return this.grant(peerId, slot.kind, role)
+  }
+
+  grant(peerId: string, kind: PowerUpKind, role: HideSeekRole = 'seeker'): PowerUpKind {
     if (kind === 'speed-boost') this.addBuff(peerId, kind, this.mode === 'hide-and-seek' ? 7 : 8, this.mode === 'hide-and-seek' ? 1.25 : 1.3, '#64e8ff')
     if (kind === 'jump-boost') this.addBuff(peerId, kind, this.mode === 'hide-and-seek' ? 8 : 10, this.mode === 'hide-and-seek' ? 1.4 : 1.45, '#ffcc6a')
     if (kind === 'shield') this.addBuff(peerId, kind, 12, 25, '#8cc8ff')
@@ -178,7 +185,7 @@ export class PowerUps {
     this.receipts.set(peerId, {
       kind, count: (previous?.count ?? 0) + 1, charges: (previous?.charges ?? 0) + Number(charge),
     })
-    if (this.context?.network.getSession().localId === peerId) this.context.sound.playPickupChime?.(kind)
+    if (this.display && this.context?.network.getSession().localId === peerId) this.context.sound.playPickupChime?.(kind)
     return kind
   }
 
@@ -244,7 +251,7 @@ export class PowerUps {
 
   applySnapshot(snapshot: PowerUpSnapshot): void {
     if (!snapshot || !Array.isArray(snapshot.slots)) return
-    if (!this.pickupSlots.length || this.seed !== snapshot.seed) this.spawn(snapshot.seed)
+    if ((this.display && !this.pickupSlots.length) || this.seed !== snapshot.seed) this.spawn(snapshot.seed)
     this.elapsed = Number.isFinite(snapshot.elapsed) ? Math.max(0, snapshot.elapsed) : this.elapsed
     const byId = new Map(this.pickupSlots.map(slot => [slot.id, slot]))
     for (const value of snapshot.slots) {
@@ -261,7 +268,7 @@ export class PowerUps {
       if (receipt.count <= (last?.count ?? 0)) continue
       const charges = receipt.charges - (last?.charges ?? 0)
       if (charges > 0) this.reduceCooldown(peer, charges * 8)
-      if (this.context?.network.getSession().localId === peer) this.context.sound.playPickupChime?.(receipt.kind)
+      if (this.display && this.context?.network.getSession().localId === peer) this.context.sound.playPickupChime?.(receipt.kind)
       this.receipts.set(peer, { ...receipt })
     }
     this.buffs.clear()
@@ -283,7 +290,7 @@ export class PowerUps {
     if (this.disposed) return
     this.disposed = true
     this.pickupSlots.length = 0
-    this.display.dispose()
+    this.display?.dispose()
     this.receipts.clear()
     this.buffs.clear(); this.health.clear(); this.cooldowns.clear()
   }
