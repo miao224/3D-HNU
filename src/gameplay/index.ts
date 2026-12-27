@@ -15,6 +15,8 @@ export { Shotgun, pelletDirections, pelletSpread } from './Shotgun'
 export { TeleportCooldown, teleportPolicyFor } from './TeleportCooldown'
 export type { TeleportPolicy } from './TeleportCooldown'
 export { PowerUps } from './PowerUps'
+export { SportsBalls } from './SportsBalls'
+export { ShotgunModel } from './ShotgunModel'
 export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSnapshot, PowerUpSlotSnapshot } from './PowerUps'
 
 export function createGameplaySystem(bus: IEventBus): ModeManager {

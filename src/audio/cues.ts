@@ -40,9 +40,22 @@ const fallback = {
   'settlement-victory': 'round-end',
   'mode-start': 'round-start',
   'pickup-chime': 'ui',
+  'ball-kick': 'land',
+  'ball-bounce': 'footstep',
+  'goal-celebration': 'round-end',
+  'basket-swish': 'tag',
 } as const satisfies Record<string, SoundId>
 
 export type SoundCue = keyof typeof fallback
+
+/** Optional local cues. Hosts that only implement the shared sound interface
+ * can still give players feedback through the standard fallback sounds. */
+export interface SportsSound {
+  playBallKick(at?: Vec3): void
+  playBallBounce(intensity: number, at?: Vec3): void
+  playGoalCelebration(at?: Vec3): void
+  playBasketSwish(at?: Vec3): void
+}
 
 export function playCue(
   sound: ISoundEngine & { playCue?(cue: SoundCue, at?: Vec3): void },

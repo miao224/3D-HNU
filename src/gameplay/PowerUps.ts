@@ -7,7 +7,7 @@ import type { HideSeekArenaSpec, Vec3 } from '../types/world'
 import { canMarkSurfaceAt } from './BlastRules'
 import { isInsideArena } from './ArenaBoundary'
 import type { TeleportCooldown } from './TeleportCooldown'
-import { PickupDisplay } from './PickupDisplay'
+import { PickupDisplay, PICKUP_LABELS } from './PickupDisplay'
 import { layoutRandom } from './PropLayout'
 
 export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSlotSnapshot, PowerUpSnapshot }
@@ -16,11 +16,8 @@ type Buff = { kind: PowerUpKind; expiresAt: number; value?: number; label: strin
 type Slot = PowerUpSlotSnapshot & { respawnAt: number; collectedAt: number }
 const recharge = (id: string) => 35 + ((id.length * 13) % 11)
 
-const labels: Record<PowerUpKind, string> = {
-  'speed-boost': '疾风汽水', 'jump-boost': '弹簧跑鞋', medkit: '校园急救包', shield: '护盾汽水',
-  'teleport-charge': '传送充能器', 'decoy-smoke': '彩烟掩护弹',
-  'utility-charge': '战术充能', 'pulse-chime': '风铃轻响',
-}
+// Buff chips supply their own icons. Keep exactly the same Chinese names.
+const labels = Object.fromEntries(Object.entries(PICKUP_LABELS).map(([kind, text]) => [kind, text.slice(text.indexOf(' ') + 1)]))
 const demolitionPool: PowerUpKind[] = ['speed-boost', 'jump-boost', 'medkit', 'shield', 'teleport-charge']
 const hideSeekPool: PowerUpKind[] = ['speed-boost', 'jump-boost', 'decoy-smoke', 'utility-charge', 'pulse-chime']
 // Surveyed gem centres, 89 cm above verified capsule landings. Deal a

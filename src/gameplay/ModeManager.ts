@@ -18,6 +18,7 @@ import { cameraRay, eyeRay } from './Scanner'
 import { TeleportCooldown, teleportPolicyFor, type TeleportPolicy } from './TeleportCooldown'
 import { PowerUps, type ActiveBuff, type MovementModifiers, type PowerUpSnapshot } from './PowerUps'
 import { nextLayoutSeed } from './PropLayout'
+import { SportsBalls } from './SportsBalls'
 
 function copyDamage(damage: Record<string, BuildingDamageState>) {
   return Object.fromEntries(Object.entries(damage).map(([id, state]) => [id, { ...state }]))
@@ -52,6 +53,10 @@ export class ModeManager implements IGameplaySystem {
   private powerups?: PowerUps
   private pickupRound?: number
   private pickupArena?: string
+  private sports?: SportsBalls
+  private sportsIntent = false
+  private controlsEnabled = true
+  private typing = false
 
   constructor(private readonly bus: IEventBus) {}
 
@@ -71,12 +76,16 @@ export class ModeManager implements IGameplaySystem {
       this.bus.on('physics:player', state => this.footsteps?.physics(state)),
       this.bus.on('physics:teleported', ([x, , z]) => {
         this.footsteps?.reset()
+        this.sports?.leaveCourt()
         if (Math.hypot(x, z) <= 55) {
           this.bgmZone = 'quiet-dongfanghong'
           context.sound.setBgmZone?.(this.bgmZone)
         }
       }),
-      this.bus.on('world:chunks-complete', () => this.hunt?.refreshLayout()),
+      this.bus.on('world:chunks-complete', () => {
+        this.hunt?.refreshLayout()
+        this.sports?.refreshFixtures()
+      }),
       this.bus.on('gameplay:pvp-start', config => {
         if (this.demolition && context.network.getSession().isHost) this.bus.emit('room:action', { type: 'brawl-start', ...config })
       }),
@@ -92,6 +101,10 @@ export class ModeManager implements IGameplaySystem {
         this.bus.emit('room:action', { type: 'pvp-revive', targetPeerId, progress })
       }),
       this.bus.on('controls:primary', () => this.primary()),
+      this.bus.on('sports:interact', () => {
+        this.sportsIntent = true
+        this.sports?.interact()
+      }),
       this.bus.on('controls:secondary', () => {
         if (this.demolition?.pvp.lifeState === 'downed') this.bus.emit('room:action', { type: 'pvp-sos' })
         else if (this.demolition) this.bus.emit('room:action', { type: 'detonate' })
@@ -101,7 +114,15 @@ export class ModeManager implements IGameplaySystem {
         if (this.demolition?.pvp.active) this.demolition.pvp.interact(true)
         else this.hunt?.interact()
       }),
-      this.bus.on('controls:enabled', enabled => { if (!enabled) this.release() }),
+      this.bus.on('controls:enabled', enabled => {
+        this.controlsEnabled = enabled
+        if (!enabled) this.release()
+        this.sports?.setInputEnabled(enabled && !this.typing)
+      }),
+      this.bus.on('chat:typing', typing => {
+        this.typing = typing
+        this.sports?.setInputEnabled(this.controlsEnabled && !typing)
+      }),
       this.bus.on('avatar:morph', id => this.hunt?.localMorphed(id)),
       this.bus.on('avatar:profile', profile => this.setNickname(profile.nickname)),
       this.bus.on('room:action', action => this.previewGuestAction(action)),
@@ -151,6 +172,8 @@ export class ModeManager implements IGameplaySystem {
     } else {
       this.teleport.setCooldown(0)
       this.roam = new FreeRoam(this.context, this.bus, this.visited)
+      this.sports = new SportsBalls(this.context, this.bus)
+      this.sports.setInputEnabled(this.controlsEnabled && !this.typing)
     }
     if (this.mode !== 'free-roam') {
       this.powerups = new PowerUps(this.context, this.mode, this.hunt?.activeArena)
@@ -179,6 +202,9 @@ export class ModeManager implements IGameplaySystem {
     this.demolition?.dispose()
     this.hunt?.dispose()
     this.roam?.dispose()
+    this.sports?.dispose()
+    this.sports = undefined
+    this.sportsIntent = false
     this.demolition = undefined
     this.hunt = undefined
     this.roam = undefined
@@ -193,6 +219,10 @@ export class ModeManager implements IGameplaySystem {
   }
 
   private primary(): void {
+    if (this.mode === 'free-roam') {
+      this.sports?.interact()
+      return
+    }
     if (this.hunt) this.hunt.primary()
     else if (this.context && this.demolition && this.pose) {
       if (this.demolition.pvp.lifeState === 'downed') {
@@ -414,6 +444,11 @@ export class ModeManager implements IGameplaySystem {
     this.roam?.update(dt, localPose.position)
     this.demolition?.update(dt, localPose, this.weapon)
     this.hunt?.update(dt, localPose, input)
+    this.sports?.update(dt, localPose)
+    // Before the dedicated F event, the input manager only queued SOS.
+    // Never route both forms of a single key press, or shoot on pickup.
+    if (input?.sosPressed && !this.sportsIntent) this.sports?.interact()
+    this.sportsIntent = false
     this.footsteps?.update(localPose, input?.sprint)
     const zone = musicZone(this.context, localPose.position, localPose.lifeState ?? 'alive',
       !!this.demolition?.pvp.active || !!this.hunt?.endgame)

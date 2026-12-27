@@ -20,6 +20,7 @@ import { cameraRay, eyeRay, scan } from './Scanner'
 import { SHOTGUN_COOLDOWN_SEC } from './Shotgun'
 import type { Aim } from './Scanner'
 import { botId, SoloPropBots } from './SoloPropBots'
+import { ShotgunModel } from './ShotgunModel'
 
 export const HIDE_SEEK_PRESETS = {
   quick: { hidingDurationSec: 60, seekingDurationSec: 720 },
@@ -131,6 +132,7 @@ export class HideAndSeekMode {
   private arenaExplicitlyChosen = false
   private endgameAnnounced = false
   private lastEndgamePulseBucket = -1
+  private readonly shotgunModel: ShotgunModel
 
   constructor(
     private readonly ctx: GameplayContext,
@@ -144,13 +146,14 @@ export class HideAndSeekMode {
     this.boundary = new ArenaBoundary(ctx, bus)
     this.blindfold = new Blindfold(ctx, bus)
     this.vfx = new Effects(ctx.scene, 'prop-hunt-effects')
+    this.shotgunModel = new ShotgunModel(ctx)
     this.life = new PlayerLife(ctx, bus)
     const items = ctx.world.getPropCatalog()
     this.catalog = items.length ? [...items, ...defaultProps.filter(item => !items.some(
       other => item.id === other.id || item.fallbackShape === other.fallbackShape,
     ))] : defaultProps
     ctx.avatar.setPropCatalog?.(this.catalog)
-    this.props = new RoundProps(ctx.scene, ctx.world.isInteriorActive?.bind(ctx.world))
+    this.props = new RoundProps(ctx.scene, ctx.world.isInteriorActive?.bind(ctx.world), ctx.physics)
     if (ctx.network.getSession().isHost) this.setLayout(nextLayoutSeed())
   }
 
@@ -167,8 +170,10 @@ export class HideAndSeekMode {
 
   private setLayout(seed: number, force = false): void {
     this.state.layoutSeed = seed
+    if (this.state.phase === 'round-end') return
     const arena = this.activeArena
     if (!force && this.layout?.seed === seed && this.layout.arena?.id === arena.id) return
+    this.props.clear()
     this.layout = new PropLayout(
       this.ctx.physics,
       this.ctx.world.getLandmarks().filter(place => arena.landmarkIds.includes(place.id)),
@@ -360,6 +365,7 @@ export class HideAndSeekMode {
       this.bots = new SoloPropBots(this.ctx, this.vfx, this.layout, count, spawnPose)
       if (this.bots.count < count) {
         this.clearRound()
+        this.props.clear()
         this.state = {
           ...lobby(this.state.scores, arena.id),
           layoutSeed: this.layout.seed,
@@ -548,8 +554,9 @@ export class HideAndSeekMode {
     for (const id of this.roster) {
       if (this.getRole(id) === 'hider') candidates.set(id, this.pose(id))
     }
-    const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog, this.layout?.decorations)
     const pump = this.pumpRate(actorId)
+    const muzzle = this.shotgunModel.fire(actorId === this.localId, actorId, pump)
+    const targetId = scan(this.ctx, this.vfx, aim, this.bots, candidates, this.catalog, this.layout?.decorations, muzzle)
     if (!targetId || (requested !== undefined && requested !== targetId)) {
       this.scanAt.set(actorId, this.time + 1.2 * pump)
       playCue(this.ctx.sound, 'tag-miss', aim.origin)
@@ -612,6 +619,8 @@ export class HideAndSeekMode {
   }
 
   private announceWinner(): void {
+    this.shotgunModel.hide()
+    this.props.clear()
     this.stopClock()
     this.boundary.hide()
     this.blindfold.hide()
@@ -629,9 +638,10 @@ export class HideAndSeekMode {
     const wasPlaying = this.playing
     const arenaId = isValidArenaId(next.arenaId) ? next.arenaId : (old.arenaId ?? DEFAULT_ARENA_ID)
     this.state = copyState({ ...next, arenaId })
+    if (next.phase !== 'seeking' || this.getRole(this.localId) !== 'seeker') this.shotgunModel.hide()
     const arenaChanged = arenaId !== old.arenaId
     if (arenaChanged) this.arenaExplicitlyChosen = true
-    if (next.layoutSeed !== undefined) this.setLayout(next.layoutSeed, arenaChanged)
+    if (next.layoutSeed !== undefined) this.setLayout(next.layoutSeed, arenaChanged || (this.playing && !wasPlaying))
     if (next.phase === 'lobby') {
       if (old.phase !== 'lobby') this.clearRound()
       return
@@ -767,8 +777,10 @@ export class HideAndSeekMode {
     this.time += elapsed
     this.localPose = pose
     this.life.pose(pose)
-    this.vfx.update(dt)
-    if (!this.playing) return
+    if (!this.playing) {
+      this.vfx.update(dt)
+      return
+    }
 
     this.boundary.update(dt, pose, this.life.state)
     this.applyNimblePacing(dt, pose, input)
@@ -784,7 +796,8 @@ export class HideAndSeekMode {
       pose.yaw = this.lockedYaw
       this.ctx.avatar.updateLocal(pose, 0)
     }
-    for (const player of this.ctx.network.getRemotePlayers()) {
+    const players = this.ctx.network.getRemotePlayers()
+    for (const player of players) {
       if (this.getRole(player.peerId) !== 'hider') continue
       const prop = player.pose.morphedPropId
       if ((this.remoteMorph.get(player.peerId) ?? null) !== prop) {
@@ -795,6 +808,9 @@ export class HideAndSeekMode {
 
     if (this.state.phase === 'seeking') this.bots?.update(dt)
     this.advanceClock(elapsed)
+    this.shotgunModel.update(dt, pose, 'hide-and-seek', this.state.phase, this.getRole(this.localId),
+      this.state.seekerIds, players)
+    this.vfx.update(dt)
     if (this.state.phase === 'seeking') this.tickEndgamePulse()
   }
 
@@ -860,6 +876,8 @@ export class HideAndSeekMode {
   }
 
   private clearRound(): void {
+    this.shotgunModel.hide()
+    if (!this.playing) this.props.clear()
     this.boundary.hide()
     this.endgameAnnounced = false
     this.lastEndgamePulseBucket = -1
@@ -891,6 +909,7 @@ export class HideAndSeekMode {
     this.props.dispose()
     this.layout = undefined
     this.vfx.dispose()
+    this.shotgunModel.dispose()
     this.blindfold.dispose()
   }
 }
