@@ -115,12 +115,49 @@ describe('Engine WebGL context recovery & stability', () => {
     bus.on('engine:resize', ({ pixelRatio }) => dprs.push(pixelRatio))
     const engine = new Engine(canvas as unknown as HTMLCanvasElement, bus, 'high')
     await engine.prewarmScene()
-    expect(rendererState.compileAsync).toHaveBeenCalledOnce()
+    expect(rendererState.compileAsync).toHaveBeenCalledTimes(2)
+    expect(rendererState.compileAsync.mock.calls[0]).toEqual([engine.scene, engine.camera, engine.scene])
+    const [effects, camera, target] = rendererState.compileAsync.mock.calls[1]
+    expect(effects.name).toBe('__v5-prewarm-effects')
+    expect(effects.parent).toBeNull()
+    expect(camera).toBe(engine.camera)
+    expect(target).toBe(engine.scene)
     expect(rendererState.compile).not.toHaveBeenCalled()
     engine.start(() => {})
     for (const t of [0, 16, 32, 48, 168, 184, 200]) rendererState.loop!(t)
     expect(engine.getFrameTelemetry()).toMatchObject({ samples: 6, p50: 16, p95: 120, p99: 120, max: 120, burstCount: 1 })
     expect(dprs.at(-1)).toBe(1.75)
+    engine.dispose()
+  })
+
+  it('stops prewarming between batches if WebGL is lost', async () => {
+    const { Engine } = await import('./Engine')
+    const { canvas } = setupBrowser()
+    const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), 'medium')
+    const warming = engine.prewarmScene()
+    canvas.dispatch('webglcontextlost', { preventDefault() {} })
+    await warming
+    expect(rendererState.compileAsync).toHaveBeenCalledOnce()
+    expect(rendererState.compile).not.toHaveBeenCalled()
+    engine.dispose()
+  })
+
+  it('caps total pixels on large canvases and preserves aspect and normal DPR on resize', async () => {
+    const { Engine } = await import('./Engine')
+    const { canvas, win } = setupBrowser(3)
+    canvas.clientWidth = 3840
+    canvas.clientHeight = 2160
+    const engine = new Engine(canvas as unknown as HTMLCanvasElement, new EventBus(), 'high')
+    for (const tier of ['low', 'medium', 'high'] as const) {
+      engine.setQuality(tier)
+      const [width, height, dpr] = rendererState.setDrawingBufferSize.mock.calls.at(-1)!
+      expect(width * height * dpr ** 2).toBeCloseTo(QUALITY_CONFIG[tier].maxPixels)
+      expect(engine.camera.aspect).toBeCloseTo(16 / 9)
+    }
+    canvas.clientWidth = 800
+    canvas.clientHeight = 450
+    win.dispatch('resize')
+    expect(rendererState.setDrawingBufferSize).toHaveBeenLastCalledWith(800, 450, 1.75)
     engine.dispose()
   })
 
@@ -170,6 +207,9 @@ describe('Engine WebGL context recovery & stability', () => {
     rendererState.loop!(1016)
     expect(update).toHaveBeenCalledTimes(2)
     expect(rendererState.render).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenNthCalledWith(1, 0)
+    rendererState.loop!(5016)
+    expect(update).toHaveBeenLastCalledWith(.05)
     engine.dispose()
   })
 
@@ -223,6 +263,9 @@ describe('Engine WebGL context recovery & stability', () => {
       t += 100
       rendererState.loop!(t)
     }
+    expect(dprs.at(-1)).toBe(1.5)
+    canvas.dispatch('webglcontextlost', { preventDefault() {} })
+    canvas.dispatch('webglcontextrestored')
     expect(dprs.at(-1)).toBe(1.5)
 
     // More sustained pressure bottoms out at 1, then fast frames restore detail.

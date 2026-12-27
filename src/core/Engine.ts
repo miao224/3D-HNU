@@ -97,10 +97,8 @@ export class Engine {
       compileAsync?: (scene: Scene, camera: PerspectiveCamera) => Promise<void>
     }
     // ExplosionVfx creates these bounded primitive/material variants lazily on
-    // the first blast. Keep one temporary representative in the real scene so
-    // compileAsync also warms the three shader programs that otherwise caused
-    // a first-blast GPU hitch. The group is removed and every temporary GPU
-    // resource is disposed immediately after compilation.
+    // the first blast. Compile them separately against the same lights and
+    // fog after the main scene is ready, without attaching them to the scene.
     const warm = new Group()
     warm.name = '__v5-prewarm-effects'
     warm.frustumCulled = false
@@ -122,18 +120,20 @@ export class Engine {
     smoke.setColorAt(0, new Color(0xd7baaa)); smoke.setColorAt(1, new Color(0x84788a))
     debris.setColorAt(0, new Color(0xb48c69)); debris.setColorAt(1, new Color(0x5f5660))
     warm.add(basic, rubble, sparks, smoke, debris)
-    scene.add(warm)
     try {
-      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera)
-      else renderer.compile(scene, camera)
-    } catch (error) {
-      // A driver can reject async compile while still supporting synchronous
-      // program creation. Retry the safe path and keep the app usable if both
-      // methods are unavailable on a test or legacy renderer.
-      try { renderer.compile(scene, camera) } catch { /* graceful fallback */ }
-      if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+      for (const batch of [scene, warm]) {
+        if (this.disposed || this.contextLost) break
+        try {
+          if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(batch, camera, scene)
+          else renderer.compile(batch, camera, scene)
+        } catch (error) {
+          if (this.disposed || this.contextLost) break
+          try { renderer.compile(batch, camera, scene) } catch { /* allow lazy compilation */ }
+          if (error instanceof Error && !this.lastFrameError) this.lastFrameError = error.message
+        }
+      }
     } finally {
-      warm.removeFromParent()
+      for (const mesh of [sparks, smoke, debris]) mesh.dispose()
       for (const geometry of geometries) geometry.dispose()
       for (const material of materials) material.dispose()
     }
@@ -148,19 +148,25 @@ export class Engine {
   setQuality(tier: QualityTier): void {
     this.tier = tier
     this.adaptiveMaxPixelRatio = undefined
+    this.applyQuality()
+  }
+
+  private applyQuality(): void {
     this.pressureMs = this.recoveryMs = 0
-    const config = QUALITY_CONFIG[tier]
+    const config = QUALITY_CONFIG[this.tier]
     this.renderer.shadowMap.enabled = config.shadows
     this.renderer.shadowMap.needsUpdate = config.shadows
     this.resize()
-    this.bus.emit('engine:quality', tier)
+    this.bus.emit('engine:quality', this.tier)
   }
 
   private effectivePixelRatio(): number {
     const cap = this.adaptiveMaxPixelRatio !== undefined
       ? Math.min(QUALITY_CONFIG[this.tier].maxPixelRatio, this.adaptiveMaxPixelRatio)
       : QUALITY_CONFIG[this.tier].maxPixelRatio
-    return Math.min(window.devicePixelRatio || 1, cap)
+    // DPR alone does not bound the color, depth and MSAA buffers on large displays.
+    const area = Math.max(1, this.canvas.clientWidth) * Math.max(1, this.canvas.clientHeight)
+    return Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(QUALITY_CONFIG[this.tier].maxPixels / area))
   }
 
   private readonly resize = (): void => {
@@ -195,7 +201,7 @@ export class Engine {
     if (this.disposed) return
     this.contextLost = false
     this.applyRendererConfig()
-    this.setQuality(this.tier)
+    this.applyQuality()
     this.resetClock()
     if (this.running && this.update) {
       this.renderer.setAnimationLoop(this.frame)

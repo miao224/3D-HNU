@@ -140,6 +140,9 @@ describe('daylight, instanced trees, and wayfinding', () => {
     for (const [i, x] of [0, 20, 980].entries()) trees.setMatrixAt(i, matrix.makeTranslation(x, 0, 0))
     root.add(trees)
     presentation.add(root)
+    expect(trees.parent).toBeNull()
+    expect(trees.instanceMatrix.array.byteLength).toBe(0)
+    expect(trees.instanceColor).toBeNull()
     presentation.setQuality('low')
     presentation.update(0, 0, 340)
     const bins = root.children as InstancedMesh[]
@@ -169,6 +172,40 @@ describe('daylight, instanced trees, and wayfinding', () => {
     disposeTree(root)
   })
 
+  it('retains structural profiles and restores nearby fittings without repacking', () => {
+    const presentation = new CampusPresentation()
+    const root = new Group()
+    const profiles = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 2)
+    profiles.name = 'B_Profiles_tube6'
+    profiles.instanceColor = new InstancedBufferAttribute(Uint8Array.of(1, 2, 3, 4, 5, 6), 3, true)
+    profiles.setMatrixAt(0, new Matrix4().makeTranslation(3, 0, 0))
+    profiles.setMatrixAt(1, new Matrix4().makeScale(1, 6, 1))
+    root.add(profiles)
+    presentation.add(root)
+    const batch = root.children[0] as InstancedMesh
+    presentation.follow([100, 0, 0])
+    presentation.setQuality('low')
+    presentation.update(0)
+    expect(batch.visible).toBe(true)
+    expect(batch.count).toBe(1)
+    expect(batch.instanceMatrix.array[5]).toBe(6)
+    expect([...batch.instanceColor!.array]).toEqual([4, 5, 6, 1, 2, 3])
+    expect(presentation.getStats()).toEqual({ meshes: 1, triangles: 24 })
+    presentation.setQuality('high')
+    presentation.update(0)
+    expect(batch.count).toBe(2)
+    expect(batch.instanceMatrix.version).toBe(0)
+    expect(batch.instanceColor!.version).toBe(0)
+    presentation.follow([125, 0, 0])
+    presentation.update(0)
+    expect(batch.count).toBe(2)
+    presentation.follow([140, 0, 0])
+    presentation.update(0)
+    expect(batch.count).toBe(1)
+    presentation.dispose()
+    disposeTree(root)
+  })
+
   it('renders instanced trees in 4 draw calls and toggles visibility cleanly', async () => {
     const scene = new Scene()
     const trees = new InstancedTrees()
@@ -181,10 +218,13 @@ describe('daylight, instanced trees, and wayfinding', () => {
     ], [
       { id: 't1', position: [10, 0, 10], height: 9, canopyRadius: 3.5, colorHex: '#3f8c49', trunkColorHex: '#5d4030', prototypeId: 'camphor', scale: 1, rotationY: 0 },
       { id: 't2', position: [20, 0, 20], height: 8, canopyRadius: 3.2, colorHex: '#57a85d', trunkColorHex: '#654d3b', prototypeId: 'willow', scale: 1.1, rotationY: 1 },
+      { id: 't3', position: [30, 0, 30], height: 8, canopyRadius: 3.2, colorHex: '#57a85d', trunkColorHex: '#654d3b', prototypeId: 'willow', scale: 1.1, rotationY: 1 },
     ], new AbortController().signal)
-    expect(trees.count).toBe(2)
+    expect(trees.count).toBe(3)
     expect(trees.getStats().meshes).toBe(2)
     const camphorMesh = scene.getObjectByName('F_Trees_camphor') as InstancedMesh
+    const trianglesPerCone = camphorMesh.geometry.index!.count / 3
+    expect(trees.getStats().triangles).toBe(3 * trianglesPerCone)
     const m = new Matrix4()
     trees.setTreeVisible('t1', false)
     camphorMesh.getMatrixAt(0, m)
