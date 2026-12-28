@@ -230,6 +230,8 @@ export function createVinegarFish(parent?: Object3D): MemeVisual {
   }
 }
 
+export function dizzyStars(parent: Object3D) { return lease(stars,parent) }
+
 function stars() {
   const root = new Group(), model = new Model()
   const star = new Shape()

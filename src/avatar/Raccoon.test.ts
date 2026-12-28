@@ -1,4 +1,4 @@
-import { Box3, Mesh, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { Box3, Color, Group, Mesh, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { BIKE_CENTERLINE, createCampusBikeRack } from '../gameplay/BikeRaceCourse'
@@ -17,7 +17,14 @@ it('batches the rig, seats and resets the limbs and frees the face and accessori
   expect(raccoonFitsEquipment(rig.root)).toBe(true)
   const meshes: Mesh[] = []
   root.traverse(node => { if (node instanceof Mesh) meshes.push(node) })
-  expect(meshes.length).toBeLessThanOrEqual(9)
+  expect(meshes.length).toBeLessThanOrEqual(10)
+  const fur = (root.getObjectByName('body') as Mesh).geometry.getAttribute('color')
+  const colors = new Set<number>()
+  const tint = new Color()
+  for (let i=0;i<fur.count;i++) colors.add(tint.fromBufferAttribute(fur,i).getHex())
+  expect(colors.has(0xc88643)).toBe(false)
+  expect(colors.has(0xede6dc)).toBe(true)
+  expect(colors.has(0x31566b)).toBe(true)
   const freed = meshes.map(m => vi.spyOn(m.geometry,'dispose'))
   const stand = pose([146,-3.5,-50])
   avatars.updateLocal(stand,.1)
@@ -35,12 +42,12 @@ it('batches the rig, seats and resets the limbs and frees the face and accessori
   expect(rig.torso.getObjectByName('backSocket').position.z).toBeGreaterThan(.4)
   const rack = createCampusBikeRack()
   avatars.setBike?.('local',rack.slots[0].bike)
-  avatars.updateLocal({...stand,ridingBike:true,speed:5},.12)
+  for (let i=0;i<12;i++) avatars.updateLocal({...stand,ridingBike:true,speed:5},1/60)
   expect(rig.hips.position.y).toBeCloseTo(1.26)
   expect(rig.leftLeg.rotation.x).not.toBe(rig.rightLeg.rotation.x)
   expect(root.getObjectByName('face')!.visible).toBe(true)
-  avatars.updateLocal(stand,.1)
-  expect(rig.torso.rotation.x).toBe(0)
+  for (let i=0;i<60;i++) avatars.updateLocal(stand,1/60)
+  expect(rig.torso.rotation.x).toBeCloseTo(0,4)
   expect(rig.leftLeg.position.y).toBe(-.25)
   expect(rig.rightArm.scale.y).toBe(1)
   avatars.dispose()
@@ -63,11 +70,51 @@ it('keeps a grounded mascot clear of facilities and plays all three responses wi
   expect(m.interact('raccoon',true,sound)).toBe('「灭建国来了？！杂口！！！」')
   expect(sound.playZakouShout).toHaveBeenCalledTimes(3)
   const body = m.root.getObjectByName('zakou-raccoon')!
-  m.update(.17,m.position)
+  for (let i=0;i<10;i++) m.update(1/60,m.position)
   expect(body.position.y).toBeGreaterThan(.21)
-  m.update(.3,m.position)
+  for (let i=0;i<16;i++) m.update(1/60,m.position)
   expect(body.position.y).toBeCloseTo(.032)
   m.dispose()
   expect(m.root.children).toHaveLength(0)
   rack.dispose()
+})
+
+it('integrates long-session gait and blends flight, waves, riding, gear and NPC turns without snapping', async () => {
+  const avatars = createAvatarSystem(new EventBus()), scene = new Scene()
+  const mascot = new RaccoonMascot()
+  await avatars.init(scene,new PerspectiveCamera())
+  await avatars.setLocalPreset('raccoon')
+  const root = scene.getObjectByName('zakou-raccoon')!
+  root.userData.animationTime = 5000
+  const npc = mascot.root.getObjectByName('zakou-raccoon')!
+  const joints = [root,npc].flatMap(r=>[...Object.values(r.userData.parts) as Group[],r.userData.tail as Group])
+  joints.push(mascot.root)
+  const prev = joints.map(j=>({q:j.quaternion.clone(),p:j.position.clone()}))
+  const visitor = mascot.position.clone()
+  let angle = 0, movement = 0
+  for (let i=0;i<1200;i++) {
+    const ridingBike = i>=600 && i<940
+    const speed = ridingBike ? 29 : i<120 ? 0 : i<240 ? 4 : 9.6+Math.sin(i*.4)*1.3
+    const flying = i>410 && i<540
+    avatars.updateLocal({...pose(),speed,ridingBike,grounded:i<330 || i>540,
+      jetpackEquipped:flying,jetpackThrusting:flying,emote:i>375 && i<530 ? 'zakou' : 'none',
+      hasBackwardsGun:i>675 && i<990,hasMiejianguoHood:i>730 && i<890},1/60)
+    visitor.x = mascot.position.x+3*Math.sin(i*.025)
+    visitor.z = mascot.position.z+3*Math.cos(i*.025)
+    if (i%300 === 60) mascot.interact('raccoon',false)
+    mascot.update(1/60,visitor)
+    joints.forEach((j,k)=>{
+      const {q,p} = prev[k]
+      if (i) {
+        angle = Math.max(angle,j.quaternion.angleTo(q))
+        movement = Math.max(movement,j.position.distanceTo(p))
+      }
+      q.copy(j.quaternion)
+      p.copy(j.position)
+    })
+  }
+  expect(angle).toBeLessThan(.14)
+  expect(movement).toBeLessThan(.065)
+  avatars.dispose()
+  mascot.dispose()
 })

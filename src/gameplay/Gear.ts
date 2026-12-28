@@ -46,7 +46,7 @@ export class Gear {
   private lastShot?: string
   private sync = 0
 
-  constructor(private readonly ctx: GameplayContext, private readonly bus: IEventBus, readonly mode: Exclude<GameModeId, 'worst-class'>) {
+  constructor(private readonly ctx: GameplayContext, private readonly bus: IEventBus, readonly mode: GameModeId) {
     this.display = new GearDisplay(ctx.scene)
     this.tuning = PACK[mode]
   }
@@ -198,7 +198,7 @@ export class Gear {
     pose.jetpackThrusting = pose.jetpackEquipped && !blocked && this.firing
     this.ctx.sound.jetSound?.(pose.jetpackThrusting && audible(pose.position))
     const web = this.available(local) ? p?.cooldown ? p.cooldown.toFixed(1)+'s' : this.mode==='free-roam' ? '∞' : '×'+p.ammo : ''
-    this.bus.emit('gear:hud',{fuel:this.wearing?this.fuel:-1,time:p?.pack??0,web,root:p?.root??0,immune:p?.immune??0,blocked})
+    if (this.mode !== 'bike-race') this.bus.emit('gear:hud',{fuel:this.wearing?this.fuel:-1,time:p?.pack??0,web,root:p?.root??0,immune:p?.immune??0,blocked})
     if (this.sync>1 && (state.pad || Object.values(state.players).some(s=>s.immune || s.pack>0))) changed=true
     if (changed) this.sync=0
     return host && changed

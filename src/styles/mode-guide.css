@@ -22,6 +22,6 @@
   .hud .mode-guide-wrap { transform: none; right: var(--right); }
   .guide-pill { padding: 0 6px; font-size: 12px; }
   .hud .mode-guide.visible { margin: 0; max-height: calc(100dvh - 160px); overflow: auto; }
-  .hud:has(.mode-guide.visible) > :is(.mode-panel,.wc-game,.mobile-touch-hud,.w8-hud,.chat-panel,.sports-hud) { visibility: hidden; }
-  .hud:is([data-mode="worst-class"],[data-mode="bike-race"]) .mode-guide-wrap:not(:has(.visible)) { top: auto; bottom: var(--bottom); }
+  .hud:has(.mode-guide.visible) > :is(.mode-panel,.mobile-touch-hud,.w8-hud,.chat-panel,.sports-hud) { visibility: hidden; }
+  .hud[data-mode="bike-race"] .mode-guide-wrap:not(:has(.visible)) { top: auto; bottom: var(--bottom); }
 }

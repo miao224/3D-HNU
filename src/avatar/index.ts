@@ -193,6 +193,10 @@ export class AvatarSystem implements IAvatarSystem {
     let gear = this.accessories.get(root)
     if (!gear) this.accessories.set(root,gear = new RiderGear())
     gear.update(root,pose,dt,this.bikes.get(id))
+    if (pose.bikeTumble || root.userData.tumbling) {
+      root.rotation.set(0,pose.yaw+(pose.bikeTumble?.spin ?? 0),pose.bikeTumble?.tilt ?? 0,'YXZ')
+      root.userData.tumbling = !!pose.bikeTumble
+    }
   }
 
   private clearVisuals(root: Group) {
@@ -307,13 +311,14 @@ export class AvatarSystem implements IAvatarSystem {
       const target = state.pose.position
       const alpha = 1 - Math.exp(-Math.max(0, Math.min(0.05, dt)) * 14)
       this.target.set(...target)
-      if (state.pose.ridingBike) current.root.position.copy(this.target)
+      const raceBike = state.pose.ridingBike && this.bikes.has(state.peerId)
+      if (raceBike) current.root.position.copy(this.target)
       else if (current.root.position.distanceToSquared(this.target) > 9 ** 2) {
         resetSkirtPose(current.root)
         current.root.position.copy(this.target)
       } else current.root.position.lerp(this.target, alpha)
       const delta = state.pose.yaw - current.root.rotation.y
-      current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * (state.pose.ridingBike ? 1 : alpha)
+      current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * (raceBike ? 1 : alpha)
       current.state = state
       this.applyLife(current.root, state.pose.lifeState ?? 'alive', state.pose.morphedPropId)
       this.updateVisuals(current.root, state.pose, dt)

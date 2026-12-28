@@ -1,8 +1,14 @@
+import { tumble } from './BikeEffects'
+import { validRace } from '../network/Protocol'
 import { Group, InstancedMesh, Mesh } from 'three'
+import {
+  aimItem, bikeStatus, giveRoadItem, jumpHeight, ramContact, ROAD_ITEMS, strike, tickDown, tickStatus,
+  type Attack, type BikeEvent, type BikeStatus,
+} from './BikeCombat'
 import type { IPhysicsWorld } from '../types/physics'
 import type { Vec3 } from '../types/world'
 import {
-  BIKE_BOOST_PADS, BIKE_CHECKPOINTS, BIKE_COURSE_LENGTH, BikeRaceCourse,
+  BIKE_ITEMS, BIKE_RAMPS, BIKE_BOOST_PADS, BIKE_CHECKPOINTS, BIKE_COURSE_LENGTH, BikeRaceCourse,
   bikeCoursePoint, GATE_HALF_WIDTH, type BikeGroundHeight, type CoursePoint,
 } from './BikeRaceCourse'
 import { BIKE_COLORWAYS, SharedBikeMesh, type BikeColor } from './SharedBikeMesh'
@@ -10,6 +16,7 @@ import { BIKE_COLORWAYS, SharedBikeMesh, type BikeColor } from './SharedBikeMesh
 export type BikeRacePhase = 'idle' | 'countdown' | 'racing' | 'finished'
 export interface BikeEntrant { id: string; name: string; bikeColor: BikeColor }
 export interface BikeRacerSnapshot extends BikeEntrant {
+  status: BikeStatus
   distance?: number
   boostSec?: number
   ai: boolean
@@ -31,6 +38,8 @@ export interface BikeRaceSnapshot {
   phase: BikeRacePhase
   countdownSec: number
   elapsedSec: number
+  respawns: number[]
+  events: BikeEvent[]
   racers: BikeRacerSnapshot[]
 }
 
@@ -58,7 +67,7 @@ export function initialBikeMotion(yaw = 0): BikeMotion {
 export const PEDAL_SPEED = 15.5
 export const NITRO_SPEED = 21.5
 const PAD_BOOST_SEC = 2.8
-export const BIKE_BEST_KEY = 'hnu.bike.south.v1.bestMs'
+export const BIKE_BEST_KEY = 'hnu.bike.south.v2.bestMs'
 export const BIKE_AI_NAMES = ['岳麓车神', '天马风火轮', '桃子湖漂移王', '麓山南路卷王', '复临舍赶课侠']
 const helmets = ['#ff644a', '#875fff', '#ffbf28', '#21ccb0', '#40abff']
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi))
@@ -83,7 +92,8 @@ export function stepBikeMotion(state: BikeMotion, input: BikeInput, dt: number, 
   const rate = state.speed*pedal < 0 ? 21 : boostSec > 0 ? 14 : pedal ? 9 : 4.6
   const speed = state.speed + clamp(target-state.speed, -rate*dt, rate*dt)
   const steerAngle = state.steerAngle + (steer*.52-state.steerAngle)*(1-Math.exp(-15*dt))
-  const turnRate = clamp(speed/3,-1,1) * (3.2-.033*Math.abs(speed))
+  // Retain a ~5 m minimum turn radius on nitro for the lake and north hairpins.
+  const turnRate = clamp(speed/3,-1,1) * Math.max(3.2-.033*Math.abs(speed),Math.abs(speed)/5)
   return {
     speed, yaw: state.yaw+turnRate*steerAngle/.52*dt, steerAngle, boostSec, cooldownSec,
     bellHeld: !!input.bell, bellRang: !!input.bell && !state.bellHeld,
@@ -119,6 +129,7 @@ export interface BikeRaceOptions {
    * without a dedicated controller). Never share a motor between racers. */
   motorFor?: (id: string) => BikeMotor | undefined
   ground?: BikeGroundHeight
+  random?: () => number
   onBell?: (id: string) => void
   storage?: Pick<Storage, 'getItem' | 'setItem'>
 }
@@ -165,27 +176,22 @@ function validEntrant(e: BikeEntrant) {
 }
 
 function validSnapshot(s: BikeRaceSnapshot) {
-  if (!s || !Number.isSafeInteger(s.round) || s.round < 1 || !Number.isSafeInteger(s.tick) || s.tick < 0
-    || !['countdown', 'racing', 'finished'].includes(s.phase)
-    || !Number.isFinite(s.countdownSec) || s.countdownSec < 0 || s.countdownSec > 3
-    || !Number.isFinite(s.elapsedSec) || s.elapsedSec < 0 || !Array.isArray(s.racers)
-    || !s.racers.length || s.racers.length > 32) return false
+  if (!validRace(s)) return false
   const ids = new Set<string>()
-  return s.racers.every((r, i) => {
-    if (!validEntrant(r) || ids.has(r.id)) return false
+  return s.racers.every(r => {
+    if (ids.has(r.id)) return false
     ids.add(r.id)
-    return r.rank === i+1 && r.lap === 1 && typeof r.ai === 'boolean' && typeof r.boosting === 'boolean'
-      && Array.isArray(r.position) && r.position.length === 3 && r.position.every(Number.isFinite)
-      && [r.yaw, r.speed, r.steerAngle, r.cooldownSec].every(Number.isFinite)
-      && Number.isInteger(r.checkpointIndex) && r.checkpointIndex >= 0
-      && (r.finishedMs === null ? r.checkpointIndex < BIKE_CHECKPOINTS.length :
-        r.checkpointIndex === BIKE_CHECKPOINTS.length && Number.isSafeInteger(r.finishedMs)
-          && r.finishedMs > 0 && r.finishedMs <= Math.round(s.elapsedSec*1000))
+    return r.finishedMs === null ? r.checkpointIndex < BIKE_CHECKPOINTS.length :
+      r.checkpointIndex === BIKE_CHECKPOINTS.length && r.finishedMs > 0 && r.finishedMs <= Math.round(s.elapsedSec*1000)
   })
 }
 
+function copyEvent(e: BikeEvent): BikeEvent {
+  return {...e,from:[...e.from],to:[...e.to]}
+}
+
 function copyRacer(r: BikeRacerSnapshot): BikeRacerSnapshot {
-  return { ...r, position: [...r.position] }
+  return { ...r, status:{...r.status}, position: [...r.position] }
 }
 
 export class BikeRaceMode {
@@ -202,6 +208,9 @@ export class BikeRaceMode {
   private disposed = false
   private best: number | null = null
   private clientAge = 0
+  private respawns = BIKE_ITEMS.map(() => 0)
+  private events: BikeEvent[] = []
+  private serial = 0
 
   constructor(private readonly options: BikeRaceOptions) {
     this.course = new BikeRaceCourse(options.ground)
@@ -219,6 +228,13 @@ export class BikeRaceMode {
       this.phase === 'racing' && this.elapsedSec < .85 ? 'GO!' : ''
   }
   getBike(id: string) { return this.riders.find(r => r.data.id === id)?.bike }
+  // Keep the displayed rider and bicycle together between host ticks.
+  displayTumble(id: string) {
+    const rider = this.riders.find(r=>r.data.id === id)
+    if (!rider) return
+    const {rotation} = rider.bike.root
+    return {spin:angleDiff(rotation.y,rider.data.yaw),tilt:rotation.z}
+  }
   get podium() { return this.snapshot().racers.filter(r => r.finishedMs !== null).slice(0,3) }
 
   private add(data: BikeRacerSnapshot, index: number, bot: number, motor?: BikeMotor) {
@@ -242,6 +258,8 @@ export class BikeRaceMode {
     this.clearRiders()
     this.roster = players.map(({ id, name, bikeColor }) => ({ id, name, bikeColor }))
     this.round++
+    this.respawns.fill(0)
+    this.events = []
     this.tick = 0
     this.elapsedSec = 0
     this.countdownSec = 3
@@ -253,7 +271,7 @@ export class BikeRaceMode {
       const bot = i < players.length ? -1 : i-players.length
       const motor = bot < 0 ? this.options.motorFor?.(e.id) : undefined
       const r = this.add({
-        ...e, ai: bot >= 0, checkpointIndex: 0, lap: 1, finishedMs: null, rank: i+1,
+        ...e, status:bikeStatus(), ai: bot >= 0, checkpointIndex: 0, lap: 1, finishedMs: null, rank: i+1,
         position: [0,0,0], yaw: 0, speed: 0, boosting: false, cooldownSec: 0, steerAngle: 0,
       }, i, bot, motor)
       const p = bikeCoursePoint(r.distance, r.lateral)
@@ -295,7 +313,7 @@ export class BikeRaceMode {
     for (const e of added) {
       const index = this.riders.length
       const p = bikeCoursePoint(-1-2.6*Math.floor(index/3),[0,-1.25,1.25][index%3])
-      const r = this.add({ ...e, ai:false, checkpointIndex:0, lap:1, finishedMs:null, rank:index+1,
+      const r = this.add({ ...e, status:bikeStatus(), ai:false, checkpointIndex:0, lap:1, finishedMs:null, rank:index+1,
         position:p.position, yaw:p.yaw, speed:0, boosting:false, cooldownSec:0, steerAngle:0 },
         index,-1,this.options.motorFor?.(e.id))
       r.motor?.teleportPlayer([...p.position])
@@ -344,34 +362,107 @@ export class BikeRaceMode {
   }
 
   private advance(dt: number, localInput?: BikeInput) {
+    this.events = this.events.filter(e => (e.age += dt) < .6)
+    for (let i=0;i<this.respawns.length;i++) this.respawns[i] = tickDown(this.respawns[i],dt)
     const leader = this.riders.find(r => !r.data.ai)?.distance ?? 0
     for (const r of this.riders) {
       if (r.data.finishedMs !== null) continue
       const input = r.data.id === this.options.localId && localInput ? localInput :
         this.elapsedSec-r.lastInputSec < .5 ? r.input : {}
       const from = r.data.position
-      if (r.data.ai) this.advanceBot(r, leader, dt)
+      const d = r.data, s = d.status
+      const boosted = s.nitro > 0
+      const recovered = tickStatus(s,dt)
+      if (boosted && !s.nitro) d.speed = r.motion.speed = Math.min(r.motion.speed,r.motion.boostSec ? NITRO_SPEED : PEDAL_SPEED)
+      if (recovered) d.speed = r.motion.speed = PEDAL_SPEED
+      if (s.crash) {
+        // A short, swept lateral kick keeps even a ram beside a wall safe.
+        const kick = s.side*4*Math.max(0,1-((s.fishHit ? 1.5 : 1)-s.crash)*2)
+        if (r.motor) d.position = sweepBikeMotion(r.motor,{...r.motion,yaw:d.yaw-Math.PI/2,speed:kick},dt).position
+        else {
+          r.lateral = clamp(r.lateral+kick*dt,-1.45,1.45)
+          d.position = bikeCoursePoint(r.distance,r.lateral).position
+        }
+        continue
+      }
+      if (d.ai) this.advanceBot(r, leader, dt)
       else this.advanceHuman(r, input, dt)
       this.checkPassage(r, from, dt)
+    }
+    for (const [i,a] of this.riders.entries()) {
+      if (a.data.finishedMs || a.data.status.crash || a.data.status.air) continue
+      for (let j=i+1;j<this.riders.length;j++) {
+        const b = this.riders[j].data
+        if (b.finishedMs || b.status.crash || b.status.air) continue
+        const contact = ramContact(a.data,b)
+        if (contact) {
+          const { actor,target,side } = contact
+          this.hit(actor,target,'ram',side)
+          if (a.data.status.crash) break
+        }
+      }
     }
     this.elapsedSec += dt
     this.riders.sort(order)
     this.riders.forEach((r,i) => { r.data.rank = i+1 })
-    if (this.riders.every(r => r.data.finishedMs !== null) || this.elapsedSec >= 180) {
+    if (this.riders.every(r => r.data.finishedMs !== null) || this.elapsedSec >= 240) {
       this.phase = 'finished'
       for (const r of this.riders) { r.data.speed = 0; r.data.boosting = false }
     }
   }
 
+  private event(actor: string, type: BikeEvent['type'], from: Vec3, to = from, target?: string, reward?: BikeEvent['reward']) {
+    this.events.push({actor,type,target,reward,from:[...from],to:[...to],age:0,serial:++this.serial})
+    if (this.events.length > 64) this.events.shift()
+  }
+
+  private hit(actor: BikeRacerSnapshot, target: BikeRacerSnapshot, type: Attack | 'ram', side: number) {
+    const result = strike(target.status,type,side)
+    if (result === 'ignored') return
+    if (result === 'block' || type === 'ram')
+      this.event(actor.id,result === 'block' ? 'block' : 'ram',actor.position,target.position,target.id)
+    if (target.status.crash) {
+      target.speed = 0
+      target.boosting = false
+      const m = this.riders.find(r=>r.data === target)!.motion
+      m.speed = m.boostSec = m.steerAngle = 0
+    }
+  }
+
+  useItem(id: string, kind: Attack) {
+    if (this.options.role === 'client' || this.phase !== 'racing') return false
+    const actor = this.riders.find(r=>r.data.id === id)?.data
+    if (!actor || actor.ai || actor.finishedMs || actor.status.crash || !actor.status[kind]) return false
+    const rivals = this.riders.map(r=>r.data).filter(d=>!d.finishedMs && !d.status.air && !d.status.crash)
+    const shot = aimItem(actor,rivals,kind)
+    if (!shot) return false
+    actor.status[kind]--
+    this.event(id,kind,shot.from,shot.to,shot.target?.id)
+    if (shot.target) this.hit(actor,shot.target,kind,1)
+    return true
+  }
+
+  private drive(r: Rider, input: BikeInput, dt: number) {
+    const s = r.data.status
+    const m = r.motion = stepBikeMotion(r.motion,input,dt)
+    if (s.air) {
+      m.speed = NITRO_SPEED
+      m.steerAngle = 0
+      m.yaw = bikeCoursePoint(r.distance).yaw
+    } else if (s.slow) m.speed = Math.min(m.speed,PEDAL_SPEED*.36)
+    else if (s.nitro) m.speed = Math.min(30,(m.boostSec ? NITRO_SPEED : PEDAL_SPEED)*1.35)
+    return m
+  }
+
   private advanceHuman(r: Rider, input: BikeInput, dt: number) {
-    const m = r.motion = stepBikeMotion(r.motion, input, dt)
+    const m = this.drive(r,input,dt)
     if (m.bellRang) this.options.onBell?.(r.data.id)
     if (r.motor) {
       const result = sweepBikeMotion(r.motor, m, dt)
       r.data.position = result.position
       // Rank by progress along the road, never straight-line distance through buildings.
       const estimate = bikeCoursePoint(r.distance)
-      r.distance += clamp(along(result.position, estimate), -NITRO_SPEED*dt, NITRO_SPEED*dt)
+      r.distance += clamp(along(result.position, estimate), -30*dt, 30*dt)
       r.lateral = across(result.position, estimate)
       if (Math.abs(m.speed) > 2 && Math.hypot(result.velocity[0], result.velocity[2]) < .3) m.speed = 0
     } else {
@@ -385,22 +476,26 @@ export class BikeRaceMode {
       r.data.position = p.position
       m.yaw = p.yaw + heading*Math.exp(-5*dt)
     }
-    Object.assign(r.data, { yaw: m.yaw, speed: m.speed, boosting: m.boostSec > 0,
+    Object.assign(r.data, { yaw: m.yaw, speed: m.speed, boosting: m.boostSec > 0 || r.data.status.nitro > 0 || r.data.status.air > 0,
       cooldownSec: m.cooldownSec, steerAngle: m.steerAngle })
   }
 
   private advanceBot(r: Rider, leader: number, dt: number) {
     const d = r.data
     // The same charge, pad and speed limits apply to humans and bots.
-    const m = r.motion = stepBikeMotion(r.motion, { forward: 1, sprint: true }, dt)
+    const m = this.drive(r,{forward:1,sprint:true},dt)
     const gain = clamp((leader-r.distance)*.014, -.65, .55)
     const corner = Math.abs(angleDiff(bikeCoursePoint(r.distance+9).yaw, d.yaw))
-    const desired = m.speed + Math.min(0, gain-.36-r.bot*.25) - Math.min(4,corner*3)
+    // Stagger cadence so a following rider can catch a coasting rival.
+    // Gentle overtakes still steer clear, sprinting riders contest the line.
+    const coast = 16*Math.max(0,Math.sin(r.distance*.031+r.bot*1.71)-.68)
+    const desired = m.speed + Math.min(0, gain-r.bot*.08) - Math.min(4,corner*3) - coast
     d.speed = Math.max(0, d.speed + clamp(desired-d.speed, -10*dt, 10*dt))
+    if (d.status.nitro || d.status.slow || d.status.air) d.speed = m.speed
     r.distance += d.speed*dt
-    let lane = 1.16*Math.sin(r.distance*.025 + r.bot*2.41)
+    let lane = .92*Math.sin(r.distance*.025 + r.bot*2.41)
     const aheadRider = this.riders.find(other => other !== r && other.distance > r.distance
-      && other.distance-r.distance < 5 && Math.abs(other.lateral-lane) < .84)
+      && d.speed-other.data.speed < 3 && other.distance-r.distance < 5 && Math.abs(other.lateral-lane) < .84)
     if (aheadRider) lane = aheadRider.lateral > 0 ? -1.18 : 1.18
     r.lateral += (lane-r.lateral)*(1-Math.exp(-1.25*dt))
     const p = bikeCoursePoint(r.distance, r.lateral)
@@ -410,13 +505,33 @@ export class BikeRaceMode {
     d.steerAngle = clamp(turn*1.8, -.5, .5)
     d.position = p.position
     d.cooldownSec = m.cooldownSec
-    d.boosting = m.boostSec > 0
+    d.boosting = m.boostSec > 0 || d.status.nitro > 0 || d.status.air > 0
   }
 
   private checkPassage(r: Rider, from: Vec3, dt: number) {
     const d = r.data, to = d.position
     // Streaming recovery/teleport must never award a skipped crossing.
-    if (Math.hypot(to[0]-from[0], to[2]-from[2]) > NITRO_SPEED*dt+.45) return
+    if (Math.hypot(to[0]-from[0], to[2]-from[2]) > 30*dt+.45) return
+    if (!d.status.air) {
+      for (const [i,pad] of BIKE_ITEMS.entries()) {
+        if (this.respawns[i] || crossing(from,to,pad,1.15) === undefined) continue
+        const item = ROAD_ITEMS[Math.floor((this.options.random ?? Math.random)()*ROAD_ITEMS.length)]
+        giveRoadItem(d.status,item)
+        if (item === 'nitro' && !d.status.slow) {
+          d.speed = r.motion.speed = (r.motion.boostSec ? NITRO_SPEED : PEDAL_SPEED)*1.35
+          d.boosting = true
+        }
+        this.respawns[i] = 12
+        this.event(d.id,'pickup',pad.position,pad.position,undefined,item)
+        break
+      }
+      for (const ramp of BIKE_RAMPS) {
+        if (crossing(from,to,ramp,2.1) === undefined || Math.cos(d.yaw-ramp.yaw)<.8) continue
+        d.status.air = 1
+        if (r.motor) r.distance = ramp.distance
+        this.event(d.id,'jump',ramp.position)
+      }
+    }
     for (const [i, pad] of BIKE_BOOST_PADS.entries()) {
       if (r.pads.has(i) || crossing(from, to, pad, 2.3) === undefined) continue
       r.pads.add(i)
@@ -446,6 +561,7 @@ export class BikeRaceMode {
 
   snapshot(): BikeRaceSnapshot {
     return { phase: this.phase, round: this.round, tick: this.tick, elapsedSec: this.elapsedSec,
+      respawns:[...this.respawns], events:this.events.map(copyEvent),
       countdownSec: this.countdownSec, racers: this.riders.map(r => this.options.role === 'client' ? copyRacer(r.data) :
         { ...copyRacer(r.data), distance:r.distance, boostSec:r.motion.boostSec }) }
   }
@@ -461,6 +577,9 @@ export class BikeRaceMode {
     this.round = s.round
     this.tick = s.tick
     this.phase = s.phase
+    this.respawns = [...s.respawns]
+    this.events = s.events.map(copyEvent)
+    this.serial = Math.max(this.serial,...this.events.map(e=>e.serial))
     this.elapsedSec = s.elapsedSec
     this.countdownSec = s.countdownSec
     this.root.visible = true
@@ -510,17 +629,21 @@ export class BikeRaceMode {
 
   private render(dt: number) {
     const local = this.riders.find(r => r.data.id === this.options.localId)
-    this.course.update(dt, local?.data.checkpointIndex ?? 0, local?.data.position)
+    this.course.update(dt,local?.data.checkpointIndex ?? 0,local?.data.position,this.respawns)
     for (const { data, bike, motor } of this.riders) {
       const [x,y,z] = data.position
       // Interpolate on replicas only. No extrapolation through walls or gates.
-      const ground = motor || !data.ai ? y : this.options.ground?.(x,z,y+.6) ?? y
+      const ground = (motor || !data.ai ? y : this.options.ground?.(x,z,y+.6) ?? y) + jumpHeight(data.status.air)
       const p = bike.root.position
       const blend = this.options.role === 'client' && this.phase === 'racing' && this.clientAge < .14 &&
         Math.hypot(p.x-x,p.y-ground,p.z-z) < 5 ? 1-Math.exp(-dt*24) : 1
       p.set(p.x+(x-p.x)*blend,p.y+(ground-p.y)*blend,p.z+(z-p.z)*blend)
-      bike.root.rotation.y = data.yaw
-      bike.updateMotion(dt, data.speed, data.steerAngle, data.boosting)
+      const s = data.status
+      const {spin,tilt} = tumble(s.crash,s.side,s.fishHit)
+      const turn = angleDiff(data.yaw+spin,bike.root.rotation.y)
+      bike.root.rotation.set(0,bike.root.rotation.y+turn*blend,
+        bike.root.rotation.z+(tilt-bike.root.rotation.z)*blend,'YXZ')
+      bike.updateMotion(dt, data.speed, data.steerAngle, data.boosting,s.nitro > 0)
     }
     this.renderBots()
   }

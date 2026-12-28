@@ -129,43 +129,6 @@ afterEach(() => {
 })
 
 describe('NetworkManager', () => {
-  it('shares lesson choice, clock, sender-scoped taps and final podium through the room protocol', async () => {
-    const {host,guest} = await room()
-    const a = await gameFixture([],[],true), b = await gameFixture([],[],false)
-    Object.assign(a.session,host.manager.getSession())
-    Object.assign(b.session,guest.manager.getSession())
-    a.bus.on('gameplay:state', s => host.manager.publishState(s,'noon'))
-    guest.bus.on('network:snapshot', s => b.game.applySnapshot(s))
-    host.bus.on('network:action', ({actorId,action}) => {
-      if (action.type !== 'set-mode' && action.type !== 'set-time') a.game.handleAction(action,actorId)
-    })
-    a.game.setMode('worst-class')
-    expect(b.game.getState().lesson?.phase).toBe('ready')
-    a.act({type:'lesson-select',preset:'midterm'})
-    guest.manager.sendAction({type:'lesson-start'})
-    expect(b.game.getState().lesson).toMatchObject({phase:'ready',preset:'midterm'})
-    a.act({type:'lesson-start'})
-    const lesson = b.game.getState().lesson!
-    expect(lesson).toEqual(a.game.getState().lesson)
-    const [target] = lesson.active
-    const tap = {type:'lesson-tap',desk:target.desk,incident:target.id,seed:lesson.seed} as const
-    guest.manager.sendAction(tap)
-    guest.manager.sendAction(tap)
-    const live = b.game.getState().lesson!
-    expect(live.teachers.find(t => t.id === 'b')).toMatchObject({combo:1,busted:{[target.kind]:1}})
-    expect(live.teachers.find(t => t.id === 'z')?.score).toBe(0)
-    vi.setSystemTime(Date.now()+90000)
-    a.advance(.01)
-    expect(b.game.getState().lesson).toEqual(a.game.getState().lesson)
-    expect(b.game.getState().lesson?.phase).toBe('finished')
-    a.game.setMode('free-roam')
-    expect(b.game.getState().lesson).toBeUndefined()
-    a.game.dispose()
-    b.game.dispose()
-    guest.manager.dispose()
-    host.manager.dispose()
-  })
-
   it('syncs raccoon profile, emote and timed shout on the same peer', async () => {
     const {host,guest} = await room()
     guest.manager.setProfile({...profile,presetId:'raccoon',customVrmName:undefined})
@@ -191,49 +154,23 @@ describe('NetworkManager', () => {
     guest.manager.sendAction(action)
     expect(input).toHaveBeenCalledWith({actorId:'b',action})
     const race = {...state.race!,tick:10}
+    Object.assign(race.racers[0].status,{crash:1,shield:false,gun:2})
+    race.events.push({type:'ram',actor:'bike-ai:1',target:'local',serial:1,age:0,from:[172,0,12],to:[171,0,12]})
+    race.respawns[0] = 12
     host.manager.broadcastRace(race)
     host.manager.broadcastRace(race)
     guest.transport.handlers!.onMessage('z',{type:'race',revision:roomState.revision-1,race:{...race,tick:11}})
     guest.transport.handlers!.onMessage('z',{type:'race',revision:roomState.revision,race:{...race,tick:12,racers:[{}]}})
     expect(accepted).toHaveBeenCalledTimes(1)
     expect(accepted).toHaveBeenCalledWith(race)
+    guest.manager.sendAction({type:'bike-web'})
+    expect(input).toHaveBeenCalledWith({actorId:'b',action:{type:'bike-web'}})
+    host.manager.publishState({...state,mode:'free-roam',race:undefined,
+      bikeHits:[{actor:'b',target:'z',left:2.5,side:-1}]},'noon')
+    expect(guest.snapshots.at(-1)?.bikeHits).toEqual([{actor:'b',target:'z',left:2.5,side:-1}])
     game.game.dispose()
     guest.manager.dispose()
     host.manager.dispose()
-  })
-
-  it('sends the same active lesson and bounded desk intent over the MQTT fallback', async () => {
-    relayFixture()
-    const hostBus = new EventBus()
-    const host = new NetworkManager(hostBus,new P2PTransport())
-    const guestBus = new EventBus()
-    const guest = new NetworkManager(guestBus,new P2PTransport())
-    const received = vi.fn()
-    guestBus.on('network:snapshot',received)
-    await host.init(profile)
-    await guest.init(profile)
-    await guest.joinRoom(await host.createRoom())
-    await flushRelay()
-    const room = await gameFixture()
-    Object.assign(room.session,host.getSession())
-    room.game.setMode('worst-class')
-    room.act({type:'lesson-select',preset:'night-study'})
-    room.act({type:'lesson-start'})
-    const state = room.game.getState()
-    host.publishState(state,'noon')
-    await flushRelay()
-    expect(received.mock.calls.at(-1)?.[0].lesson).toEqual(state.lesson)
-    expect(guest.getSession().path).toBe('relay')
-    const receivedTap = vi.fn()
-    hostBus.on('network:action',receivedTap)
-    const first = state.lesson!.active[0]
-    const action = {type:'lesson-tap',seed:state.lesson!.seed,desk:first.desk,incident:first.id} as const
-    guest.sendAction(action)
-    await flushRelay()
-    expect(receivedTap).toHaveBeenCalledWith({actorId:guest.getSession().localId,action})
-    room.game.dispose()
-    guest.dispose()
-    host.dispose()
   })
 
   it('migrates a live round over MQTT alone and syncs the preserved state to a late joiner', async () => {

@@ -30,6 +30,7 @@ export interface AvatarPoseState {
   bikeColor?: import('../gameplay/SharedBikeMesh').BikeColor
   bikeBoosting?: boolean
   bikeSteer?: number
+  bikeTumble?: { spin: number; tilt: number }
   jetpackEquipped?: boolean
   jetpackThrusting?: boolean
   lifeState?: LifeState

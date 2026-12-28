@@ -473,19 +473,6 @@ describe('App streamed arrivals, zones and local recovery', () => {
   })
 })
 
-it('teleports to the surveyed mechanical plaza once per entry and clears the lectern on exit', async () => {
-  overrides = { getLandmarks: () => [...testLandmarks,{...testLandmarks[0],id:'mechanical',lookAt:[308,-2,147]}] }
-  await start()
-  const {physics} = captured.gameplayInit.mock.calls[0][0]
-  const tp = vi.spyOn(physics,'teleportPlayer')
-  const bus = captured.bus!
-  bus.emit('gameplay:state',{...defaultGameplayState,mode:'worst-class'})
-  bus.emit('gameplay:state',{...defaultGameplayState,mode:'worst-class'})
-  expect(tp).toHaveBeenCalledExactlyOnceWith([295.5,-4.93322,144.25],expect.any(Function))
-  bus.emit('gameplay:state',defaultGameplayState)
-  expect(tp).toHaveBeenLastCalledWith([293.4,-4.89,146.3],expect.any(Function))
-})
-
 it('shares a 3.5s cooldown between automatic and manual raccoon calls and blocks both at the statue', async () => {
   vi.useFakeTimers({toFake:['Date']})
   await start()

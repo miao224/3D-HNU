@@ -7,7 +7,7 @@ import { icon, sportIcon } from './icons'
 
 export const modeChoices: [GameModeId,string][] = [
   ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'],
-  ['bike-race', '🚲 单车大赛'], ['worst-class', '🎓 最差一届'],
+  ['bike-race', '🚲 单车大赛'],
 ]
 
 export function createTopHudBar({ bus, state, signal, open }: Context) {

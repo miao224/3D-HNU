@@ -1275,24 +1275,17 @@ describe('campus UI lifecycle', () => {
   })
 })
 
-it('keeps the five mode switches reachable, routes the C button and suspends campus input until leaving class', () => {
+it('keeps four mode switches reachable and routes the C button', () => {
   localStorage.setItem('3dhnu_solemn_notice_accepted_v1','1')
   const {root,bus,play,state,enabled,ui} = render()
-  expect(root.find('lobby-modes').children).toHaveLength(5)
+  expect(root.find('lobby-modes').children).toHaveLength(4)
   play()
   const emote = vi.fn()
   bus.on('avatar:emote',emote)
   bus.emit('avatar:profile',{...state.profile,presetId:'raccoon'})
   root.find('gear-zakou').click()
   expect(emote).toHaveBeenCalledExactlyOnceWith('zakou')
-  bus.emit('gameplay:state',{...state.gameplay,mode:'worst-class',lesson:{
-    preset:'standard',phase:'ready',elapsed:0,startedAt:0,seed:0,teachers:[],active:[],
-  }})
-  expect(root.visible('wc-ready')).toHaveLength(1)
-  expect(root.find('mode-switch').children).toHaveLength(5)
-  expect(enabled).toHaveBeenLastCalledWith(false)
-  bus.emit('gameplay:state',state.gameplay)
-  expect(root.visible('wc-game')).toHaveLength(0)
+  expect(root.find('mode-switch').children.map(n=>n.text)).toEqual(['自由探索','炸校园','躲猫猫','🚲 单车大赛'])
   expect(enabled).toHaveBeenLastCalledWith(true)
   ui.dispose()
 })

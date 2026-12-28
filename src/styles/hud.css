@@ -737,7 +737,7 @@
 .hud-places .room-pill { flex-shrink: 0; }
 .top-hud .glass { border-radius: 15px; }
 .top-hud .mode-switch { width: auto; padding: 4px; }
-.mode-switch .segment-item { flex: 1 0 auto; padding-inline: clamp(7px, .86vw, 14px); }
+.mode-switch .segment-item { flex: 1 0 auto; padding-inline: clamp(9px, 1.15vw, 19px); }
 :is(.mode-switch,.lobby-modes) [aria-pressed="true"] {
   color: #fff;
   background: linear-gradient(126deg,#de4763,var(--red));
@@ -749,7 +749,6 @@
 .chat-panel:not(.expanded) :is(.chat-toggle,.emotes) { min-height: var(--pill); }
 .chat-panel:not(.expanded) .emote { padding-inline: 8px; font-size: 12px; }
 .cursor-lock-pill { backdrop-filter: var(--blur); background: #1f3044a8; color: white; }
-.hud[data-mode="worst-class"] .chat-panel { display: none; }
 @media (max-width: 1250px) {
   .hud-tools .hud-button .button-text, .hud-places .room-leave .button-text { display: none; }
   .hud-tools .hud-button { padding: 0; width: 42px; }

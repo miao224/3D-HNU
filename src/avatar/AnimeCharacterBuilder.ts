@@ -349,13 +349,13 @@ function dressStride(skirt: PleatedSkirt, parts: Record<string, Group>, run: num
 
 /** Articulate in joint space. The outer group is reserved for feet and network yaw. */
 export function setCharacterAnimation(root: Group, speed: number, grounded: boolean, emote: EmoteId, dt: number) {
+  if (root.userData.raccoon) return animateRaccoon(root,dt,speed,emote,grounded)
   const previousSpeed = Number(root.userData.animSpeed ?? 0)
   const animSpeed = MathUtils.damp(previousSpeed, Math.max(0, speed), 12, Math.max(0, dt))
   root.userData.animSpeed = animSpeed
   speed = animSpeed < .12 ? 0 : animSpeed
   const p = root.userData.parts as Record<string, Group> | undefined
   if (!p) return
-  if (root.userData.raccoon) { animateRaccoon(root, dt, speed, emote); return }
   const t = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
   const run = Math.min(1, speed / 8)
   const phase = (root.userData.stride = (root.userData.stride ?? 0) + dt * (7 + run * 6))

@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, CanvasTexture, CatmullRomCurve3, DoubleSide, Group, InstancedMesh,
+  BoxGeometry, Color, CanvasTexture, CatmullRomCurve3, DoubleSide, Group, InstancedMesh,
   Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, SRGBColorSpace, TorusGeometry, Vector3,
 } from 'three'
 import type { Vec3 } from '../types/world'
@@ -9,24 +9,43 @@ import { BIKE_COLORWAYS, SharedBikeMesh } from './SharedBikeMesh'
  * collider S_Roads / S_Walks. The library approach stays south of 自卑亭 and
  * outside the complete 55 m plaza exclusion. The two lakeside lanes are split. */
 const survey: Vec3[] = [
-  [170,-3.09,12], [141,-2.89,11], [126,-2.85,10.44], [112,-2.48,10], [104,-2.32,10], [95,-1.79,10],
-  [87,-1.43,10], [79,-.80,10], [72,-.34,11], [67,-.12,14], [63,-.06,20],
-  [62,-.02,30], [62,-.01,64], [63,-.01,88], [64,-.08,105], [64,-.29,123],
-  [63,-.48,132], [64,-.83,149], [68,-1.08,174], [70,-1.24,197], [72,-1.32,205],
-  [75,-1.39,209], [81,-1.51,211], [131,-2.38,209], [202,-3.63,207], [254,-4.53,203],
-  [270,-4.81,202], [277,-4.93,201], [280,-4.96,198], [280,-4.92,190],
-  [281,-4.69,142], [282,-4.68,136], [285,-4.71,133], [290,-4.8,133],
-  [355,-5.95,133], [420,-7.09,131], [462,-7.83,130], [479,-8.13,130],
-  [486,-8.25,129], [490,-8.3,125], [490,-8.26,118], [489,-7.85,52],
-  [488,-7.75,43], [488,-7.65,37], [491,-7.57,33], [496,-7.53,32], [500,-7.59,33], [536,-8.06,37.3],
-  [562,-8.45,38.3], [580,-8.84,39], [609,-9.38,41], [648,-10.16,43],
-  [667,-10.57,44], [677,-10.62,45], [683,-10.84,43], [687,-11.25,39],
-  [685,-11.45,34], [681,-11.39,32], [675,-11.21,32], [670,-11.15,32], [660,-10.66,32],
-  [645,-10.24,31], [590,-8.73,28], [553,-7.82,26], [526,-7.4,24],
-  [488,-7.22,21.5], [450,-6.96,19], [375,-5.69,15], [338,-5.03,13.56], [313,-4.53,12.76], [280,-3.79,12], [220,-3.39,12],
+  [170,-3.09,12], [141,-2.89,11], [126,-2.85,10.44], [112,-2.48,10],
+  [104,-2.32,10], [95,-1.79,10], [87,-1.43,10], [79,-0.8,10],
+  [72,-0.34,11], [67,-0.12,14], [63,-0.06,20], [62,-0.02,30],
+  [62,-0.01,64], [63,-0.01,88], [64,-0.08,105], [64,-0.29,123],
+  [63,-0.48,132], [64,-0.83,149], [68,-1.08,174], [70,-1.24,197],
+  [72,-1.354,212], [78,-1.647,248], [85,-1.948,282], [89,-2.123,302],
+  [93,-2.246,312], [98,-2.355,316], [104,-2.461,316], [112,-2.594,314.5],
+  [123,-2.777,312.5], [140,-3.072,311], [160,-3.421,310], [190,-3.952,310],
+  [198,-4.089,309], [202,-4.154,308], [204,-4.179,306], [204,-4.148,300], [204,-4.007,273],
+  [205,-3.921,253], [205,-3.813,232], [205,-3.74,218], [206,-3.71,209],
+  [210,-3.765,206], [225,-4.026,205], [254,-4.53,203], [270,-4.81,202],
+  [277,-4.93,201], [280,-4.96,198], [280,-4.92,190], [281,-4.69,142],
+  [282,-4.68,136], [285,-4.71,133], [290,-4.8,133], [355,-5.95,133],
+  [420,-7.09,131], [462,-7.83,130], [479,-8.13,130], [486,-8.25,129], [488.7,-8.296,128.6],
+  [490,-8.3,125], [490,-8.26,118], [489,-7.85,52], [488,-7.75,43],
+  [488,-7.65,37], [491,-7.57,33], [496,-7.53,32], [500,-7.59,33],
+  [536,-8.06,37.3], [562,-8.45,38.3], [580,-8.84,39], [609,-9.38,41],
+  [648,-10.16,43], [667,-10.57,44], [690,-10.877,46], [720,-11.35,48],
+  [734,-11.738,49.04], [750,-11.937,50], [780,-12.172,51], [810,-12.118,53], [840,-12.02,55],
+  [860,-12.01,56], [870,-11.97,56], [876,-12.074,54], [878,-12.292,50],
+  [876,-12.513,46], [870,-12.667,44], [856,-12.81,43], [815,-12.999,41],
+  [770,-13.224,38], [758,-13.292,37.3], [735,-13.062,35.9], [728,-12.771,35.5],
+  [720,-12.417,35], [690,-11.729,33], [678,-11.23,32.4], [670,-11.15,32],
+  [660,-10.66,32], [645,-10.24,31], [590,-8.73,28], [553,-7.82,26],
+  [526,-7.4,24], [488,-7.22,21.5], [450,-6.96,19], [375,-5.69,15],
+  [338,-5.03,13.56], [313,-4.53,12.76], [302,-4.218,12], [294,-4.014,11],
+  [288,-3.857,8], [285,-3.747,1], [285,-3.682,-24], [286,-3.573,-80],
+  [287,-3.401,-135], [288,-3.248,-180], [288,-2.652,-215], [289,-2.311,-235],
+  [291,-2.154,-255], [294,-2.102,-267], [294,-2.043,-274], [291,-1.956,-278],
+  [286,-1.868,-278], [282,-1.833,-274], [280,-1.875,-265], [278,-1.988,-248],
+  [277,-2.239,-230], [276,-3.04,-200], [276,-3.418,-160], [275,-3.49,-120],
+  [275,-3.522,-80], [274,-3.56,-40], [274,-3.581,-12], [273,-3.606,1],
+  [270,-3.63,7], [265,-3.627,11], [255,-3.537,12], [235,-3.409,12],
+  [220,-3.39,12],
 ]
 const curve = new CatmullRomCurve3(survey.map(p => new Vector3(...p)), true)
-curve.arcLengthDivisions = 4096
+curve.arcLengthDivisions = 8192
 export const BIKE_COURSE_LENGTH = curve.getLength()
 const divisions = Math.ceil(BIKE_COURSE_LENGTH)
 export const BIKE_CENTERLINE = curve.getSpacedPoints(divisions).map(p => p.toArray() as Vec3)
@@ -53,12 +72,46 @@ export function bikeCoursePoint(distance: number, lateral = 0): CoursePoint {
 
 export const GATE_HALF_WIDTH = 3.35
 export const BIKE_CHECKPOINTS = [
-  [80, '图书馆南路'], [210, '复临舍'], [345, '南苑路'], [475, '教学中楼'],
-  [547, '机械院主干道'], [720, '工程长廊'], [826, '第五食堂'], [968, '十四舍'],
-  [1096, '桃子湖畔'], [1255, '牌楼路'], [1440, '法学院'], [BIKE_COURSE_LENGTH, '🚲 共享单车大赛'],
+  [80, '图书馆广场冲刺'], [190, '复临舍'], [320, '麓山南路'], [470, '南苑大弯'],
+  [580, '教学区 S 弯'], [725, '机械院发夹弯'], [830, '工程长廊'], [980, '第五食堂'],
+  [1110, '十四舍'], [1230, '桃子湖滨水直道'], [1380, '湖畔折返'], [1530, '牌楼路'],
+  [1705, '桃子湖西岸'], [1860, '法学院'], [2010, '体育馆弯道'], [2140, '北上长直道'],
+  [2280, '化工院'], [2440, '电气院'], [2600, '南校体育馆'], [BIKE_COURSE_LENGTH, '🚲 共享单车大赛'],
 ].map(([distance, name]) => ({ ...bikeCoursePoint(Number(distance)), name: String(name) }))
-export const BIKE_BOOST_PADS = [25, 142, 370, 603, 898, 1128, 1310, 1496].map(d => bikeCoursePoint(d))
+export const BIKE_BOOST_PADS = [25,142,314,454,554,703,810,982,1140,1290,1500,1770,2110,2475,2660]
+  .map(d => bikeCoursePoint(d))
+export const BIKE_RAMPS = [350, 1190, 2510].map(d => bikeCoursePoint(d))
+export const BIKE_ITEMS = [165,380,570,788,1170,1590,1940,2550]
+  .flatMap(d => [-1,1].map(side => bikeCoursePoint(d,side*1.12)))
+const banners = new Map([
+  [320, '🔥 谁敢超我共享单车！'], [725, '⚡ 湖大秋名山发夹弯'], [1110, '🚀 雷霆飞跃区·抓紧车把！'],
+  [1380, '🚲 桃子湖排水渠过弯'], [2600, '🏁 终极冲刺·全校最雷霆'],
+])
 export type BikeGroundHeight = (x: number, z: number, ceiling?: number) => number | null
+
+function itemPaint() {
+  const paint = new MeshBasicMaterial({color:0xffcb43,toneMapped:false})
+  if (typeof document === 'undefined') return paint
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return paint
+  ctx.fillStyle = '#ffed96'
+  ctx.fillRect(0,0,128,128)
+  const gradient = ctx.createLinearGradient(0,0,110,128)
+  gradient.addColorStop(0,'#fff86a')
+  gradient.addColorStop(1,'#ff641d')
+  ctx.fillStyle = gradient
+  ctx.fillRect(6,6,116,116)
+  ctx.fillStyle = '#40265b'
+  ctx.font = '1000 96px system-ui'
+  ctx.textAlign = 'center'
+  ctx.fillText('?',64,99)
+  paint.color.setHex(0xffffff)
+  paint.map = new CanvasTexture(canvas)
+  paint.map.colorSpace = SRGBColorSpace
+  return paint
+}
 
 function gateLabel(text: string) {
   const material = new MeshBasicMaterial({ color: 0xffffff })
@@ -91,6 +144,9 @@ export class BikeRaceCourse {
   private readonly gates: Group[] = []
   private readonly highlight = new Group()
   private readonly light = new MeshBasicMaterial({ color: 0xffed77, transparent: true, depthWrite: false })
+  private pickups?: InstancedMesh
+  private circles?: InstancedMesh
+  private readonly itemMarker = new Object3D()
   private time = 0
   private disposed = false
 
@@ -127,8 +183,8 @@ export class BikeRaceCourse {
       }
       block(gate, midnight, [7.36, .94, .4], [0, 4.08, 0])
       block(gate, neon, [7.36, .085, .41], [0, 3.61, 0])
-      const label = new Mesh(sign, gateLabel(i === BIKE_CHECKPOINTS.length-1
-        ? '起终点  ' + p.name : String(i+1).padStart(2,'0') + '   ' + p.name))
+      const label = new Mesh(sign, gateLabel(banners.get(p.distance) ?? (i === BIKE_CHECKPOINTS.length-1
+        ? '起终点  ' + p.name : String(i+1).padStart(2,'0') + '   ' + p.name)))
       label.position.set(0, 4.08, .21)
       const reverse = label.clone()
       reverse.rotation.y = Math.PI
@@ -156,6 +212,14 @@ export class BikeRaceCourse {
         block(this.highlight, this.light, [.51, .12, .12], [s*2.45, 2.25+k*.16, 0]).rotation.z = s*k*.78
       }
     }
+    const arrows = this.highlight.children.filter(child=>child instanceof Mesh && child.geometry === box)
+    const pointers = new InstancedMesh(box,this.light,arrows.length)
+    arrows.forEach((arrow,i)=>{
+      arrow.updateMatrix()
+      pointers.setMatrixAt(i,arrow.matrix)
+      arrow.removeFromParent()
+    })
+    this.highlight.add(pointers)
     this.root.add(this.highlight)
 
     const guide = new InstancedMesh(box, neon, Math.floor(BIKE_COURSE_LENGTH/12)*2)
@@ -172,24 +236,78 @@ export class BikeRaceCourse {
       }
     }
     for (let i = 0; i < guide.count/2; i++) chevron(guide, i*2, 12*(i+1), .66)
+    const mats = new InstancedMesh(box,midnight,BIKE_BOOST_PADS.length)
+    const pad = new Object3D()
+    pad.scale.set(4.6,.05,5.5)
     BIKE_BOOST_PADS.forEach((p, i) => {
-      const pad = block(this.root, midnight, [4.6,.05,5.5], [0,0,0])
       place(pad, p, .067)
       const ahead = bikeCoursePoint(p.distance+2), behind = bikeCoursePoint(p.distance-2)
       pad.rotateX(Math.atan2(height(ahead.position)-height(behind.position),4))
+      pad.updateMatrix()
+      mats.setMatrixAt(i,pad.matrix)
       for (let j = 0; j < 3; j++) chevron(stripes, i*6+j*2, p.distance+(j-1)*1.64, 2.28)
     })
     stripes.name = '⚡ 氮气加速带'
-    this.root.add(guide, stripes)
+    this.root.add(guide,stripes,mats)
+    // Low wedge and luminous arrows. The swept motor always stays on the
+    // street, the jump envelope only lifts the bike and attached avatar.
+    const ramps = new InstancedMesh(box,new MeshBasicMaterial(),BIKE_RAMPS.length*9)
+    ramps.name = '⚡ 雷霆飞跃坡'
+    let index = 0
+    for (const ramp of BIKE_RAMPS) {
+      const piece = (offset: number, lift: number, width: number, depth: number, color: number, twist = 0) => {
+        place(marker,bikeCoursePoint(ramp.distance+depthOffset,offset),lift)
+        marker.rotateX(.105)
+        marker.rotateY(twist)
+        marker.scale.set(width,.085,depth)
+        marker.updateMatrix()
+        ramps.setMatrixAt(index,marker.matrix)
+        ramps.setColorAt(index++,new Color(color))
+      }
+      let depthOffset = 2
+      piece(0,.27,4.5,4,0x223aca)
+      for (const side of [-1,1]) piece(2.15*side,.35,.18,4,0xff3844)
+      for (let k=0;k<3;k++) {
+        depthOffset = .8+k*1.15
+        for (const side of [-1,1]) piece(side*.89,.15+depthOffset*.105,2.13,.32,k===1 ? 0xff6031 : 0xffdf45,-side*.5)
+      }
+    }
+    const boxes = this.pickups = new InstancedMesh(box,itemPaint(),BIKE_ITEMS.length)
+    boxes.name = '⚡ 校园道具箱'
+    const circles = this.circles = new InstancedMesh(new TorusGeometry(.84,.055,6,24),neon,BIKE_ITEMS.length)
+    this.root.add(ramps,boxes,circles)
     this.update(0, 0)
   }
 
   /** next is the number of checkpoints already passed, including finish. */
-  update(dt: number, next: number, viewer?: Vec3) {
+  update(dt: number, next: number, viewer?: Vec3, respawns: number[] = []) {
     if (viewer) for (const gate of this.gates) {
       gate.visible = Math.hypot(viewer[0]-gate.position.x,viewer[2]-gate.position.z) < 135
     }
     this.time += dt
+    if (this.pickups && this.circles) {
+      const m = this.itemMarker
+      let n = 0
+      for (const [i,p] of BIKE_ITEMS.entries()) {
+        if (respawns[i]) continue
+        m.position.set(...p.position)
+        m.position.y += .12
+        m.rotation.set(-Math.PI/2,0,0)
+        m.scale.setScalar(1)
+        m.updateMatrix()
+        this.circles.setMatrixAt(n,m.matrix)
+        m.position.y += .78+.1*Math.sin(this.time*3+i)
+        m.rotation.set(.16,this.time*1.4+i,.14)
+        m.scale.setScalar(.64)
+        m.updateMatrix()
+        this.pickups.setMatrixAt(n++,m.matrix)
+      }
+      for (const batch of [this.circles,this.pickups]) {
+        batch.count = n
+        batch.instanceMatrix.needsUpdate = true
+        batch.frustumCulled = false
+      }
+    }
     const gate = this.gates[next]
     this.highlight.visible = !!gate
     if (!gate) return
