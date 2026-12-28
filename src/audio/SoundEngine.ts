@@ -241,7 +241,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     this.bgm.setBgmZone(zone)
   }
 
-  setMode(mode: GameModeId, intense = false): void { this.bgm.setMode(mode === 'bike-race' ? 'free-roam' : mode, intense) }
+  setMode(mode: GameModeId, intense = false): void { this.bgm.setMode(mode === 'bike-race' || mode === 'worst-class' ? 'free-roam' : mode, intense) }
 
   playShotgunBlast(at?: Vec3): void { this.playCue('shotgun-blast', at) }
   playShotgunPump(at?: Vec3): void { this.playCue('shotgun-pump', at) }
@@ -279,6 +279,16 @@ export class SoundEngine implements ISoundEngine, SportsSound {
       ['sine', 1556, 1540, .42, .16], ['sine', 3910, 3890, .21, .06],
       ['sine', 1860, 1852, .55, .14, .14], ['sine', 4580, 4570, .23, .048, .14],
     ], at)
+  }
+
+  playClassBell() {
+    this.lootSound([
+      ['sine', 987, 985, .65, .17], ['sine', 2964, 2962, .25, .045],
+      ['sine', 741, 739, .85, .16, .23], ['sine', 2226, 2223, .38, .04, .23],
+    ])
+  }
+  playDeskSlam() {
+    this.lootSound([['noise', 3200, 760, .065, .18], ['triangle', 235, 83, .11, .23]])
   }
 
   playChestOpen(rarity: ChestRarity, at?: Vec3) {

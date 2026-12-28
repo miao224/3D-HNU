@@ -1,15 +1,17 @@
 import { campusNickname } from '../core/Nickname'
 import { parseRoomCode, readRoomCodeFromUrl, ROOM_CODE_ERROR } from '../network/RoomCode'
 import { createAvatarPicker } from './AvatarPicker'
-import { button, el, label, modal, readPreference, savePreference, type Context } from './dom'
+import { modeChoices } from './TopHudBar'
+import { button, el, label, segment, modal, readPreference, savePreference, type Context } from './dom'
 import { icon } from './icons'
 
-function roomOptions({ bus, state, open }: Context, enter: () => void) {
+function roomOptions({ bus, state, open }: Context, enter: () => void, choose?: () => void) {
   const element = el('div', 'room-options')
   const create = button('创建联机房间', 'create-button', () => {
     if (!state.ready) return
     enter()
     open(null)
+    choose?.()
     bus.emit('room:create')
   }, 'people')
   create.append(el('small', '', '免费中继 · 自动直连'))
@@ -87,11 +89,19 @@ export function createLobbyModal(context: Context) {
   const identity = el('div', 'lobby-identity')
   identity.append(nameField, el('small', 'nickname-help', '1–12 个字符 · 联机时将显示在头顶名牌与聊天中'))
 
+  let selected = state.gameplay.mode
+  const modes = segment('入校模式', modeChoices, id => {
+    modes.select(selected = id)
+  }, 'lobby-modes')
+  modes.select(selected)
   function enter() {
     const value = campusNickname(nickname.value)
     nickname.value = value
     savePreference('nickname', value)
     bus.emit('ui:nickname', value)
+  }
+  function choose() {
+    if (selected !== state.gameplay.mode) bus.emit('room:action', {type:'set-mode',mode:selected})
   }
   const avatar = createAvatarPicker(context)
   const solo = button('单人立刻开玩', 'primary solo-button', () => {
@@ -99,6 +109,7 @@ export function createLobbyModal(context: Context) {
     enter()
     if (readRoomCodeFromUrl()) bus.emit('room:leave')
     open(null)
+    choose()
   }, 'play')
   solo.append(icon('next'))
   nickname.onkeydown = event => {
@@ -107,8 +118,8 @@ export function createLobbyModal(context: Context) {
       nickname.blur()
     }
   }
-  const options = roomOptions(context, enter)
-  card.append(intro, identity, avatar.element, solo, options)
+  const options = roomOptions(context, enter, choose)
+  card.append(intro, identity, modes.element, avatar.element, solo, options)
   element.append(petals, hero, card)
 
   const room = modal(context, '联机大厅', 'room-modal')

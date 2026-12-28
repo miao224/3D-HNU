@@ -33,6 +33,7 @@ export interface MemeOptions {
   /** Gear owns the existing web CC clock. Tick both ledgers once per frame. */
   gear?: Pick<Gear, 'snapshot' | 'apply'>
   sound?: Pick<ISoundEngine, 'playHoodEquip' | 'playBackwardGun' | 'playVinegarFishThrow' | 'playVinegarFishSplat'>
+  onUse?: (actor: string) => void
   toast?: (id: string, text: string) => void
   impulse?: (id: string, impulse: Vec3) => void
   damage?: (by: string, target: string, damage: number) => void
@@ -352,6 +353,7 @@ export class MemeItems {
 
   private present(e: Effect) {
     const { sound, scene, toast } = this.options
+    if (e.type === 'shot' || e.type === 'throw') this.options.onUse?.(e.actor)
     switch (e.type) {
       case 'shot':
         if (!this.host) {

@@ -602,11 +602,6 @@
   }
 }
 @media (max-width: 759px) {
-  .feedback[data-layer="game"] .toast-stack { top: calc(var(--top) + 94px); }
-  .hud:is([data-mode="demolition"], [data-mode="hide-and-seek"], [data-life="ghost"]) ~ .feedback[data-layer="game"] .toast-stack {
-    top: auto;
-    bottom: calc(var(--bottom) + 238px);
-  }
   .hud:has(.revive-prompt:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack {
     bottom: calc(18% + 194px);
   }
@@ -614,3 +609,34 @@
 .feedback:not([data-layer="game"]) .toast-stack { top: var(--top); }
 .feedback:not([data-layer="game"]) .toast:not(:last-child) { display: none; }
 .keyboard-open .modal { max-height: calc(var(--visible-height) - var(--top) - var(--bottom)); }
+
+.modal.glass { border: var(--line); background: linear-gradient(130deg,#fffcf9f5,#fff8f4e6); }
+.settings-layout { gap: 16px; }
+.settings-controls { gap: 7px; }
+.setting, .wardrobe { padding: 8px 12px; border: var(--line); background: #ffffff82; border-radius: var(--radius); }
+.settings-controls .segment, .map-categories { background: #ecdede94; }
+.settings-layout h3 { color: #79253b; }
+.wardrobe .presets { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.wardrobe .portrait { height: 78px; }
+.wardrobe .portrait svg { height: 100%; }
+.map-drawer .map-viewport { border: var(--line); box-shadow: var(--shadow); }
+.map-search-box, .map-indoor-filter { border-color: #dec8c2; border-radius: 12px; }
+.toast { backdrop-filter: var(--blur); background: var(--glass); border: var(--line); box-shadow: var(--shadow); padding: 9px 13px; font-size: 13px; }
+@media (min-width: 981px) {
+  .feedback[data-layer="game"] .toast-stack { top: auto; bottom: calc(var(--bottom) + 66px); width: min(266px,26vw); }
+}
+@media (max-width: 980px) {
+  .hud ~ .feedback[data-layer="game"] .toast-stack { top: auto; bottom: calc(var(--bottom) + 342px); width: min(320px,88vw); }
+  .feedback[data-layer="game"] .toast:not(:last-child) { display: none; }
+  .hud:has(.mode-guide.visible) ~ .feedback[data-layer="game"] .toast-stack { display: none; }
+}
+
+@media (min-width: 981px) {
+  .touch .feedback[data-layer="game"] .toast-stack { bottom: calc(var(--bottom) + 148px); }
+}
+.hud[data-mode="worst-class"] ~ .feedback[data-layer="game"] .toast-stack { display: none; }
+
+@media (max-width: 980px) {
+  .hud[data-mode="bike-race"] ~ .feedback[data-layer="game"] .toast-stack { bottom: calc(var(--bottom) + 284px); }
+  .hud:has(.w8-stun:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { display: none; }
+}

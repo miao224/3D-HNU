@@ -1,3 +1,4 @@
+import { grades, kinds, LESSONS } from '../gameplay/WorstClassMode'
 import type { AvatarPoseState, PlayerProfile, SpeechBubbleData } from '../types/avatar'
 import type { DemolitionEvent, DemolitionMatchState } from '../types/gameplay'
 import type { ChatMessage, NetworkMessage, RoomAction, RoomStateSnapshot } from '../types/network'
@@ -13,7 +14,7 @@ export const CHANNELS = ['all', 'ghost', 'sos'] as const
 export const ARENAS = ['core-academic', 'yuelu-hall', 'full-campus'] as const
 export const MAX_TOPPLED_TREE_IDS = 1000
 const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo', 'thunder-spider', 'raccoon']
-const MODES = ['free-roam', 'demolition', 'hide-and-seek', 'bike-race']
+const MODES = ['free-roam', 'demolition', 'hide-and-seek', 'bike-race', 'worst-class']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
 const TIMES = ['morning', 'noon', 'sunset', 'night']
 const PHASES = ['lobby', 'hiding', 'seeking', 'round-end']
@@ -214,6 +215,7 @@ function chests(s: unknown, mode: unknown) {
     && Object.entries(s.blastUntil).every(([id,t]) => validId(id) && finite(t,0,1e9))
     && Array.isArray(s.slots) && s.slots.length === (mode === 'demolition' ? 31 : 16)
     && s.slots.every(slot => record(slot) && validId(slot.id) && vector(slot.position) && typeof slot.active === 'boolean'
+      && (slot.openedBy === undefined || validId(slot.openedBy))
       && choice(slot.rarity,['common','rare','epic','mj-thunder']) && integer(slot.openings) && finite(slot.respawnInSec,0,28))
 }
 
@@ -232,10 +234,30 @@ function memes(s: unknown, mode: unknown) {
         validId(e.target) && vector(e.impulse)) : choice(e.type,['equip','break','block','splat','throw','stun'])))
 }
 
+const lessons = Object.keys(LESSONS) as (keyof typeof LESSONS)[]
+function lesson(s: unknown) {
+  if (!record(s) || !choice(s.preset, lessons) || !choice(s.phase,['ready','playing','finished'])
+    || !integer(s.startedAt) || !integer(s.seed,0xffffffff) || !finite(s.elapsed,0,LESSONS[s.preset][1])
+    || !Array.isArray(s.active) || s.active.length > 16 || !Array.isArray(s.teachers) || s.teachers.length > 128) return false
+  return s.active.every(e => record(e) && integer(e.id,256) && integer(e.desk,15) && choice(e.kind,kinds)
+    && finite(e.at,0,90000) && finite(e.until,e.at,94000))
+    && s.teachers.every(t => {
+      if (!record(t) || !record(t.busted)) return false
+      const counts = t.busted
+      return validId(t.id) && text(t.name,32) && integer(t.score,100000) && integer(t.combo,256)
+        && integer(t.maxCombo,256) && integer(t.satisfaction,100) && integer(t.misses,256) && integer(t.mistakes)
+        && choice(t.rank,grades) && kinds.every(k => integer(counts[k],256))
+        && Array.isArray(t.caught) && t.caught.length <= 16 && t.caught.every(id => integer(id,256))
+        && (t.last === undefined || (record(t.last) && integer(t.last.desk,15) && finite(t.last.at,0,90000)
+          && finite(t.last.gain,-60,420)))
+    })
+}
+
 function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !isRoomCode(value.roomCode) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
+    || (value.mode === 'worst-class' ? !lesson(value.lesson) : value.lesson !== undefined)
     || (value.race !== undefined && (value.mode !== 'bike-race' || !race(value.race)))
     || (value.memes !== undefined && !memes(value.memes,value.mode))
     || (value.chests !== undefined && !chests(value.chests,value.mode))
@@ -262,6 +284,10 @@ export function validAction(value: unknown): value is RoomAction {
   switch (value.type) {
     case 'set-mode': return choice(value.mode, MODES)
     case 'set-time': return choice(value.timeOfDay, TIMES)
+    case 'lesson-start': case 'lesson-ready': return Object.keys(value).length === 1
+    case 'lesson-select': return Object.keys(value).length === 2 && choice(value.preset,lessons)
+    case 'lesson-tap': return Object.keys(value).length === 4 && integer(value.seed,0xffffffff)
+      && integer(value.desk,15) && integer(value.incident,256)
     case 'bike-input': {
       const input = value.input
       return integer(value.round) && integer(value.sequence) && record(input) && finite(input.forward,-1,1)

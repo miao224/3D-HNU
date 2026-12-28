@@ -45,6 +45,11 @@ export interface AppEventMap {
   'controls:interact': void
   'bike:boost': void
   'lesson:open': void
+  'lesson:bell': void
+  'lesson:hit': void
+  'zakou:auto': void
+  'zakou:near': boolean
+  'zakou:shout': void
   'wave8:prompt': string | null
   'wave8:gear': { hoodHp: number; shotgunShield: boolean; shots: number; throws: number; stun: number } | null
   'network:race': NonNullable<GameplayState['race']>

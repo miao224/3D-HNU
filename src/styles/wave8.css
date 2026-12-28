@@ -109,33 +109,56 @@
 .w8-podium li b { font-size: 19px; }
 .w8-footer .w8-exit { background: #f5e5e2; }
 
-/* Keep the existing gear and sports controls below the new action stack. */
-.hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-actions { bottom: calc(var(--bottom) + 105px); }
-.hud:has(.gear-hud:not([hidden])):where(:has(.sports-hud:not([hidden]))) .w8-actions { bottom: calc(var(--bottom) + 155px); }
-.hud:is(.chatting, [data-life="downed"], [data-life="ghost"]) .w8-hud { display: none; }
-.touch .hud .w8-actions { bottom: calc(var(--bottom) + 206px); }
-.touch .hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-actions { bottom: calc(var(--bottom) + 296px); }
+
+.hud:is(.chatting,[data-life="downed"],[data-life="ghost"]) .w8-hud { display: none; }
+.w8-actions {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  bottom: var(--bottom); max-width: min(780px,calc(100vw - 560px)); gap: 6px;
+}
+.w8-actions :is(.gear-hud,.w8-bike,.w8-gear) { display: contents; }
+.w8-actions :is(button,.gear-tank,.gear-bound) {
+  display: inline-flex; justify-content: center; align-items: center; gap: 4px;
+  height: var(--pill); min-height: var(--pill); padding: 0 7px;
+  border: var(--line); border-radius: 14px; box-shadow: var(--shadow); backdrop-filter: var(--blur);
+  font-weight: 700; font-size: 13px;
+}
+.w8-actions :is(.gear-zakou,.w8-slot,.w8-bell) { background: var(--glass); }
+.w8-actions .gear-zakou { background: linear-gradient(#fff3d4,#ffedcb) left / 100% 100% no-repeat, var(--glass); color: #792e2c; }
+.w8-actions kbd { background: #3c3242; color: white; padding: 3px 5px; font: 700 11px/1.1 system-ui; border-radius: 6px; }
+.w8-actions .gear-fill { transition: width .15s linear; }
+.w8-actions .gear-tank { min-width: 102px; }
+.w8-actions .w8-slot { flex-direction: row; }
+.w8-actions .w8-slot b { font-size: 11px; }
+.w8-actions .w8-prompt { position: absolute; bottom: calc(100% + 8px); max-width: 92vw; width: max-content; }
+.w8-actions .w8-slot:not([data-item="helmet"]) b { font-size: 0; }
+.w8-actions .w8-slot:not([data-item="helmet"]) b::after { content: attr(data-count); font-size: 12px; }
+.w8-actions button:hover { transform: translateY(-2px); }
+.w8-actions button:active { transform: translateY(1px); }
+.hud:has(.w8-actions > :not([hidden])) .sports-hud { bottom: calc(var(--bottom) + 107px); }
 @media (max-width: 980px) {
-  .w8-hud { --w8-space: 8px; font-size: 13px; }
-  .w8-race { gap: 5px 12px; padding: 8px 10px; }
-  .w8-gear { gap: 4px; }
-  .w8-gear .w8-slot { font-size: clamp(11px, 3.15vw, 13px); padding: 5px clamp(4px, 2vw, 12px); border-radius: 12px; }
-  .w8-slot b { font-size: 11px; }
-  .w8-actions { bottom: calc(var(--bottom, 12px) + 59px); }
-  .hud:has(.mode-guide.visible, .emotes.show-emotes) .w8-actions { visibility: hidden; }
-  .hud:has(.mode-guide.visible, .emotes.show-emotes) .w8-actions button { pointer-events: none; }
-  .hud:has(.w8-actions > :not([hidden])) .chat-panel:not(.expanded) .chat-log { display: none; }
+  .w8-actions { bottom: calc(var(--bottom) + 54px); width: calc(100vw - 20px); max-width: 570px; gap: 5px; }
+  .w8-actions :is(button,.gear-tank,.gear-bound) { font-size: 12px; height: 40px; min-height: 40px; padding: 0 8px; }
+  .hud:has(.emotes.show-emotes) .w8-actions { visibility: hidden; }
+  .touch .w8-actions kbd { display: none; }
+  .touch .w8-actions { bottom: calc(var(--bottom) + 194px); }
+  .touch .hud:has(.w8-actions > :not([hidden])) .sports-hud { bottom: calc(var(--bottom) + 292px); }
+  .hud[data-mode="worst-class"] .w8-actions { bottom: var(--bottom); max-width: 55%; }
+  .hud[data-mode="bike-race"] .w8-actions { max-width: calc(100vw - 100px); }
+  .w8-stun { top: auto; bottom: calc(var(--bottom) + 296px); }
 }
-@media (orientation: portrait) and (max-width: 759px) {
-  .w8-race { top: calc(var(--panel-top, 106px) + 8px); }
-  .touch .hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-countdown { top: 44%; }
-  .hud:has(.w8-race:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { top: calc(var(--top) + 160px); }
-  .hud:has(.mode-panel:not([hidden])) .w8-stun { top: auto; bottom: calc(var(--bottom) + 356px); }
-  .hud:has(.mode-panel:not([hidden])):has(.w8-gear:not([hidden])) .mode-panel {
-    max-height: calc(100dvh - var(--panel-top) - var(--bottom) - 375px);
+
+@media (max-width: 540px) {
+  .w8-actions .w8-slot { flex-direction: column; font-size: 11px; gap: 0; }
+  .w8-actions .w8-slot kbd { display: none; }
+  .w8-actions .w8-slot:not([data-item="helmet"]) b { font-size: 11px; }
+  .w8-actions .w8-slot:not([data-item="helmet"]) b::after { content: none; }
+  .w8-actions .gear-tank { min-width: 91px; }
+}
+
+@media (min-width: 981px) and (max-width: 1370px) {
+  .w8-actions:has(.w8-gear:not([hidden])) { gap: 4px; }
+  .w8-actions:has(.w8-gear:not([hidden])) :is(button,.gear-tank,.gear-bound) {
+    padding-inline: 6px; font-size: 12px; gap: 3px;
   }
-}
-@media (orientation: landscape) and (max-height: 540px) {
-  .touch .hud .w8-actions { bottom: calc(var(--bottom) + 53px); }
-  .touch .w8-gear .w8-slot { padding: 4px; }
+  .w8-actions .gear-tank { min-width: 89px; }
 }

@@ -5,6 +5,11 @@ import type { TimeOfDay } from '../types/world'
 import { button, el, label, segment, type Context, type TeleportPolicy } from './dom'
 import { icon, sportIcon } from './icons'
 
+export const modeChoices: [GameModeId,string][] = [
+  ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'],
+  ['bike-race', '🚲 单车大赛'], ['worst-class', '🎓 最差一届'],
+]
+
 export function createTopHudBar({ bus, state, signal, open }: Context) {
   const element = el('header', 'top-hud')
   const location = el('div', 'glass landmark')
@@ -83,9 +88,7 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   const leave = button('退房', 'room-leave', () => bus.emit('room:leave'), 'exit')
   room.append(summary, retry, claim, invite, enter, leave)
 
-  const modes = segment<GameModeId>('游戏模式', [
-    ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'], ['bike-race', '🚲 单车大赛'],
-  ], mode => bus.emit('room:action', { type: 'set-mode', mode }), 'glass mode-switch')
+  const modes = segment<GameModeId>('游戏模式', modeChoices, mode => bus.emit('room:action', { type: 'set-mode', mode }), 'glass mode-switch')
   const times = segment<TimeOfDay>('校园时间', [
     ['morning', '晨'], ['noon', '昼'], ['sunset', '夕'], ['night', '夜'],
   ], timeOfDay => bus.emit('room:action', { type: 'set-time', timeOfDay }), 'glass time-switch')
@@ -101,7 +104,11 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
     label(map, cooldown.hidden ? '地标传送' : '地标传送 · ' + (policy.reason || cooldown.textContent))
   }
   const settings = button('设置与换装', 'glass hud-button settings-button', () => open('settings'), 'settings')
-  element.append(location, room, modes.element, times.element, map, settings, fallback)
+  const places = el('div','hud-places')
+  const tools = el('div','hud-tools')
+  places.append(location,room,fallback)
+  tools.append(times.element,map,settings)
+  element.append(places, modes.element, tools)
 
   // This status sits above the emote bar, outside the header's responsive grid.
   const sports = el('div', 'glass sports-hud')

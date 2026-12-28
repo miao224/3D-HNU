@@ -472,3 +472,48 @@ describe('App streamed arrivals, zones and local recovery', () => {
     expect(uiTeleportYawSnapshots).toHaveLength(3)
   })
 })
+
+it('teleports to the surveyed mechanical plaza once per entry and clears the lectern on exit', async () => {
+  overrides = { getLandmarks: () => [...testLandmarks,{...testLandmarks[0],id:'mechanical',lookAt:[308,-2,147]}] }
+  await start()
+  const {physics} = captured.gameplayInit.mock.calls[0][0]
+  const tp = vi.spyOn(physics,'teleportPlayer')
+  const bus = captured.bus!
+  bus.emit('gameplay:state',{...defaultGameplayState,mode:'worst-class'})
+  bus.emit('gameplay:state',{...defaultGameplayState,mode:'worst-class'})
+  expect(tp).toHaveBeenCalledExactlyOnceWith([295.5,-4.93322,144.25],expect.any(Function))
+  bus.emit('gameplay:state',defaultGameplayState)
+  expect(tp).toHaveBeenLastCalledWith([293.4,-4.89,146.3],expect.any(Function))
+})
+
+it('shares a 3.5s cooldown between automatic and manual raccoon calls and blocks both at the statue', async () => {
+  vi.useFakeTimers({toFake:['Date']})
+  await start()
+  const bus = captured.bus!
+  const calls = vi.fn()
+  bus.on('zakou:shout',calls)
+  bus.emit('controls:enabled',true)
+  bus.emit('avatar:emote','zakou')
+  expect(calls).not.toHaveBeenCalled()
+  bus.emit('avatar:select','raccoon')
+  await Promise.resolve()
+  bus.emit('avatar:emote','zakou')
+  expect(calls).toHaveBeenCalledOnce()
+  const frame = runLoop.mock.calls[0][0]
+  frame(.02)
+  expect(captured.networkSendPose.mock.calls.at(-1)?.[0]).toMatchObject({speechBubble:{text:'「杂口！！！」'}})
+  const chance = vi.spyOn(Math,'random').mockReturnValue(.1)
+  vi.setSystemTime(Date.now()+3499)
+  bus.emit('zakou:auto')
+  expect(calls).toHaveBeenCalledOnce()
+  vi.setSystemTime(Date.now()+1)
+  bus.emit('zakou:auto')
+  frame(.02)
+  expect(captured.networkSendPose.mock.calls.at(-1)?.[0]).toMatchObject({speechBubble:{text:'「杂口！」'}})
+  vi.setSystemTime(Date.now()+3600)
+  bus.emit('physics:player',{position:[5,50,5],grounded:false,velocity:[0,0,0]})
+  bus.emit('avatar:emote','zakou')
+  bus.emit('zakou:auto')
+  chance.mockRestore()
+  expect(calls).toHaveBeenCalledTimes(2)
+})

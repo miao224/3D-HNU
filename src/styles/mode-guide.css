@@ -13,3 +13,15 @@
   .mode-guide.visible { max-height:50vh; overflow:auto; }
   .touch .mode-guide-wrap { bottom:var(--bottom); right:50%; transform:translateX(50%); }
 }
+
+.hud .mode-guide-wrap { top: var(--panel-top); bottom: auto; }
+.mode-guide, .guide-pill { color: var(--ink); background: var(--glass); border: var(--line); backdrop-filter: var(--blur); box-shadow: var(--shadow); }
+.mode-guide strong, .guide-pill { color: var(--red); }
+.mode-guide .quiet { background: var(--sakura); color: var(--red); }
+@media (max-width: 980px) {
+  .hud .mode-guide-wrap { transform: none; right: var(--right); }
+  .guide-pill { padding: 0 6px; font-size: 12px; }
+  .hud .mode-guide.visible { margin: 0; max-height: calc(100dvh - 160px); overflow: auto; }
+  .hud:has(.mode-guide.visible) > :is(.mode-panel,.wc-game,.mobile-touch-hud,.w8-hud,.chat-panel,.sports-hud) { visibility: hidden; }
+  .hud:is([data-mode="worst-class"],[data-mode="bike-race"]) .mode-guide-wrap:not(:has(.visible)) { top: auto; bottom: var(--bottom); }
+}

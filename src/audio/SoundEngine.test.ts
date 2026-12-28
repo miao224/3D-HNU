@@ -283,6 +283,33 @@ describe('Procedural sound engine', () => {
     engine.dispose()
   })
 
+  it('routes class and raccoon cues through the shared SFX gain outside the 55m quiet zone', async () => {
+    const {context,sources} = audioWindow()
+    const sound = new SoundEngine()
+    await sound.unlock()
+    const camera = new PerspectiveCamera()
+    camera.position.set(55,1,0)
+    sound.updateListener(camera)
+    const before = sources.length
+    sound.playClassBell()
+    sound.playZakouShout()
+    sound.playDeskSlam()
+    expect(sources.length).toBe(before)
+    camera.position.set(295,1,144)
+    sound.updateListener(camera)
+    sound.setVolume(.5)
+    sound.setSfxVolume(.25)
+    expect(context.createGain.mock.results[0].value.gain.value).toBe(.125)
+    for (const play of [() => sound.playClassBell(), () => sound.playDeskSlam(), () => sound.playZakouShout()]) {
+      const count = sources.length
+      play()
+      expect(sources.length).toBeGreaterThan(count)
+    }
+    sound.setMuted(true)
+    expect(context.createGain.mock.results[0].value.gain.value).toBe(0)
+    sound.dispose()
+  })
+
   it('supports mode-specific BGM and rich shotgun, pickup, teleport and settlement cues', async () => {
     const { context, sources } = audioWindow()
     const sound = new SoundEngine()

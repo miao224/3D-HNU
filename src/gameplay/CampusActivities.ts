@@ -4,6 +4,7 @@ import type { IEventBus } from '../types/events'
 import type { GameplayContext } from '../types/gameplay'
 import type { NetworkSession, RemotePlayerState } from '../types/network'
 import type { Vec3 } from '../types/world'
+import { MECHANICAL_PLAZA } from './WorstClassMode'
 import { WorstClassKiosk } from '../ui/WorstClassKiosk'
 import { BikeRaceCourse, createCampusBikeRack } from './BikeRaceCourse'
 import { BikeRaceMode, initialBikeMotion, stepBikeMotion, sweepBikeMotion, type BikeRaceSnapshot } from './BikeRaceMode'
@@ -35,7 +36,7 @@ export class CampusActivities {
     const ground = ctx.world.getGroundHeightAt?.bind(ctx.world)
     if (mode === 'free-roam') {
       this.rack = createCampusBikeRack(ground)
-      this.kiosk = new WorstClassKiosk([295.5,-4.933220,144.25])
+      this.kiosk = new WorstClassKiosk(MECHANICAL_PLAZA)
       this.arch = new BikeRaceCourse(ground,true)
       ctx.scene.add(this.rack.root,this.kiosk.group,this.arch.root)
     } else this.newRace(session,nickname)
@@ -113,7 +114,7 @@ export class CampusActivities {
   interact(pose: AvatarPoseState) {
     if (!this.rack || (pose.lifeState ?? 'alive') !== 'alive') return false
     if (this.bike) this.dismount()
-    else if (this.kiosk?.isInRange(pose.position)) this.bus.emit('lesson:open')
+    else if (this.kiosk?.isInRange(pose.position)) this.bus.emit('room:action',{type:'set-mode',mode:'worst-class'})
     else {
       const bike = this.rack.take(pose.position)
       if (bike) {

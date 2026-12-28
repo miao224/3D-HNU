@@ -73,14 +73,29 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     onReplay: () => bus.emit('room:action',{type:'race-restart'}),
     onExit: () => bus.emit('room:action',{type:'set-mode',mode:'free-roam'}),
   })
-  hud.append(gear,wave.element)
+  const zakou = el('button','gear-zakou','🦝 杂口！')
+  zakou.type = 'button'
+  zakou.dataset.emote = 'zakou'
+  zakou.append(el('kbd','','C'))
+  zakou.onclick = () => bus.emit('avatar:emote','zakou')
+  on('zakou:shout', () => {
+    zakou.animate?.([{backgroundSize:'0% 100%'},{backgroundSize:'100% 100%'}],3500)
+  })
+  wave.actions.prepend(zakou)
+  wave.actions.prepend(gear)
+  hud.append(wave.element)
   let celebration = ''
   const lesson = new WorstClassMinigame({
-    host: surface,
+    host: hud,
+    dispatch: action => bus.emit('room:action',action),
+    onShout: () => bus.emit('avatar:emote','zakou'),
+    onLeave: () => bus.emit('room:action',{type:'set-mode',mode:'free-roam'}),
+    canEscape: () => !state.panel && !state.chatOpen && !!solemn.element.hidden,
+    onBell: () => bus.emit('lesson:bell'),
+    onHit: () => bus.emit('lesson:hit'),
     onClose: () => {
       if (signal.aborted) return
       layout()
-      // A native modal covers the campus toast layer until it closes.
       if (celebration) bus.emit('ui:toast',{level:'success',text:celebration,durationMs:5500})
       celebration = ''
     },
@@ -92,11 +107,15 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   })
   on('lesson:open', () => {
     if (state.panel || state.chatOpen || state.gameplay.mode !== 'free-roam' || lesson.isOpen()) return
-    lesson.open()
-    layout()
+    bus.emit('room:action',{type:'set-mode',mode:'worst-class'})
   })
+  let activity: string | null = null
+  let atMascot = false
+  const promptActivity = () => wave.setPrompt(atMascot ? '按 E / 点击 逗杂口小浣熊' : activity)
+  on('zakou:near', near => { atMascot = near; promptActivity() })
   on('wave8:prompt', prompt => {
-    wave.setPrompt(prompt)
+    activity = prompt
+    promptActivity()
     wave.setFreeRide(!!prompt?.endsWith('下车'))
   })
   on('wave8:gear', p => {
@@ -141,7 +160,10 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
       bar.style.width = Math.round(100*fuel)+'%'
       value.textContent = '🚀 '+(blocked ? '暂停' : Math.round(fuel*100)+'%')+(time>0 ? ' · '+Math.ceil(time)+'s' : '')
     }
-    if (ammo) web.textContent = '🕸 蛛丝 '+ammo+(state.touch ? '' : ' · F')
+    if (ammo) {
+      web.textContent = '🕸 蛛丝 '+ammo
+      if (!state.touch) web.append(el('kbd','','F'))
+    }
     if (immune) bound.textContent = root ? '🕸 束缚 '+root.toFixed(1)+'s' : '免控 '+Math.ceil(immune)+'s'
   })
   const veil = el('div', 'veil')
@@ -255,9 +277,10 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   }
 
   function refreshHud() {
+    zakou.hidden = state.profile.presetId !== 'raccoon' || life(state) !== 'alive'
     hud.dataset.life = life(state)
     hud.dataset.mode = state.gameplay.mode
-    touch.show(state.touch && state.ready && !state.panel && !state.chatOpen && !blind)
+    touch.show(!lesson.isOpen() && state.touch && state.ready && !state.panel && !state.chatOpen && !blind)
     mode.refresh()
     ghost.refresh()
     conversation.refresh()
@@ -270,7 +293,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
       state.panel = null
       state.chatOpen = false
     }
-    hud.hidden = !state.ready || !!state.panel || blind || lesson.isOpen()
+    hud.hidden = !state.ready || !!state.panel || blind
     hud.classList.toggle('chatting', state.chatOpen)
     if (sports) refreshSports()
     mode.blind.hidden = !blind
@@ -281,7 +304,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     else map.pause()
     updateTouch()
     refreshHud()
-    const enabled = !hud.hidden && !state.chatOpen && !podium
+    const enabled = !hud.hidden && !state.chatOpen && !podium && !lesson.isOpen()
     if (state.chatOpen !== typing) {
       typing = state.chatOpen
       bus.emit('chat:typing', typing)
@@ -304,7 +327,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   }
 
   function chat(expanded: boolean) {
-    if (!state.ready || state.panel || blind) return
+    if (!state.ready || state.panel || blind || lesson.isOpen()) return
     state.chatOpen = expanded
     layout()
     if (!expanded) document.getElementById('game-canvas')?.focus({ preventScroll: true })
@@ -373,6 +396,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   })
   on('avatar:profile', profile => {
     state.profile = profile
+    refreshHud()
     lobby.refresh()
     settings.refresh()
   })
@@ -387,7 +411,14 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   on('gameplay:state', gameplay => {
     const modeChanged = gameplay.mode !== state.gameplay.mode
     state.gameplay = gameplay
-    if (modeChanged) lesson.close()
+    if (gameplay.mode === 'worst-class' && gameplay.lesson) {
+      if (!lesson.isOpen()) {
+        state.chatOpen = false
+        lesson.open()
+        layout()
+      }
+      lesson.sync(gameplay.lesson,state.session.localId,state.session.isHost)
+    } else if (modeChanged) lesson.close()
     if (modeChanged) {
       feedback.clearTransient()
       mode.setActiveBuffs([])

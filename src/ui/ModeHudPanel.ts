@@ -234,7 +234,7 @@ export function createModeHudPanel(context: Context) {
     combat.refresh()
     const local = life(state)
     refreshBoard(hideSeek)
-    element.hidden = mode === 'bike-race' || mode === 'free-roam' || (local === 'ghost' && board.hidden)
+    element.hidden = mode === 'worst-class' || mode === 'bike-race' || mode === 'free-roam' || (local === 'ghost' && board.hidden)
     element.classList.toggle('spectating', local === 'ghost')
     demolition.hidden = mode !== 'demolition'
     game.hidden = mode !== 'hide-and-seek' || local === 'ghost'

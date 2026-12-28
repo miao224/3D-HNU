@@ -1,3 +1,6 @@
+import { Vector3 } from 'three'
+import { RaccoonMascot, RACCOON_MASCOT_POSITION } from '../gameplay/RaccoonMascot'
+import { MECHANICAL_PLAZA } from '../gameplay/WorstClassMode'
 import { createSoundEngine } from '../audio'
 import { createAvatarSystem } from '../avatar'
 import { createControls } from '../controls'
@@ -66,7 +69,13 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   let emote: EmoteId = 'none'
   let emoteTime = 0
   let zakouBubble: AvatarPoseState['speechBubble'] = null
-  let zakouCooldown = 0
+  let zakouNext = 0
+  let mascot: RaccoonMascot | undefined
+  let nearMascot = false
+  let wearingHood = false
+  let campusEnabled = false
+  let wasGrounded = false
+  const mascotVisitor = new Vector3()
   let morphedPropId: string | null = null
   let avatarRequest = 0
   let started = false
@@ -83,6 +92,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     if (listeners.signal.aborted) return
     listeners.abort()
     engine.stop()
+    mascot?.dispose()
     bus.clear()
     if (typeof window !== 'undefined' && '__HNU_QA__' in window) {
       delete (window as unknown as Record<string, unknown>).__HNU_QA__
@@ -127,6 +137,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     world.setTimeOfDay(settings.timeOfDay)
     spawn = await loadPlayableCampus(bus, world, physics, listeners.signal)
     if (!spawn || listeners.signal.aborted) return
+    const { x, y, z } = RACCOON_MASCOT_POSITION
+    const floor = world.getGroundHeightAt?.(x,z,y+.5)
+    if (floor != null && Math.abs(floor-y) < .2) {
+      mascot = new RaccoonMascot(floor)
+      scene.add(mascot.root)
+    }
     controls.init(canvas, camera, physics)
     bus.emit('controls:sensitivity', { value: settings.lookSensitivity })
     bus.emit('ui:settings-changed', { ...settings })
@@ -295,7 +311,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     publishState()
   })
   bus.on('network:players', players => {
-    if (!joining) return
+    if (!joining || lastMode === 'worst-class') return
     const { hostId, peerIds } = network.getSession()
     if (!hostId || players.length < peerIds.length || !players.length) return
     joining = false
@@ -322,21 +338,36 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   bus.on('gameplay:state', state => {
     arena = activeHuntArena(world, state)
     lifeState = state.localLifeState ?? 'alive'
-    syncGameplayHud(state.mode !== lastMode)
-    if (state.mode !== lastMode && state.mode === 'demolition') guideDemolition(state)
+    const previousMode = lastMode
     lastMode = state.mode
+    syncGameplayHud(state.mode !== previousMode)
+    if (state.mode !== previousMode && state.mode === 'demolition') guideDemolition(state)
+    if (previousMode === 'worst-class' && state.mode !== previousMode) {
+      // Leave the physical lectern clear after restoring the campus scene.
+      const entrance = landmarks.find(p => p.id === 'mechanical')
+      if (entrance && state.mode === 'free-roam') teleport(entrance,false)
+      if (campusEnabled && !window.matchMedia('(pointer: coarse)').matches) controls.setPointerLockEnabled?.(true)
+    }
+    if (state.mode === 'worst-class' && previousMode !== state.mode) {
+      const place = world.getLandmarks().find(p => p.id === 'mechanical')
+      if (place) teleport({...place, position:MECHANICAL_PLAZA},false)
+      joining = false
+    }
     publishState()
   })
   bus.on('gameplay:demolition', event => {
     const session = network.getSession()
     if (session.isHost && session.status === 'connected') network.broadcastDemolition(event)
   })
+  bus.on('lesson:bell', () => sound.playClassBell?.())
+  bus.on('lesson:hit', () => sound.playDeskSlam?.())
   bus.on('audio:play', ({ id, position }) => sound.play(id, position))
   bus.on('world:teleport', id => {
     const destination = landmarks.find(item => item.id === id)
     if (destination) teleport(destination)
   })
   bus.on('controls:enabled', enabled => {
+    campusEnabled = enabled
     controls.setEnabled(enabled)
     // Avoid running the simulation and announcing discoveries behind the lobby.
     if (enabled && !started) {
@@ -420,6 +451,20 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       }
     }
   })
+  function shout(auto: boolean) {
+    const now = Date.now()
+    if ((!campusEnabled && lastMode !== 'worst-class') || now < zakouNext || lifeState !== 'alive' || profile.presetId !== 'raccoon'
+      || sanctuaryId(position) === 'dongfanghong_mao_statue' || (auto && Math.random() >= .45)) return
+    zakouNext = now + 3500
+    zakouBubble = {id:'zakou-'+now,text:auto ? '「杂口！」' : '「杂口！！！」',channel:'all',expiresAt:zakouNext}
+    sound.playZakouShout?.(position)
+    bus.emit('zakou:shout')
+  }
+  bus.on('zakou:auto', () => shout(true))
+  bus.on('controls:interact', () => {
+    if (campusEnabled && nearMascot && mascot?.canInteract(mascotVisitor.set(...position)))
+      mascot.interact(profile.presetId,wearingHood,sound)
+  })
   bus.on('avatar:emote', id => {
     if (lifeState !== 'alive') return
     if (sanctuaryId(position) === 'dongfanghong_mao_statue') {
@@ -429,14 +474,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
     if (id === 'zakou' && profile.presetId !== 'raccoon') return
     emote = emote === id ? 'none' : id
-    if (id === 'zakou') {
-      const now = Date.now()
-      if (zakouCooldown <= 0) {
-        zakouBubble = { id: `zakou-${now}`, text: '「杂口！！！」', channel: 'all', expiresAt: now + 3500 }
-        zakouCooldown = 3.5
-        sound.playZakouShout?.(position)
-      }
-    }
+    if (id === 'zakou') shout(false)
     emoteTime = 0
   })
   bus.on('avatar:morph', id => {
@@ -456,6 +494,9 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     : place)
   if (landmarks.some(p => p.id === 'mechanical')) landmarks.push({ id:'bike_start', category:'sports-lake', name:'🚲 单车大赛起点', subtitle:'共享单车大赛 · 南校区操场',
     position:[176,-3.1,12], lookAt:[170,-1.2,12], chunkId:'core_plaza' })
+  if (mascot) landmarks.push({id:'zakou', category:'sports-lake', name:'🦝 杂口小浣熊',
+    subtitle:'南校区操场 · 靠近按 E 互动', position:[mascot.position.x,mascot.position.y+.03,mascot.position.z+3],
+    lookAt:[mascot.position.x,mascot.position.y+1.28,mascot.position.z],chunkId:'core_plaza'})
   bus.emit('world:ready', {
     landmarks,
     propCatalog: world.getPropCatalog(),
@@ -499,16 +540,28 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       avatar.setLocalMorphProp(null)
     }
     emoteTime += dt
-    zakouCooldown = Math.max(0, zakouCooldown - dt)
+    if (wasGrounded && !player.grounded && player.velocity[1] > 0 && input.jump) shout(true)
+    wasGrounded = player.grounded
+    if (profile.presetId !== 'raccoon') {
+      zakouBubble = null
+      if (emote === 'zakou') emote = 'none'
+    }
     if (zakouBubble && zakouBubble.expiresAt <= Date.now()) zakouBubble = null
     if ((emote === 'sit' && (input.jump || input.forward || input.right)) ||
-        ((emote === 'wave' || emote === 'cheer') && emoteTime > 3)) emote = 'none'
+        ((emote === 'wave' || emote === 'cheer' || emote === 'zakou') && emoteTime > 3)) emote = 'none'
     const pose: AvatarPoseState = {
       position: player.position, grounded: player.grounded, yaw: input.yaw, pitch: input.pitch,
       speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId, lifeState, speechBubble: zakouBubble,
     }
     controls.updateCamera(pose, dt)
     gameplay.update(dt, pose, input)
+    if (mascot) {
+      mascot.update(dt,mascotVisitor.set(...player.position))
+      wearingHood = !!pose.hasMiejianguoHood
+      const near = lifeState === 'alive' && !pose.ridingBike && !pose.morphedPropId &&
+        lastMode !== 'bike-race' && lastMode !== 'worst-class' && mascot.canInteract(mascotVisitor)
+      if (near !== nearMascot) bus.emit('zakou:near',nearMascot = near)
+    }
     syncGameplayHud()
     avatar.updateLocal(pose, dt)
     avatar.syncRemotePlayers(gameplay.remotePlayers(), dt)

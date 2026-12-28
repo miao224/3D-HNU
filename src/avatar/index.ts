@@ -177,6 +177,7 @@ export class AvatarSystem implements IAvatarSystem {
     const bubble = pose.speechBubble
     if (bubble && bubble.id !== bubbleOn(root)?.id) this.showSpeechBubble(root.userData.peerId, bubble)
     const active = bubbleOn(root)
+    if (active?.id.startsWith('zakou-') && !bubble) active.dispose()
     if (active && (!active.update() || (active.channel === 'ghost' && !this.localViewerGhost))) active.dispose()
     if (pose.lifeState === 'ghost') ghostOn(root)?.update(dt)
     const ring = root.userData.downedRing as Mesh | undefined
@@ -258,7 +259,11 @@ export class AvatarSystem implements IAvatarSystem {
     this.localRoot.rotation.y = pose.yaw
     this.setLocalLifeState(pose.lifeState ?? this.localLifeState)
     this.updateVisuals(this.localRoot, pose, dt)
-    if (this.camera) bubbleOn(this.localRoot)?.fitLocal(this.camera)
+    const speech = bubbleOn(this.localRoot)
+    if (speech && this.camera) {
+      speech.sprite.position.y = pose.ridingBike ? 2.97 : pose.hasMiejianguoHood ? 2.65 : 2.23
+      speech.fitLocal(this.camera)
+    }
     const eye = this.target.copy(this.localRoot.position)
     eye.y += 1.54
     this.localRoot.visible = this.cameraMode === 'third-person' &&

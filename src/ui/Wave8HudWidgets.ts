@@ -57,7 +57,7 @@ export class Wave8HudWidgets {
   private readonly sprint: HTMLButtonElement
   private readonly podium = el('dialog', 'w8-podium')
   private readonly standings = el('ol')
-  private readonly actions = el('div', 'w8-actions')
+  readonly actions = el('div', 'w8-actions')
 
   constructor(callbacks: Wave8Actions = {}) {
     const { signal } = this.lifetime
@@ -78,6 +78,7 @@ export class Wave8HudWidgets {
       button.dataset.item = item
       const detail = el('b')
       button.append(el('span', '', title), detail)
+      if (item !== 'helmet') button.append(el('kbd','',item === 'gun' ? 'Q' : 'G'))
       this.items.set(item, { button, detail })
       this.gear.append(button)
     }
@@ -86,7 +87,10 @@ export class Wave8HudWidgets {
     this.race.setAttribute('aria-label', '单车竞速')
     this.race.append(this.place, this.checkpoint, this.speed, this.nitro)
     this.sprint = control('⚡ 冲刺', 'w8-primary', callbacks.onSprint)
-    this.bike.append(control('🔔 车铃', 'w8-bell', callbacks.onBell), this.sprint)
+    const bell = control('🔔 车铃', 'w8-bell', callbacks.onBell)
+    bell.append(el('kbd','','R'))
+    this.sprint.append(el('kbd','','Shift'))
+    this.bike.append(bell,this.sprint)
     this.podium.setAttribute('aria-label', '单车赛成绩')
     const finish = (callback?: () => void) => {
       this.setPodium(null)
@@ -111,6 +115,7 @@ export class Wave8HudWidgets {
       button.hidden = item === 'helmet' ? !helmet : !count
       if (button.hidden) continue
       visible = true
+      if (item !== 'helmet') detail.dataset.count = '×'+count
       updateText(detail, item === 'helmet' && helmet
         ? [helmet.hp ? '+' + helmet.hp + ' HP' : '', helmet.shield ? '护盾 ' + helmet.shield : ''].filter(Boolean).join(' / ')
         : (item === 'gun' ? '[Q]' : '[G]') + ' ×' + count)

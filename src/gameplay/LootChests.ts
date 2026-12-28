@@ -30,6 +30,7 @@ export interface ChestSlot {
   position: Vec3 // feet
   rarity: ChestRarity
   active: boolean
+  openedBy?: string
   openings: number
   respawnInSec: number
 }
@@ -51,6 +52,7 @@ export interface ChestOptions {
   camera?: { position: Vector3 }
   sound?: Pick<ISoundEngine, 'playChestOpen'>
   rewards?: { powerUps: Pick<PowerUps, 'grant'>; gear: Pick<Gear, 'giveWeb' | 'snapshot' | 'apply'>; memes: Pick<MemeItems, 'grant'> }
+  onReplicaOpen?: (actorId: string) => void
   onOpen?: (event: ChestOpen) => void
 }
 
@@ -175,6 +177,7 @@ export class LootChests {
   }
 
   private open(actorId: string, slot: ChestSlot): ChestOpen {
+    slot.openedBy = actorId
     slot.openings++
     slot.active = false
     slot.respawnInSec = TIERS[slot.rarity].seconds
@@ -238,8 +241,11 @@ export class LootChests {
       const value = state.slots[i]
       if (value?.id !== slot.id || !Number.isFinite(value.respawnInSec) || !Number.isSafeInteger(value.openings)) continue
       const duration = TIERS[slot.rarity].seconds
-      if (!value.active && value.openings > slot.openings && value.respawnInSec > duration - .5)
+      if (!value.active && value.openings > slot.openings && value.respawnInSec > duration - .5) {
         this.options.sound?.playChestOpen?.(slot.rarity, slot.position)
+        if (value.openedBy) this.options.onReplicaOpen?.(value.openedBy)
+      }
+      slot.openedBy = value.openedBy
       slot.openings = value.openings
       slot.active = value.active
       slot.respawnInSec = value.active ? 0 : Math.max(0, Math.min(duration, value.respawnInSec))

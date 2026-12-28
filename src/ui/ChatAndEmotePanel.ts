@@ -2,7 +2,6 @@ import type { EmoteId } from '../types/avatar'
 import { button, el, group, label, life, type Context } from './dom'
 
 const emotes: [EmoteId, string][] = [
-  ['zakou', '\ud83e\udd9d 杂口！'],
   ['wave', '挥手'], ['cheer', '欢呼'], ['dance', '跳舞'], ['sit', '坐下'],
 ]
 const phrases = ['先合作炸他！', '别炸我，结盟！', '救救我！', '我在楼里！', '哈哈炸飞了！']

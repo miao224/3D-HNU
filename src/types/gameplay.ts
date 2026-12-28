@@ -6,7 +6,7 @@ import type { PowerUpSnapshot } from './powerups'
 import type { IPhysicsWorld } from './physics'
 import type { HideSeekArenaId, IWorldSystem, Vec3 } from './world'
 
-export type GameModeId = 'free-roam' | 'demolition' | 'hide-and-seek' | 'bike-race'
+export type GameModeId = 'free-roam' | 'demolition' | 'hide-and-seek' | 'bike-race' | 'worst-class'
 export type WeaponId = 'c4' | 'firework-rpg' | 'shock-grenade'
 
 export interface DemolitionEvent {
@@ -101,6 +101,7 @@ export type RevivePromptState = {
 /** Network-safe requests. The host validates the actor and resolves hits. */
 export type GameplayAction =
   | { type: 'backward-gun' | 'throw-fish' | 'open-chest' | 'race-restart' }
+  | import('../gameplay/WorstClassMode').LessonAction
   | { type: 'bike-input'; round: number; sequence: number; input: import('../gameplay/BikeRaceMode').BikeInput }
   | { type: 'web-shot'; origin: Vec3; direction: Vec3 }
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
@@ -125,6 +126,7 @@ export interface GearSnapshot {
   shot?: { id: string; by: string; hit?: string; from: Vec3; to: Vec3 }
 }
 export interface RoundExtras {
+  lesson?: import('../gameplay/WorstClassMode').LessonSnapshot
   chests?: import('../gameplay/LootChests').ChestSnapshot
   memes?: import('../gameplay/MemeItems').MemeSnapshot
   race?: import('../gameplay/BikeRaceMode').BikeRaceSnapshot
@@ -198,6 +200,8 @@ export interface ISoundEngine {
   playBackwardGun?(at?: Vec3): void
   playVinegarFishThrow?(at?: Vec3): void
   playVinegarFishSplat?(at?: Vec3): void
+  playClassBell?(): void
+  playDeskSlam?(): void
   playZakouShout?(at?: Vec3): void
   playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void

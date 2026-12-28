@@ -64,6 +64,20 @@ function setupControls() {
 }
 
 describe('dual-platform input', () => {
+  it('maps C to a single raccoon emote and clears held movement when suspended', () => {
+    const {bus,input,down,sample} = setupControls()
+    const emote = vi.fn()
+    bus.on('avatar:emote',emote)
+    down('KeyW')
+    down('KeyC')
+    down('KeyC',{repeat:true})
+    input.setEnabled(false)
+    input.setEnabled(true)
+    expect(emote).toHaveBeenCalledExactlyOnceWith('zakou')
+    expect(sample().forward).toBe(0)
+    input.dispose()
+  })
+
   it('normalizes direct and live sensitivity changes, including while paused, and unsubscribes', () => {
     const { input, bus } = setupControls()
     expect(input.getLookSensitivity()).toBe(1)

@@ -46,7 +46,7 @@ export class Gear {
   private lastShot?: string
   private sync = 0
 
-  constructor(private readonly ctx: GameplayContext, private readonly bus: IEventBus, readonly mode: GameModeId) {
+  constructor(private readonly ctx: GameplayContext, private readonly bus: IEventBus, readonly mode: Exclude<GameModeId, 'worst-class'>) {
     this.display = new GearDisplay(ctx.scene)
     this.tuning = PACK[mode]
   }

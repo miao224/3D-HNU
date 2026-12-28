@@ -15,7 +15,16 @@ export const portraits: Portrait[] = [
     id: 'raccoon', name: '杂口小浣熊',
     palette: ['#c9c0b8', '#34343a', '#9c9288', '#8de7ff'],
     back: `<path fill="#7c746e" d="M20 82Q4 70 12 52Q22 35 34 51L27 68Z"/><path fill="#34343a" d="M18 52Q10 62 17 73L25 69Z"/>`,
-    fringe: `<path fill="#34343a" d="M22 47Q60 29 98 47L91 67Q60 55 29 67Z"/><path fill="#ede6dc" d="M48 72Q60 83 72 72L68 84H52Z"/>`,
+    fringe: `<path fill="#b91c3c" d="M28 76H92L84 91L60 96L36 91Z"/>
+      <circle fill="#ffcb64" cx="60" cy="95" r="6"/>
+      <path fill="#494248" stroke="#fff7e7" stroke-width="5" d="M21 48L22 10L52 28H68L98 10L99 48Z"/>
+      <ellipse fill="#958980" cx="60" cy="53" rx="46" ry="36"/>
+      <path fill="#383340" d="M14 53Q32 30 60 45Q88 30 106 53Q91 81 60 68Q29 81 14 53Z"/>
+      <g fill="#8de7ff"><circle cx="42" cy="55" r="9"/><circle cx="78" cy="55" r="9"/></g>
+      <g fill="#25232c"><circle cx="43" cy="55" r="6"/><circle cx="77" cy="55" r="6"/></g>
+      <g fill="white"><circle cx="40" cy="52" r="3"/><circle cx="74" cy="52" r="3"/></g>
+      <ellipse fill="#fff5db" cx="60" cy="73" rx="20" ry="14"/>
+      <path fill="#342d35" d="M51 67Q60 62 69 67Q60 81 51 67Z"/>`,
     uniform: `<path fill="#31566b" d="M18 108Q20 84 43 80L60 91 77 80Q100 86 102 108Z"/><path fill="#c88643" d="M51 91H69V106H51Z"/>`,
   },
   {

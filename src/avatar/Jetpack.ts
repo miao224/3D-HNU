@@ -94,6 +94,7 @@ export function equip(root: Group, equipped: boolean, thrust: boolean, dt: numbe
     const wide = root.userData.presetId === 'thunder-spider'
     const torso = root.userData.parts?.torso
     mount.position.set(0, torso ? .29 : 1.03, wide ? .545 : root.userData.presetId === 'tech-hoodie' ? .405 : .355)
+    if (root.userData.raccoon) mount.position.set(0,.26,.438)
     ;(torso ?? root).add(mount)
     pack = root.userData.pack = new Jetpack()
     mount.add(pack.root)

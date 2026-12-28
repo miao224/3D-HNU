@@ -1,3 +1,4 @@
+import { WorstClassMode } from './WorstClassMode'
 import { CampusActivities } from './CampusActivities'
 import { LootChests, labels, TIERS } from './LootChests'
 import { MemeItems } from './MemeItems'
@@ -61,6 +62,7 @@ export class ModeManager implements IGameplaySystem {
   private powerups?: PowerUps
   private chests?: LootChests
   private memes?: MemeItems
+  private lesson?: WorstClassMode
   private activities?: CampusActivities
   private pickupRound?: number
   private pickupArena?: string
@@ -178,6 +180,12 @@ export class ModeManager implements IGameplaySystem {
   private enter(): void {
     if (!this.context) return
     const { scene, world } = this.context
+    if (this.mode === 'worst-class') {
+      this.lesson = new WorstClassMode()
+      this.bus.emit('gear:hud',{fuel:-1,time:0,web:'',root:0,immune:0,blocked:false})
+      this.context.sound.setMode?.(this.mode)
+      return
+    }
     this.gear = new Gear(this.context,this.bus,this.mode)
     if (this.mode !== 'free-roam' && world.getLandmarks().length === 0 && !scene.environment) {
       // The bootstrap world has no sun. Keep the procedural props readable.
@@ -214,6 +222,7 @@ export class ModeManager implements IGameplaySystem {
         scene, physics, sound, gear:this.gear, isHost: () => network.getSession().isHost,
         rules: new BlastRules(world.getLandmarks(), world.getDestructibleSpecs()),
         actor: id => this.pose && this.actors(this.pose).find(a => a.id === id),
+        onUse: id => { if (id === network.getSession().localId) this.bus.emit('zakou:auto') },
         toast: (id,text) => { if (id === network.getSession().localId) this.bus.emit('ui:toast',{ level:'info', text }) },
         impulse: (id,v) => { if (id === network.getSession().localId) physics.applyPlayerImpulse?.(v) },
         damage: (by,id,damage) => this.demolition?.pvp.handleAction({
@@ -243,8 +252,11 @@ export class ModeManager implements IGameplaySystem {
       isHost:() => ctx.network.getSession().isHost,
       positionOf:id => this.pose && this.actors(this.pose).find(a => a.id === id && a.alive)?.position,
       rewards:{ gear:this.gear, powerUps:this.powerups, memes:this.memes },
+      onReplicaOpen: id => { if (id === ctx.network.getSession().localId) this.bus.emit('zakou:auto') },
       onOpen:({actorId,rarity,loot}) => {
-        if (actorId === ctx.network.getSession().localId) this.bus.emit('ui:toast', {
+        if (actorId !== ctx.network.getSession().localId) return
+        this.bus.emit('zakou:auto')
+        this.bus.emit('ui:toast', {
           level:'success', text:TIERS[rarity].text + ' · ' + labels[loot],
         })
       },
@@ -253,6 +265,7 @@ export class ModeManager implements IGameplaySystem {
   }
 
   private leave(): void {
+    this.lesson = undefined
     this.activities?.dispose()
     this.activities = undefined
     this.chests?.dispose()
@@ -329,6 +342,11 @@ export class ModeManager implements IGameplaySystem {
       return
     }
     if (!session.isHost || !participants(ctx, session).has(actorId)) return
+    if (action.type === 'lesson-select' || action.type === 'lesson-start' ||
+        action.type === 'lesson-tap' || action.type === 'lesson-ready') {
+      if (this.lesson?.action(action,actorId,this.teachers(session),session.localId)) this.publish()
+      return
+    }
     if (action.type === 'bike-input') {
       this.activities?.race?.submitInput(actorId,action.round,action.sequence,action.input)
       return
@@ -375,6 +393,12 @@ export class ModeManager implements IGameplaySystem {
     this.hunt?.handleAction(action, actorId)
   }
 
+  private teachers(session: NetworkSession) {
+    const peers = this.context!.network.getRemotePlayers()
+    return new Map([...participants(this.context!,session)].map(id => [id,
+      (id === session.localId ? this.nickname : peers.find(p => p.peerId === id)?.nickname) || '湖大学子']))
+  }
+
   private sessionChanged(session: NetworkSession): void {
     if (this.previousHost !== session.hostId || this.previousLocal !== session.localId) {
       // Never turn client-only predicted shots into authoritative hits after
@@ -391,6 +415,10 @@ export class ModeManager implements IGameplaySystem {
       if (this.pickupRound !== undefined) this.spawnLoot(this.pickupRound)
       this.revision = -1
       this.room = session.roomCode
+    }
+    if (this.lesson && session.isHost) {
+      this.lesson.reconcile(this.teachers(session))
+      this.publish()
     }
     this.activities?.sessionChanged(session, this.nickname)
     this.demolition?.pvp.sessionChanged(session, differentRoom)
@@ -422,6 +450,7 @@ export class ModeManager implements IGameplaySystem {
     } else this.demolition?.applySnapshot(snapshot, false)
     this.hunt?.applyState(snapshot.hideSeek)
     this.syncRoundPickups()
+    if (snapshot.lesson) this.lesson?.apply(snapshot.lesson)
     if (snapshot.race) this.activities?.race?.applySnapshot(snapshot.race)
     if (snapshot.chests && this.pickupRound !== snapshot.chests.seed) {
       this.teleport.reset()
@@ -477,6 +506,7 @@ export class ModeManager implements IGameplaySystem {
       ...hud,
       ...(health && {localHp:health.hp,localMaxHp:health.maxHp}),
       ...(this.memes && {memes:this.memes.getSnapshot()}),
+      ...(this.lesson && {lesson:this.lesson.snapshot}),
       ...(race && {race}),
       ...(this.chests && {chests:this.chests.getSnapshot()}),
       hideSeek: this.hunt?.getState() ?? lobby(this.scores),
@@ -492,6 +522,7 @@ export class ModeManager implements IGameplaySystem {
     const phase = this.hunt?.phase
     const life = (this.demolition?.pvp.lifeState ?? this.hunt?.lifeState ?? 'alive') as 'alive' | 'downed' | 'ghost'
     const policy = teleportPolicyFor(this.mode, role, phase, life, this.teleport)
+    if (this.lesson) return { ...policy, allowed:false, reason:'上课期间无法传送' }
     if (this.mode === 'bike-race') return { ...policy, allowed:false, reason:'比赛中无法传送' }
     if (session && this.memes && !this.memes.canTeleport(session.localId))
       return { ...policy, allowed:false, reason:'呕吐中，暂时无法传送' }
@@ -614,6 +645,7 @@ export class ModeManager implements IGameplaySystem {
   update(dt: number, localPose: AvatarPoseState, input?: ControlFrame): void {
     if (!this.context || !Number.isFinite(dt) || dt < 0) return
     this.pose = localPose
+    if (this.lesson && this.context.network.getSession().isHost && this.lesson.update()) this.publish()
     this.teleport.advance(dt)
     const active = this.hunt && (this.hunt.phase === 'seeking' || this.hunt.phase === 'hiding')
     if (this.gear?.update(dt,localPose,this.actors(localPose),active ? this.hunt?.activeArena : undefined)) this.publish()

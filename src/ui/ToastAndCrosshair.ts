@@ -12,7 +12,7 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
   const stack = el('div', 'toast-stack')
   stack.setAttribute('role', 'status')
   stack.setAttribute('aria-live', 'polite')
-  const cursor = el('div', 'cursor-lock-pill', '鼠标已显示 · 按 ESC 或点画面隐藏锁定视角')
+  const cursor = el('div', 'cursor-lock-pill', 'ESC 锁定视角')
   element.append(crosshair, cursor, stack)
   let locked = !!document.pointerLockElement
   const active = new Map<HTMLElement, number>()
@@ -62,8 +62,9 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
       element.dataset.layer = layer
       clearTransient()
     }
-    const playing = state.ready && layer === 'game'
-    cursor.hidden = !playing || state.touch || locked
+    const playing = state.ready && layer === 'game' && state.gameplay.mode !== 'worst-class'
+    cursor.hidden = !playing || state.touch
+    cursor.textContent = locked ? 'ESC 解锁鼠标' : 'ESC 锁定视角'
     crosshair.hidden = !playing || life(state) !== 'alive'
       || !(locked || state.gameplay.mode === 'demolition' || isSeeker(state))
   }

@@ -400,3 +400,18 @@
   justify-self: center;
   max-height: 100%;
 }
+
+.welcome-card { --space: clamp(7px,1.4dvh,14px); border: var(--line); background: linear-gradient(140deg,#fffcfaf0,#fff5f2dc); }
+.lobby-modes { grid-column: 1 / -1; gap: 3px; padding: 4px; background: #e9d8d548; border: var(--line); }
+.lobby-modes .segment-item { flex: 1 0 auto; font-size: clamp(10px,2.8vw,13px); padding: 0 3px; min-height: 38px; }
+.presets { grid-template-columns: repeat(6,minmax(0,1fr)); }
+.preset .button-text { white-space: normal; line-height: 1.25; text-wrap: balance; }
+@media (max-width: 640px) {
+  .welcome-card .presets, .wardrobe .presets { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .portrait { height: 62px; background: #fff3ee; }
+  .portrait svg { height: 100%; }
+  .welcome-card .preset .button-text { min-height: 21px; }
+  .lobby-modes .segment-item { padding: 0 1px; }
+  .lobby-modes { padding: 3px; gap: 1px; }
+  .nickname-help { display: none; }
+}
