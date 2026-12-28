@@ -346,6 +346,25 @@ describe('host race', () => {
 })
 
 describe('pooled visuals', () => {
+  it('uses bright double-sided materials for gate and boost-pad geometry', () => {
+    const course = new BikeRaceCourse()
+    try {
+      const meshes: Mesh[] = []
+      course.root.traverse(object => { if (object instanceof Mesh) meshes.push(object) })
+      const instanced = meshes.filter(mesh => mesh instanceof InstancedMesh)
+      expect(instanced.length).toBeGreaterThan(0)
+      const dark = instanced.filter(mesh => {
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+        return material.color.getHex() === 0x10233c || material.color.getHex() === 0x0f172a ||
+          material.color.getHex() === 0x111827
+      })
+      expect(dark).toHaveLength(0)
+      const gateMaterials = instanced.map(mesh => Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)
+      expect(gateMaterials.some(material => material.color.getHex() === 0xc6264e && material.side === DoubleSide)).toBe(true)
+      expect(gateMaterials.some(material => material.color.getHex() === 0xffb52e && material.side === DoubleSide)).toBe(true)
+    } finally { course.dispose() }
+  })
+
   it('rolls by actual wheel radius, leans into turns, and preserves an externally mounted avatar', () => {
     const a = new SharedBikeMesh(), b = new SharedBikeMesh('meituan-yellow')
     const rider = new Group()

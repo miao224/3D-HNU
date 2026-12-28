@@ -156,11 +156,11 @@ function across(p: Vec3, target: CoursePoint) {
 
 /** Signed, forward-only plane crossing. Interpolate the exact time of passage
  * so frame order cannot decide a photo finish. */
-function crossing(a: Vec3, b: Vec3, gate: CoursePoint, width: number) {
+function crossing(a: Vec3, b: Vec3, gate: CoursePoint, width: number, verticalTolerance = 1.4) {
   const start = along(a, gate), end = along(b, gate)
   if (start >= 0 || end < 0) return
   const t = -start/(end-start)
-  if (Math.abs(a[1]+(b[1]-a[1])*t-gate.position[1]) > 1.4) return
+  if (Math.abs(a[1]+(b[1]-a[1])*t-gate.position[1]) > verticalTolerance) return
   if (Math.abs(across(a, gate)*(1-t)+across(b, gate)*t) <= width) return t
 }
 
@@ -539,7 +539,11 @@ export class BikeRaceMode {
       r.motion.cooldownSec = d.cooldownSec = 0
       d.boosting = true
     }
-    const t = crossing(from, to, BIKE_CHECKPOINTS[d.checkpointIndex], GATE_HALF_WIDTH)
+    // A ramp lifts the rendered bike by 3.5 m. The simulation position stays
+    // on the road, but accepting the full jump envelope also keeps snapshots
+    // from missing a gate when a motor reports the lifted position.
+    const t = crossing(from, to, BIKE_CHECKPOINTS[d.checkpointIndex], GATE_HALF_WIDTH,
+      d.status.air ? 4.25 : 1.4)
     if (t === undefined) return
     d.checkpointIndex++
     if (d.checkpointIndex < BIKE_CHECKPOINTS.length) {

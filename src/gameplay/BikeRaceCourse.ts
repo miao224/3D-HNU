@@ -114,21 +114,30 @@ function itemPaint() {
 }
 
 function gateLabel(text: string) {
-  const material = new MeshBasicMaterial({ color: 0xffffff })
+  // Signs are shown from both approaches. Keep the fallback bright as well so
+  // headless rendering and a canvas failure never leave a dark backing plate.
+  const material = new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide, toneMapped: false })
   if (typeof document === 'undefined') return material
   const canvas = document.createElement('canvas')
   canvas.width = 768
   canvas.height = 96
   const ctx = canvas.getContext('2d')
   if (ctx) {
-    ctx.fillStyle = '#10233c'
+    // The previous navy backing was rendered as a black slab at every gate.
+    // Use the campus crimson palette and a gold keyline instead.
+    ctx.fillStyle = '#c6264e'
     ctx.fillRect(0, 0, 768, 96)
+    if (typeof ctx.strokeRect === 'function') {
+      ctx.strokeStyle = '#ffd35a'
+      ctx.lineWidth = 8
+      ctx.strokeRect(4, 4, 760, 88)
+    }
     ctx.fillStyle = '#eafffa'
     ctx.font = '900 60px system-ui'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(text, 384, 50, 626)
-    ctx.fillStyle = '#55ffcd'
+    ctx.fillStyle = '#ffe27a'
     for (const x of [0, 720]) for (let i = 0; i < 8; i++) {
       ctx.fillRect(x+((i+Math.floor(i/2))%2)*24, Math.floor(i/2)*24, 24, 24)
     }
@@ -154,9 +163,12 @@ export class BikeRaceCourse {
     this.root.name = 'south-campus-bike-race'
     const box = new BoxGeometry()
     const sign = new PlaneGeometry(6.7, .84)
-    const midnight = new MeshBasicMaterial({ color: 0x10233c })
-    const neon = new MeshBasicMaterial({ color: 0x5cfff2 })
+    // Keep every large gate surface bright and unlit so backfaces cannot turn
+    // into the dark blobs that were visible beside each checkpoint.
+    const gateCrimson = new MeshBasicMaterial({ color: 0xc6264e, side: DoubleSide, toneMapped: false })
+    const neon = new MeshBasicMaterial({ color: 0x5cfff2, side: DoubleSide, toneMapped: false })
     const green = new MeshBasicMaterial({ color: 0x4dff80, side: DoubleSide })
+    const padGold = new MeshBasicMaterial({ color: 0xffb52e, side: DoubleSide, toneMapped: false })
     const height = ([x,y,z]: Vec3) => ground?.(x,z,y+.55) ?? y
     const place = (obj: Object3D, p: CoursePoint, lift = 0) => {
       obj.position.set(p.position[0], height(p.position)+lift, p.position[2])
@@ -177,11 +189,11 @@ export class BikeRaceCourse {
       this.gates.push(gate)
       this.root.add(gate)
       for (const s of [-1, 1]) {
-        block(gate, midnight, [.33, 4.9, .4], [s*3.52, 2.1, 0])
+        block(gate, gateCrimson, [.33, 4.9, .4], [s*3.52, 2.1, 0])
         block(gate, neon, [.095, 4.3, .43], [s*3.35, 1.85, 0])
         block(gate, neon, [1.12, .15, .42], [s*3.055, 3.42, 0]).rotation.z = -s*.76
       }
-      block(gate, midnight, [7.36, .94, .4], [0, 4.08, 0])
+      block(gate, gateCrimson, [7.36, .94, .4], [0, 4.08, 0])
       block(gate, neon, [7.36, .085, .41], [0, 3.61, 0])
       const label = new Mesh(sign, gateLabel(banners.get(p.distance) ?? (i === BIKE_CHECKPOINTS.length-1
         ? '起终点  ' + p.name : String(i+1).padStart(2,'0') + '   ' + p.name)))
@@ -192,7 +204,7 @@ export class BikeRaceCourse {
       gate.add(label,reverse)
     })
     // One draw for all posts of a colour, plus the individual numbered signs.
-    for (const material of [midnight,neon]) {
+    for (const material of [gateCrimson,neon]) {
       const blocks = this.gates.flatMap(gate => gate.children.filter(o => o instanceof Mesh && o.material === material))
       const batch = new InstancedMesh(box,material,blocks.length)
       this.root.updateMatrixWorld()
@@ -236,7 +248,7 @@ export class BikeRaceCourse {
       }
     }
     for (let i = 0; i < guide.count/2; i++) chevron(guide, i*2, 12*(i+1), .66)
-    const mats = new InstancedMesh(box,midnight,BIKE_BOOST_PADS.length)
+    const mats = new InstancedMesh(box,padGold,BIKE_BOOST_PADS.length)
     const pad = new Object3D()
     pad.scale.set(4.6,.05,5.5)
     BIKE_BOOST_PADS.forEach((p, i) => {
@@ -251,7 +263,7 @@ export class BikeRaceCourse {
     this.root.add(guide,stripes,mats)
     // Low wedge and luminous arrows. The swept motor always stays on the
     // street, the jump envelope only lifts the bike and attached avatar.
-    const ramps = new InstancedMesh(box,new MeshBasicMaterial(),BIKE_RAMPS.length*9)
+    const ramps = new InstancedMesh(box,new MeshBasicMaterial({ color: 0xffb52e, side: DoubleSide, toneMapped: false }),BIKE_RAMPS.length*9)
     ramps.name = '⚡ 雷霆飞跃坡'
     let index = 0
     for (const ramp of BIKE_RAMPS) {
@@ -272,6 +284,7 @@ export class BikeRaceCourse {
         for (const side of [-1,1]) piece(side*.89,.15+depthOffset*.105,2.13,.32,k===1 ? 0xff6031 : 0xffdf45,-side*.5)
       }
     }
+    if (ramps.instanceColor) ramps.instanceColor.needsUpdate = true
     const boxes = this.pickups = new InstancedMesh(box,itemPaint(),BIKE_ITEMS.length)
     boxes.name = '⚡ 校园道具箱'
     const circles = this.circles = new InstancedMesh(new TorusGeometry(.84,.055,6,24),neon,BIKE_ITEMS.length)
