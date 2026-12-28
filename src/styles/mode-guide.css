@@ -23,5 +23,8 @@
   .guide-pill { padding: 0 6px; font-size: 12px; }
   .hud .mode-guide.visible { margin: 0; max-height: calc(100dvh - 160px); overflow: auto; }
   .hud:has(.mode-guide.visible) > :is(.mode-panel,.mobile-touch-hud,.w8-hud,.chat-panel,.sports-hud) { visibility: hidden; }
+}
+/* Reserve the bottom-right corner for the ESC hint until hud.css hides it. */
+@media (max-width: 760px) {
   .hud[data-mode="bike-race"] .mode-guide-wrap:not(:has(.visible)) { top: auto; bottom: var(--bottom); }
 }
