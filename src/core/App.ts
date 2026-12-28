@@ -309,7 +309,19 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     if (session.localId !== profile.peerId) updateProfile({ peerId: session.localId })
     publishState()
   })
+  const remoteShouts = new Map<string, string>()
   bus.on('network:players', players => {
+    for (const { peerId, presetId, pose } of players) {
+      const bubble = pose.speechBubble
+      if (presetId !== 'raccoon' || !bubble?.id.startsWith('zakou-') || bubble.channel !== 'all'
+        || remoteShouts.get(peerId) === bubble.id) continue
+      remoteShouts.set(peerId, bubble.id)
+      const [x, y, z] = pose.position
+      if (campusEnabled && bubble.expiresAt > Date.now() && (pose.lifeState ?? 'alive') === 'alive'
+        && sanctuaryId(position) !== 'dongfanghong_mao_statue' && sanctuaryId(pose.position) !== 'dongfanghong_mao_statue'
+        && Math.hypot(x - position[0], y - position[1], z - position[2]) <= 30)
+        sound.playZakouShout?.(pose.position)
+    }
     if (!joining) return
     const { hostId, peerIds } = network.getSession()
     if (!hostId || players.length < peerIds.length || !players.length) return
@@ -326,7 +338,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     gameplay.applySnapshot(snapshot)
   })
   bus.on('network:demolition', event => gameplay.applyDemolitionEvent(event))
-  bus.on('network:peer-left', id => avatar.removeRemotePlayer(id))
+  bus.on('network:peer-left', id => { remoteShouts.delete(id); avatar.removeRemotePlayer(id) })
   bus.on('physics:player', player => { position = player.position })
   bus.on('physics:teleported', onArrival)
   bus.on('physics:void-rescue', ({ to }) => {
@@ -443,7 +455,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       || sanctuaryId(position) === 'dongfanghong_mao_statue' || (auto && Math.random() >= .45)) return
     zakouNext = now + 3500
     zakouBubble = {id:'zakou-'+now,text:auto ? '「杂口！」' : '「杂口！！！」',channel:'all',expiresAt:zakouNext}
-    sound.playZakouShout?.(position)
+    // Local voice goes straight to SFX regardless of camera distance.
+    sound.playZakouShout?.()
     bus.emit('zakou:shout')
   }
   bus.on('zakou:auto', () => shout(true))
@@ -515,6 +528,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     }
     const player = bike ?? physics.stepPlayer(gameplay.modifyMovement(input), dt)
     sampling = undefined
+    position = player.position
     world.setPlayerPositionForStreaming?.(physics.streamingTarget ?? player.position)
     world.update(dt)
     if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId || zakouBubble)) {
@@ -542,15 +556,14 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     if (mascot) {
       mascot.update(dt,mascotVisitor.set(...player.position))
       wearingHood = !!pose.hasMiejianguoHood
-      const near = lifeState === 'alive' && !pose.ridingBike && !pose.morphedPropId &&
-        lastMode !== 'bike-race' && mascot.canInteract(mascotVisitor)
+      const near = lifeState === 'alive' && !pose.morphedPropId && mascot.canInteract(mascotVisitor)
       if (near !== nearMascot) bus.emit('zakou:near',nearMascot = near)
     }
     syncGameplayHud()
     avatar.updateLocal(pose, dt)
     avatar.syncRemotePlayers(gameplay.remotePlayers(), dt)
     physics.step(dt, gameplay.getDebrisMeshes())
-    sound.updateListener(camera)
+    sound.updateListener(camera, player.position)
     network.sendPose(pose, gameplay.getRole(network.getSession().localId))
   }
 }

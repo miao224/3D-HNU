@@ -62,13 +62,14 @@ function audioWindow() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
-describe('杂口 recording', () => {
-  it.each(['/', '/3D-HNU/'])('loads once under %s and shares the SFX gain and quiet zone', async base => {
+describe('鏉傚彛 recording', () => {
+  it.each(['/', '/3D-HNU/'])('loads once under %s and shares the SFX gain and respects the statue sanctuary', async base => {
     const { context, sources } = audioWindow()
     const bytes = new ArrayBuffer(12)
     const clip = { duration: 1.41 }
@@ -107,14 +108,73 @@ describe('杂口 recording', () => {
     sound.setMuted(true)
     await sound.playZakouShout()
     sound.setMuted(false)
-    await sound.playZakouShout([55, 0, 0])
-    camera.position.set(0, 1, 55)
+    await sound.playZakouShout([16, 0, 0])
+    camera.position.set(0, 1, 16)
     sound.updateListener(camera)
     expect(sources[1].stop).toHaveBeenCalledOnce()
     await sound.playZakouShout([146, 0, -50])
     expect(sources).toHaveLength(2)
     sound.dispose()
     expect(sources[0].stop).not.toHaveBeenCalled()
+  })
+
+  it.each(['free-roam', 'demolition', 'hide-and-seek', 'bike-race'] as const)(
+    'plays the first delayed recording at SFX volume over silent square music in %s', async mode => {
+      const { context, sources } = audioWindow()
+      const clip = { duration: 1.41 }
+      let resolve!: (clip: object) => void
+      const promise = new Promise<object>(done => { resolve = done })
+      Object.assign(context, { decodeAudioData: () => promise })
+      vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }))
+      const sound = new SoundEngine()
+      void sound.unlock()
+      sound.setMode(mode)
+      sound.setBgmZone('quiet-dongfanghong')
+      const camera = new PerspectiveCamera()
+      sound.updateListener(camera, [25, 0, 0])
+      sound.setVolume(.8)
+      sound.setSfxVolume(.5)
+      const first = sound.playZakouShout()
+      expect(sources).toHaveLength(0)
+      resolve(clip)
+      await first
+      const [master, music] = context.createGain.mock.results.map(result => result.value)
+      expect(music.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 12)
+      expect(master.gain.value).toBe(.4)
+      expect(sources[0].buffer).toBe(clip)
+      expect(sources[0].connect).toHaveBeenCalledWith(master)
+      expect(sources[0].start).toHaveBeenCalledOnce()
+      sound.updateListener(camera, [50, 0, 0])
+      expect(sources[0].stop).not.toHaveBeenCalled()
+      sound.setSfxVolume(0)
+      await sound.playZakouShout()
+      sound.setSfxVolume(1)
+      sound.setVolume(0)
+      await sound.playZakouShout()
+      expect(sources).toHaveLength(1)
+      sound.dispose()
+    })
+
+  it('chirps once at 600ms even in the square and ignores a late decode', async () => {
+    vi.useFakeTimers()
+    const { context, sources } = audioWindow()
+    let resolve!: (clip: object) => void
+    const promise = new Promise<object>(done => { resolve = done })
+    Object.assign(context, { decodeAudioData: () => promise })
+    vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }))
+    const sound = new SoundEngine()
+    await sound.unlock()
+    sound.updateListener(new PerspectiveCamera(), [25, 0, 0])
+    const first = sound.playZakouShout()
+    await vi.advanceTimersByTimeAsync(599)
+    expect(sources).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    await first
+    resolve({ duration: 1.41 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(context.createOscillator).toHaveBeenCalledTimes(2)
+    expect(sources).toHaveLength(3)
+    sound.dispose()
   })
 
   it.each(['offline', 'missing', 'decode'])('uses the chirp on %s failure without a rejected playback promise', async failure => {
@@ -364,7 +424,6 @@ describe('Procedural sound engine', () => {
     camera.position.set(55,1,0)
     sound.updateListener(camera)
     const before = sources.length
-    sound.playZakouShout()
     sound.playBikeCrash()
     sound.playBikeJump()
     expect(sources.length).toBe(before)

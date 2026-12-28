@@ -1,3 +1,4 @@
+import { sanctuaryId } from '../core/Monuments'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { BgmSynthesizer, type BgmZone } from './BgmSynthesizer'
 import type { IEventBus, Unsubscribe } from '../types/events'
@@ -141,7 +142,8 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   private jet?: { gain: GainNode; filter: BiquadFilterNode; source: AudioBufferSourceNode }
   private noise?: AudioBuffer
   private zakou?: Promise<AudioBuffer | undefined>
-  private readonly shouts = new Set<AudioBufferSourceNode>()
+  private readonly shouts = new Set<AudioScheduledSourceNode>()
+  private atStatue = false
   private readonly active = new Set<AudioScheduledSourceNode>()
   private readonly position = new Vector3()
   private readonly forward = new Vector3()
@@ -151,7 +153,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   private sfxVolume = 1
   private readonly listeners: Unsubscribe[] = []
   private readonly bgm = new BgmSynthesizer()
-  private unlocking = false
+  private unlocking?: Promise<void>
   private muted = false
   private disposed = false
 
@@ -176,10 +178,12 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     if (this.context?.state !== 'running') void this.unlock()
   }
 
-  async unlock(): Promise<void> {
+  unlock(): Promise<void> {
+    return this.unlocking ??= this.openAudio().finally(() => { this.unlocking = undefined })
+  }
+
+  private async openAudio(): Promise<void> {
     if (this.disposed || typeof window === 'undefined') return
-    if (this.unlocking) return
-    this.unlocking = true
     try {
       if (!this.context || this.context.state === 'closed') {
         const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
@@ -209,7 +213,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
           this.syncGain()
           // Share the in-flight decode as well as its result without delaying unlock.
           if (typeof fetch === 'function' && typeof ctx.decodeAudioData === 'function')
-            this.zakou ??= this.loadZakou(ctx)
+            this.zakou = this.loadZakou(ctx)
         } catch {
           await ctx.close()
           return
@@ -219,7 +223,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     } catch {
       // Autoplay policies and privacy modes can deny Web Audio. A subsequent
       // gesture retries without interrupting the rest of the game.
-    } finally { this.unlocking = false }
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -319,11 +323,22 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   async playZakouShout(at?: Vec3): Promise<void> {
     const ctx = this.context
     const master = this.master
-    if (!ctx || !master || this.muted || !this.volume || !this.sfxVolume || this.inQuietZone(at)) return
-    const buffer = this.zakou && await this.zakou
+    const blocked = () => this.atStatue || (at && sanctuaryId(at) === 'dongfanghong_mao_statue')
+    if (!ctx || !master || this.muted || !this.volume || !this.sfxVolume || blocked()) return
+    const recording = this.zakou
+    if (this.unlocking) await this.unlocking
+    let buffer: AudioBuffer | undefined
+    if (recording) {
+      // A slow request must not produce a second, late shout after the chirp.
+      let timer: number | undefined
+      buffer = await Promise.race([recording, new Promise<undefined>(resolve => {
+        timer = setTimeout(resolve, 600)
+      })])
+      clearTimeout(timer)
+    }
     // Loading can finish after movement, a mute or a context change.
     if (ctx !== this.context || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume
-      || this.inQuietZone(at) || this.active.size >= MAX_LAYERS) return
+      || blocked() || this.active.size >= MAX_LAYERS) return
     if (buffer) {
       try {
         const source = ctx.createBufferSource()
@@ -342,10 +357,10 @@ export class SoundEngine implements ISoundEngine, SportsSound {
         return
       } catch { /* Partial Web Audio support. Try the chirp below. */ }
     }
-    this.lootSound([
+    this.playLayers([
       ['triangle', 520, 880, .12, .16], ['triangle', 760, 460, .16, .14, .11],
       ['noise', 1800, 700, .09, .08, .06],
-    ], at)
+    ], at, 1, false, true)
   }
 
   update(dt = 0): void { this.bgm.update(dt) }
@@ -389,7 +404,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     this.playLayers(recipes[id], at, intensity, id.startsWith('footstep'))
   }
 
-  private playLayers(layers: Layer[], at?: Vec3, intensity = 1, step = false): void {
+  private playLayers(layers: Layer[], at?: Vec3, intensity = 1, step = false, shout = false): void {
     const ctx = this.context
     const master = this.master
     if (!ctx || !master || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume) return
@@ -438,6 +453,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
         source.connect(filter ?? gain)
         source.onended = () => {
           this.active.delete(source)
+          if (shout) this.shouts.delete(source)
           source.disconnect()
           filter?.disconnect()
           gain.disconnect()
@@ -445,6 +461,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
         }
         if (step && wave === 'noise') (source as AudioBufferSourceNode).start(start, Math.random() * .6)
         else source.start(start)
+        if (shout) this.shouts.add(source)
         source.stop(end + .005)
         this.active.add(source)
       }
@@ -467,12 +484,14 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     return pan
   }
 
-  updateListener(camera: PerspectiveCamera): void {
+  updateListener(camera: PerspectiveCamera, player?: Vec3): void {
     const listener = this.context?.listener
     if (!listener || this.disposed) return
     camera.updateWorldMatrix(true, false)
     const p = this.position.setFromMatrixPosition(camera.matrixWorld)
-    if (this.shouts.size && this.inQuietZone()) {
+    // The third-person camera can cross the sanctuary boundary independently.
+    this.atStatue = sanctuaryId(player ?? [p.x, p.y, p.z]) === 'dongfanghong_mao_statue'
+    if (this.shouts.size && this.atStatue) {
       for (const source of this.shouts) source.stop()
       this.shouts.clear()
     }

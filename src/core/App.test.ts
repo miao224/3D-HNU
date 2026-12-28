@@ -178,8 +178,10 @@ vi.mock('../gameplay', () => ({
   }),
 }))
 
+const playZakouShout = vi.fn()
 vi.mock('../audio', () => ({
   createSoundEngine: () => ({
+    playZakouShout,
     unlock: vi.fn(async () => {}),
     setMuted: vi.fn(),
     setVolume: vi.fn(),
@@ -498,9 +500,29 @@ it('shares a 3.5s cooldown between automatic and manual raccoon calls and blocks
   frame(.02)
   expect(captured.networkSendPose.mock.calls.at(-1)?.[0]).toMatchObject({speechBubble:{text:'「杂口！」'}})
   vi.setSystemTime(Date.now()+3600)
+  const toast = vi.fn()
+  bus.on('ui:toast', toast)
   bus.emit('physics:player',{position:[5,50,5],grounded:false,velocity:[0,0,0]})
   bus.emit('avatar:emote','zakou')
   bus.emit('zakou:auto')
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('请保持庄重') }))
+  expect(playZakouShout).toHaveBeenCalledTimes(2)
   chance.mockRestore()
   expect(calls).toHaveBeenCalledTimes(2)
+})
+
+it('spatializes each nearby remote raccoon bubble once and skips distant and protected sources', async () => {
+  await start()
+  const bus = captured.bus!
+  bus.emit('controls:enabled', true)
+  const send = (x: number) => bus.emit('network:players', [{
+    peerId: 'peer', nickname: 'visitor', presetId: 'raccoon', updatedAt: Date.now(),
+    pose: { position: [x, 0, 0], grounded: true, yaw: 0, pitch: 0, speed: 0, emote: 'zakou', morphedPropId: null,
+      speechBubble: { id: 'zakou-' + x, text: '「杂口！」', channel: 'all', expiresAt: Date.now() + 3500 } },
+  }])
+  send(25)
+  send(25)
+  send(16)
+  send(100)
+  expect(playZakouShout).toHaveBeenCalledExactlyOnceWith([25, 0, 0])
 })

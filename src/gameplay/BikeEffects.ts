@@ -119,6 +119,8 @@ export class BikeEffects {
       visual.update(0)
       this.bursts.add({ visual,age:0,duration })
     }
+    // Race jumps are visual lifts, so they never trigger the on-foot jump edge.
+    if (actor === local && (type === 'jump' || type === 'gun' || type === 'fish')) this.bus.emit('zakou:auto')
     if (type === 'ram' && target) this.crash(actor,target,name,to)
     if (type === 'pickup' && e.reward) {
       if (e.reward === 'shield') sound.playHoodEquip?.(from)

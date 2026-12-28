@@ -206,7 +206,7 @@ export interface ISoundEngine {
   playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void
-  updateListener(camera: PerspectiveCamera): void
+  updateListener(camera: PerspectiveCamera, player?: Vec3): void
   update?(dt: number): void
   dispose(): void
 }
