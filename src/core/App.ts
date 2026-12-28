@@ -1,6 +1,5 @@
 import { Vector3 } from 'three'
 import { RaccoonMascot, RACCOON_MASCOT_POSITION } from '../gameplay/RaccoonMascot'
-import { MECHANICAL_PLAZA } from '../gameplay/WorstClassMode'
 import { createSoundEngine } from '../audio'
 import { createAvatarSystem } from '../avatar'
 import { createControls } from '../controls'
@@ -311,7 +310,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     publishState()
   })
   bus.on('network:players', players => {
-    if (!joining || lastMode === 'worst-class') return
+    if (!joining) return
     const { hostId, peerIds } = network.getSession()
     if (!hostId || players.length < peerIds.length || !players.length) return
     joining = false
@@ -342,25 +341,12 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     lastMode = state.mode
     syncGameplayHud(state.mode !== previousMode)
     if (state.mode !== previousMode && state.mode === 'demolition') guideDemolition(state)
-    if (previousMode === 'worst-class' && state.mode !== previousMode) {
-      // Leave the physical lectern clear after restoring the campus scene.
-      const entrance = landmarks.find(p => p.id === 'mechanical')
-      if (entrance && state.mode === 'free-roam') teleport(entrance,false)
-      if (campusEnabled && !window.matchMedia('(pointer: coarse)').matches) controls.setPointerLockEnabled?.(true)
-    }
-    if (state.mode === 'worst-class' && previousMode !== state.mode) {
-      const place = world.getLandmarks().find(p => p.id === 'mechanical')
-      if (place) teleport({...place, position:MECHANICAL_PLAZA},false)
-      joining = false
-    }
     publishState()
   })
   bus.on('gameplay:demolition', event => {
     const session = network.getSession()
     if (session.isHost && session.status === 'connected') network.broadcastDemolition(event)
   })
-  bus.on('lesson:bell', () => sound.playClassBell?.())
-  bus.on('lesson:hit', () => sound.playDeskSlam?.())
   bus.on('audio:play', ({ id, position }) => sound.play(id, position))
   bus.on('world:teleport', id => {
     const destination = landmarks.find(item => item.id === id)
@@ -453,7 +439,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   })
   function shout(auto: boolean) {
     const now = Date.now()
-    if ((!campusEnabled && lastMode !== 'worst-class') || now < zakouNext || lifeState !== 'alive' || profile.presetId !== 'raccoon'
+    if (!campusEnabled || now < zakouNext || lifeState !== 'alive' || profile.presetId !== 'raccoon'
       || sanctuaryId(position) === 'dongfanghong_mao_statue' || (auto && Math.random() >= .45)) return
     zakouNext = now + 3500
     zakouBubble = {id:'zakou-'+now,text:auto ? '「杂口！」' : '「杂口！！！」',channel:'all',expiresAt:zakouNext}
@@ -489,9 +475,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     avatar.setLocalMorphProp(id)
   })
 
-  const landmarks: LandmarkInfo[] = world.getLandmarks().map(place => place.id === 'mechanical'
-    ? { ...place, subtitle:'🎓 机械院 · 《带过最差的一届》', position:[293.4,-4.89,146.3], lookAt:[295.5,-3.7,144.25] }
-    : place)
+  const landmarks: LandmarkInfo[] = [...world.getLandmarks()]
   if (landmarks.some(p => p.id === 'mechanical')) landmarks.push({ id:'bike_start', category:'sports-lake', name:'🚲 单车大赛起点', subtitle:'共享单车大赛 · 南校区操场',
     position:[176,-3.1,12], lookAt:[170,-1.2,12], chunkId:'core_plaza' })
   if (mascot) landmarks.push({id:'zakou', category:'sports-lake', name:'🦝 杂口小浣熊',
@@ -559,7 +543,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       mascot.update(dt,mascotVisitor.set(...player.position))
       wearingHood = !!pose.hasMiejianguoHood
       const near = lifeState === 'alive' && !pose.ridingBike && !pose.morphedPropId &&
-        lastMode !== 'bike-race' && lastMode !== 'worst-class' && mascot.canInteract(mascotVisitor)
+        lastMode !== 'bike-race' && mascot.canInteract(mascotVisitor)
       if (near !== nearMascot) bus.emit('zakou:near',nearMascot = near)
     }
     syncGameplayHud()

@@ -53,7 +53,7 @@ export class RaccoonMascot {
     else if (playerPreset === 'raccoon') this.lastBubble = '「好兄弟！一起杂口！！！」'
     else this.lastBubble = '「杂口！！！」'
     this.bubbleUntil = performance.now() + 3500
-    this.hop = 1
+    if (!this.hop) this.hop = 1
     if (typeof document !== 'undefined') {
       this.bubble?.dispose()
       this.bubble = new SpeechBubble({id:'mascot',text:this.lastBubble,channel:'all',expiresAt:Date.now()+3500})
@@ -66,11 +66,20 @@ export class RaccoonMascot {
   }
 
   update(dt: number, playerPosition?: Vector3): void {
+    if (!Number.isFinite(dt) || dt < 0) return
+    dt = Math.min(dt,.05)
     this.root.visible = !playerPosition || playerPosition.distanceToSquared(this.position) < 65 ** 2
     if (!this.root.visible) return
     if (this.bubble && !this.bubble.update()) this.bubble = undefined
     animateRaccoon(this.avatar, dt, 0, this.hop > 0 ? 'zakou' : 'none')
-    if (playerPosition) this.root.rotation.y = Math.PI + Math.atan2(playerPosition.x - this.root.position.x, playerPosition.z - this.root.position.z)
+    if (playerPosition) {
+      const dx = this.position.x-playerPosition.x, dz = this.position.z-playerPosition.z
+      if (dx*dx+dz*dz > .25) {
+        const delta = Math.atan2(dx,dz)-this.root.rotation.y
+        const turn = Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-7*dt))
+        this.root.rotation.y += Math.max(-4*dt,Math.min(4*dt,turn))
+      }
+    }
     if (this.hop > 0) { this.hop = Math.max(0, this.hop - dt * 2.8); this.avatar.position.y = .032 + Math.sin(this.hop * Math.PI) * .19 }
     if (this.bubbleUntil && performance.now() > this.bubbleUntil) { this.bubbleUntil = 0; this.root.userData.speechBubble = undefined }
   }

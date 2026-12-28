@@ -62,7 +62,7 @@ export function createToastAndCrosshair({ state, on, signal }: Context) {
       element.dataset.layer = layer
       clearTransient()
     }
-    const playing = state.ready && layer === 'game' && state.gameplay.mode !== 'worst-class'
+    const playing = state.ready && layer === 'game'
     cursor.hidden = !playing || state.touch
     cursor.textContent = locked ? 'ESC 解锁鼠标' : 'ESC 锁定视角'
     crosshair.hidden = !playing || life(state) !== 'alive'

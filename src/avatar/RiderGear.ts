@@ -1,4 +1,4 @@
-import type { Group, Object3D } from 'three'
+import { Quaternion, Vector3, type Group, type Object3D } from 'three'
 import { SharedBikeMesh } from '../gameplay/SharedBikeMesh'
 import type { AvatarPoseState } from '../types/avatar'
 import { attachBackwardGun, attachHood, attachVomit, type MemeVisual } from './MemeWearables'
@@ -13,12 +13,53 @@ export class RiderGear {
   private pedal = 0
   private seated = false
 
+  private readonly previous = new Map<Group, { rotation: Quaternion; position: Vector3; scale: Vector3 }>()
+  private outfit = ''
+  private transition = 0
+
   update(root: Group, pose: AvatarPoseState, dt: number, borrowed?: SharedBikeMesh) {
+    dt = Number.isFinite(dt) ? Math.max(0,Math.min(.05,dt)) : 0
+    this.apply(root,pose,dt,borrowed)
+    if (!root.userData.raccoon) return
+    // Blend the final articulated pose after all gear overrides. Never mix
+    // the previous frame's seated transform into the walking animation.
+    const outfit = [!!pose.ridingBike,!!pose.hasBackwardsGun,!!pose.vomitStunned].join('/')
+    if (this.outfit !== outfit) this.transition = .16
+    this.outfit = outfit
+    const amount = this.transition ? Math.min(1,dt/this.transition) : 1
+    this.transition = Math.max(0,this.transition-dt)
+    for (const [joint,prev] of this.previous) {
+      if (amount < 1) {
+        joint.position.lerp(prev.position,1-amount)
+        joint.quaternion.slerp(prev.rotation,1-amount)
+        joint.scale.lerp(prev.scale,1-amount)
+      }
+      // Keep the last pedal stroke continuous when mounting at speed.
+      joint.quaternion.copy(prev.rotation.rotateTowards(joint.quaternion,7.5*dt))
+      prev.position.copy(joint.position)
+      prev.scale.copy(joint.scale)
+    }
+    if (!this.previous.size) {
+      const parts = root.userData.parts as Record<string,Group>
+      for (const joint of [...Object.values(parts),root.userData.tail as Group]) if (joint !== root)
+        this.previous.set(joint,{ rotation:new Quaternion().copy(joint.quaternion),
+          position:new Vector3().copy(joint.position),scale:new Vector3().copy(joint.scale) })
+    }
+  }
+
+  private apply(root: Group, pose: AvatarPoseState, dt: number, borrowed?: SharedBikeMesh) {
     const parts = root.userData.parts as Record<string,Group> | undefined
     const bones = root.userData.vrm?.humanoid
     const head: Object3D | undefined = parts?.head ?? bones?.getNormalizedBoneNode('head')
     const torso: Object3D | undefined = parts?.torso ?? bones?.getNormalizedBoneNode('chest')
     const raccoon = !!root.userData.raccoon
+    if (parts && raccoon) {
+      for (const side of ['left','right']) {
+        const arm = parts[side+'Arm']
+        arm.position.set(side === 'left' ? -.302 : .302,.31,0)
+        arm.scale.y = parts[side+'Leg'].scale.y = 1
+      }
+    }
     const fat = root.userData.presetId === 'thunder-spider' || root.userData.presetId === 'raccoon'
     const show = !pose.morphedPropId && (pose.lifeState ?? 'alive') === 'alive'
     if (show && head && pose.hasMiejianguoHood) this.hood ??= attachHood(head,fat)
@@ -44,7 +85,7 @@ export class RiderGear {
       this.gun = undefined
     }
     if (show && head && pose.vomitStunned) {
-      this.vomit ??= attachVomit(head,torso,fat)
+      this.vomit ??= attachVomit(head,raccoon || pose.ridingBike ? undefined : torso,fat)
       this.vomit.update(this.elapsed += dt)
     } else {
       this.vomit?.dispose()
@@ -80,7 +121,8 @@ export class RiderGear {
     const bike = borrowed ?? this.remoteBike
     if (!parts || !bike) return
     this.seated = true
-    this.pedal += dt*pose.speed/.914
+    const cadence = Number.isFinite(pose.speed) ? Math.abs(pose.speed)/.914 : 0
+    this.pedal += dt*(raccoon ? Math.min(13,cadence) : cadence)
     parts.hips.position.copy(bike.getSeatOffset())
     parts.hips.position.y += raccoon ? .294 : fat ? .03 : .045
     if (raccoon) {

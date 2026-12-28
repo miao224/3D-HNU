@@ -12,8 +12,8 @@ type Layer = [
   level: number, delay?: number, attack?: number,
 ]
 
-// Oscillator sweeps and filtered air share the same envelope. No samples or
-// per-frame synthesis on the main thread. Frequencies for noise drive its filter.
+// Oscillator sweeps and filtered air share the same envelope.
+// Frequencies for noise drive its filter.
 const effects = {
   'ui-click': [['sine', 780, 1140, .068, .13], ['triangle', 1760, 1480, .048, .042, .024]],
   'c4-place': [['noise', 2600, 520, .08, .48], ['triangle', 380, 122, .086, .17], ['sine', 910, 1320, .07, .085, .05]],
@@ -140,6 +140,8 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   private compressor?: DynamicsCompressorNode
   private jet?: { gain: GainNode; filter: BiquadFilterNode; source: AudioBufferSourceNode }
   private noise?: AudioBuffer
+  private zakou?: Promise<AudioBuffer | undefined>
+  private readonly shouts = new Set<AudioBufferSourceNode>()
   private readonly active = new Set<AudioScheduledSourceNode>()
   private readonly position = new Vector3()
   private readonly forward = new Vector3()
@@ -205,6 +207,9 @@ export class SoundEngine implements ISoundEngine, SportsSound {
           // the same user gesture. The synthesizer remains headless-safe.
           this.bgm.attach(ctx)
           this.syncGain()
+          // Share the in-flight decode as well as its result without delaying unlock.
+          if (typeof fetch === 'function' && typeof ctx.decodeAudioData === 'function')
+            this.zakou ??= this.loadZakou(ctx)
         } catch {
           await ctx.close()
           return
@@ -241,7 +246,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     this.bgm.setBgmZone(zone)
   }
 
-  setMode(mode: GameModeId, intense = false): void { this.bgm.setMode(mode === 'bike-race' || mode === 'worst-class' ? 'free-roam' : mode, intense) }
+  setMode(mode: GameModeId, intense = false): void { this.bgm.setMode(mode === 'bike-race' ? 'free-roam' : mode, intense) }
 
   playShotgunBlast(at?: Vec3): void { this.playCue('shotgun-blast', at) }
   playShotgunPump(at?: Vec3): void { this.playCue('shotgun-pump', at) }
@@ -269,8 +274,12 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   playGoalCelebration(at?: Vec3): void { this.playCue('goal-celebration', at) }
   playBasketSwish(at?: Vec3): void { this.playCue('basket-swish', at) }
 
+  private inQuietZone(at?: Vec3) {
+    return Math.hypot(this.position.x, this.position.z) <= 55 || (!!at && Math.hypot(at[0], at[2]) <= 55)
+  }
+
   private lootSound(layers: Layer[], at?: Vec3) {
-    if (Math.hypot(this.position.x, this.position.z) <= 55 || (at && Math.hypot(at[0], at[2]) <= 55)) return
+    if (this.inQuietZone(at)) return
     this.playLayers(layers, at)
   }
 
@@ -281,14 +290,12 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     ], at)
   }
 
-  playClassBell() {
-    this.lootSound([
-      ['sine', 987, 985, .65, .17], ['sine', 2964, 2962, .25, .045],
-      ['sine', 741, 739, .85, .16, .23], ['sine', 2226, 2223, .38, .04, .23],
-    ])
+  playBikeJump(at?: Vec3) {
+    this.lootSound([['noise', 520, 4200, .32, .14], ['triangle', 210, 740, .21, .06]], at)
   }
-  playDeskSlam() {
-    this.lootSound([['noise', 3200, 760, .065, .18], ['triangle', 235, 83, .11, .23]])
+
+  playBikeCrash(at?: Vec3) {
+    this.lootSound([['noise', 3200, 760, .065, .18], ['triangle', 235, 83, .11, .23]], at)
   }
 
   playChestOpen(rarity: ChestRarity, at?: Vec3) {
@@ -298,8 +305,43 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   playBackwardGun(at?: Vec3) { this.lootSound(lootSounds.backward, at) }
   playVinegarFishThrow(at?: Vec3) { this.lootSound(lootSounds.toss, at) }
   playVinegarFishSplat(at?: Vec3) { this.lootSound(lootSounds.splat, at) }
-  /** Procedural two-syllable raccoon chirp, subject to sliders and quiet zone. */
-  playZakouShout(at?: Vec3) {
+  private async loadZakou(ctx: AudioContext): Promise<AudioBuffer | undefined> {
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}assets/audio/zakou-shout.mp3`)
+      if (!response.ok || this.disposed) return
+      return await ctx.decodeAudioData(await response.arrayBuffer())
+    } catch {
+      // Offline or unsupported MP3 decoder. Keep the procedural chirp available.
+      return undefined
+    }
+  }
+
+  async playZakouShout(at?: Vec3): Promise<void> {
+    const ctx = this.context
+    const master = this.master
+    if (!ctx || !master || this.muted || !this.volume || !this.sfxVolume || this.inQuietZone(at)) return
+    const buffer = this.zakou && await this.zakou
+    // Loading can finish after movement, a mute or a context change.
+    if (ctx !== this.context || ctx.state !== 'running' || this.muted || !this.volume || !this.sfxVolume
+      || this.inQuietZone(at) || this.active.size >= MAX_LAYERS) return
+    if (buffer) {
+      try {
+        const source = ctx.createBufferSource()
+        source.buffer = buffer
+        const out = at && typeof ctx.createPanner === 'function' ? this.panner(ctx, master, at) : master
+        source.connect(out)
+        source.onended = () => {
+          this.active.delete(source)
+          this.shouts.delete(source)
+          source.disconnect()
+          if (out !== master) out.disconnect()
+        }
+        source.start()
+        this.active.add(source)
+        this.shouts.add(source)
+        return
+      } catch { /* Partial Web Audio support. Try the chirp below. */ }
+    }
     this.lootSound([
       ['triangle', 520, 880, .12, .16], ['triangle', 760, 460, .16, .14, .11],
       ['noise', 1800, 700, .09, .08, .06],
@@ -430,6 +472,10 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     if (!listener || this.disposed) return
     camera.updateWorldMatrix(true, false)
     const p = this.position.setFromMatrixPosition(camera.matrixWorld)
+    if (this.shouts.size && this.inQuietZone()) {
+      for (const source of this.shouts) source.stop()
+      this.shouts.clear()
+    }
     const f = this.forward.setFromMatrixColumn(camera.matrixWorld, 2).normalize().negate()
     const u = this.up.setFromMatrixColumn(camera.matrixWorld, 1).normalize()
     if (listener.positionX) {
@@ -463,6 +509,8 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     }
     this.jetSound(false)
     this.active.clear()
+    this.shouts.clear()
+    this.zakou = undefined
     this.bgm.dispose()
     this.master?.disconnect()
     this.compressor?.disconnect()

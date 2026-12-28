@@ -6,9 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { createPhysicsWorld } from '../physics'
 import type { Vec3 } from '../types/world'
+import { validRace } from '../network/Protocol'
+import { bikeStatus, giveRoadItem, ramContact, strike, tickStatus, type Attack } from './BikeCombat'
 import { canMarkSurfaceAt } from './BlastRules'
 import {
-  BIKE_BOOST_PADS, BIKE_CENTERLINE, BIKE_CHECKPOINTS, BIKE_COURSE_LENGTH,
+  BIKE_ITEMS, BIKE_RAMPS, BIKE_BOOST_PADS, BIKE_CENTERLINE, BIKE_CHECKPOINTS, BIKE_COURSE_LENGTH,
   bikeCoursePoint, BikeRaceCourse, createCampusBikeRack,
 } from './BikeRaceCourse'
 import {
@@ -25,18 +27,50 @@ const players: BikeEntrant[] = [
 const sprint = { forward: 1, sprint: true }
 
 /** Drive through the actual swept motor, aiming a few metres ahead. */
-async function driveCircuit(meshes: Mesh[]) {
+async function driveCircuit(meshes: Mesh[], probes: Vec3[]) {
   const physics = createPhysicsWorld(new EventBus())
   await physics.init()
-  const race = new BikeRaceMode({ localId: 'a', aiCount: 0, motorFor: () => physics })
+  const race = new BikeRaceMode({ localId: 'a', aiCount: 0, random: () => 0, motorFor: () => physics })
   try {
     meshes.forEach((mesh, i) => physics.registerStaticTrimesh(mesh.name+'-'+i, mesh))
+    const checkRoad = ([x,y,z]: Vec3) => {
+      const hit = physics.raycast([x,y+.6,z],[0,-1,0],1.2)
+      if (!hit || !/^S_(Roads|Walks)/.test(hit.entityId ?? '') || Math.abs(hit.point[1]-y) > .22)
+        throw new Error('Missing Rapier road support at '+[x,y,z]+' hit '+JSON.stringify(hit))
+    }
+    for (const p of probes) checkRoad(p)
+    for (const ramp of BIKE_RAMPS) for (let m=0;m<=28;m++) {
+      for (const side of [-2.1,0,2.1]) checkRoad(bikeCoursePoint(ramp.distance+m,side).position)
+    }
+    const bots = new BikeRaceMode({localId:'a',random:()=>0})
+    try {
+      bots.start()
+      bots.update(3)
+      for (let i=0;i<5400 && bots.snapshot().phase==='racing';i++) {
+        bots.update(1/30,sprint)
+        for (const d of bots.snapshot().racers) if (d.ai) checkRoad(d.position)
+      }
+      expect(bots.snapshot().racers.filter(r=>r.ai && r.finishedMs && r.checkpointIndex===20)).toHaveLength(5)
+    } finally { bots.dispose() }
     race.start()
     race.update(3)
+    let jumps = 0, peak = 0, flying = false
     let index = 0
-    for (let frame = 0; frame < 3600; frame++) {
+    for (let frame = 0; frame < 6000; frame++) {
       const r = race.snapshot().racers[0]
       if (r.finishedMs !== null) break
+      const lift = race.getBike('a')!.root.position.y-r.position[1]
+      if (r.status.air) {
+        peak = Math.max(peak,lift)
+        flying = true
+      } else if (flying) {
+        expect(peak).toBeCloseTo(3.5,1)
+        expect(lift).toBeCloseTo(0)
+        checkRoad(r.position)
+        jumps++
+        flying = false
+        peak = 0
+      }
       const [x,,z] = r.position
       const range = (i: number) => Math.hypot(BIKE_CENTERLINE[i][0]-x, BIKE_CENTERLINE[i][2]-z)
       while (index+1 < BIKE_CENTERLINE.length && range(index+1) < range(index)) index++
@@ -46,8 +80,9 @@ async function driveCircuit(meshes: Mesh[]) {
       race.update(1/30, { ...sprint, right: Math.sin(delta)*3.6 })
       physics.step(1/30)
     }
-    expect(race.podium[0]?.finishedMs).toBeGreaterThan(65000)
-    expect(race.podium[0]?.finishedMs).toBeLessThan(95000)
+    expect(jumps).toBe(3)
+    expect(race.podium[0]?.finishedMs).toBeGreaterThan(110000)
+    expect(race.podium[0]?.finishedMs).toBeLessThan(179000)
   } finally {
     race.dispose()
     physics.dispose()
@@ -73,13 +108,16 @@ describe('South Campus circuit', () => {
     }
     expect(pavement.length).toBeGreaterThanOrEqual(6)
     expect(buildings.length).toBeGreaterThan(10)
-    expect(BIKE_CHECKPOINTS).toHaveLength(12)
-    expect(BIKE_BOOST_PADS).toHaveLength(8)
+    expect(BIKE_ITEMS).toHaveLength(16)
+    expect(BIKE_RAMPS).toHaveLength(3)
+    expect(BIKE_COURSE_LENGTH).toBeLessThan(3000)
+    expect(BIKE_CHECKPOINTS).toHaveLength(20)
+    expect(BIKE_BOOST_PADS).toHaveLength(15)
     expect(BIKE_CENTERLINE.at(-1)).toEqual(BIKE_CENTERLINE[0])
-    expect(BIKE_COURSE_LENGTH).toBeGreaterThan(1500)
+    expect(BIKE_COURSE_LENGTH).toBeGreaterThan(2400)
     const rack = createCampusBikeRack()
     const probes = [...BIKE_CENTERLINE, ...BIKE_CHECKPOINTS.map(p => p.position),
-      ...BIKE_BOOST_PADS.map(p => p.position), ...rack.slots.map(p => p.position)]
+      ...BIKE_ITEMS.map(p => p.position), ...BIKE_RAMPS.map(p => p.position), ...BIKE_BOOST_PADS.map(p => p.position), ...rack.slots.map(p => p.position)]
     const b = manifest.minimap.bounds
     const ray = new Raycaster(new Vector3(), new Vector3(0,-1,0), 0, 1)
     for (const p of probes) {
@@ -102,7 +140,7 @@ describe('South Campus circuit', () => {
       expect(closest).toBeLessThan(id === 'south_stadium' ? 120 : 75)
     }
     rack.dispose()
-    await driveCircuit([...pavement, ...buildings])
+    await driveCircuit([...pavement, ...buildings],probes)
     for (const mesh of meshes) {
       mesh.geometry.dispose()
       for (const material of [mesh.material].flat()) material.dispose()
@@ -176,17 +214,17 @@ describe('host race', () => {
     expect(bell).toHaveBeenCalledExactlyOnceWith('a')
     expect(race.snapshot().racers[0].boosting).toBe(true)
     const passed = new Set<number>()
-    for (let i = 0; i < 1000; i++) {
+    for (let i = 0; i < 1800; i++) {
       race.update(.1, sprint)
       const s = race.snapshot()
       passed.add(s.racers[0].checkpointIndex)
       if (s.phase === 'finished') break
     }
-    expect([...passed]).toEqual(Array.from({length: 13}, (_, i) => i))
+    expect([...passed]).toEqual(Array.from({length: 21}, (_, i) => i))
     expect(race.snapshot().phase).toBe('finished')
-    expect(race.podium[0]).toMatchObject({ id: 'a', rank: 1, lap: 1, checkpointIndex: 12 })
-    expect(race.personalBestMs).toBeGreaterThan(65000)
-    expect(race.personalBestMs).toBeLessThan(95000)
+    expect(race.podium[0]).toMatchObject({ id: 'a', rank: 1, lap: 1, checkpointIndex: 20 })
+    expect(race.personalBestMs).toBeGreaterThan(110000)
+    expect(race.personalBestMs).toBeLessThan(179000)
     expect(storage.setItem).toHaveBeenCalledExactlyOnceWith(BIKE_BEST_KEY, String(race.personalBestMs))
     expect(race.restart()).toBe(true)
     expect(race.snapshot()).toMatchObject({ phase: 'countdown', round: 2, elapsedSec: 0 })
@@ -196,14 +234,19 @@ describe('host race', () => {
   })
 
   it('all five AI cyclists move smoothly through every gate and rank by crossing time', () => {
-    const race = new BikeRaceMode({ localId: 'a' })
+    let seed = 123
+    const random = () => (seed = (1664525*seed+1013904223)>>>0)/2**32
+    const race = new BikeRaceMode({ localId: 'a',random })
     race.start()
     race.update(3)
+    const hits = new Set<number>()
     let prev = race.snapshot()
     let maxStep = 0
-    for (let i = 0; i < 3500 && prev.phase === 'racing'; i++) {
+    for (let i = 0; i < 6000 && prev.phase === 'racing'; i++) {
       race.update(1/30, sprint)
       const s = race.snapshot()
+      for (const event of s.events) if (event.type === 'ram' && event.actor.startsWith('bike-ai:') &&
+        event.target?.startsWith('bike-ai:')) hits.add(event.serial)
       for (const r of s.racers.filter(v => v.ai)) {
         const before = prev.racers.find(v => v.id === r.id)!
         maxStep = Math.max(maxStep, new Vector3(...before.position).distanceTo(new Vector3(...r.position)))
@@ -211,11 +254,12 @@ describe('host race', () => {
       }
       prev = s
     }
-    expect(prev.racers.every(r => r.finishedMs && r.finishedMs < 95000)).toBe(true)
-    expect(maxStep).toBeLessThan(1)
+    expect(prev.racers.every(r => r.finishedMs && r.finishedMs < 179000)).toBe(true)
+    expect(hits.size).toBeGreaterThan(0)
+    expect(maxStep).toBeLessThan(1.35) // 29.03 m/s nitro plus outer-lane corner travel
     expect(prev.phase).toBe('finished')
     expect(prev.racers.filter(r => r.ai).map(r => r.name).sort()).toEqual([...BIKE_AI_NAMES].sort())
-    expect(prev.racers.every(r => r.finishedMs && r.checkpointIndex === 12)).toBe(true)
+    expect(prev.racers.every(r => r.finishedMs && r.checkpointIndex === 20)).toBe(true)
     expect(prev.racers.map(r => r.rank)).toEqual([1,2,3,4,5,6])
     expect(prev.racers.map(r => r.finishedMs!)).toEqual(prev.racers.map(r => r.finishedMs!).sort((a,b) => a-b))
     expect(race.podium).toHaveLength(3)
@@ -227,7 +271,7 @@ describe('host race', () => {
     const race = new BikeRaceMode({ localId: 'a', aiCount: 0, storage })
     race.start(players)
     race.update(3)
-    race.update(181, sprint)
+    race.update(241, sprint)
     expect(race.snapshot().phase).toBe('finished')
     expect(race.snapshot().racers[1]).toMatchObject({ id: 'b', finishedMs: null, speed: 0 })
     expect(race.podium).toHaveLength(1)
@@ -282,7 +326,7 @@ describe('host race', () => {
     expect(client.applySnapshot(packet)).toBe(false)
     client.update(1, sprint)
     expect(client.snapshot()).toEqual(host.snapshot())
-    for (let i = 2; i < 300 && host.snapshot().phase === 'racing'; i++) {
+    for (let i = 2; i < 610 && host.snapshot().phase === 'racing'; i++) {
       const unfinished = host.snapshot().racers.find(r => r.id === 'b')?.finishedMs === null
       expect(host.submitInput('b',1,i,sprint)).toBe(unfinished)
       host.update(.4, sprint)
@@ -349,5 +393,111 @@ describe('pooled visuals', () => {
     expect(scene.children).toHaveLength(0)
     expect(spies.length).toBeGreaterThan(30)
     for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('race traffic and roadside rewards', () => {
+  function traffic(distance: number, speed = 0, other = 0) {
+    const seed = new BikeRaceMode({localId:'a',aiCount:0})
+    seed.start(players)
+    seed.update(3)
+    const snapshot = seed.snapshot()
+    seed.dispose()
+    snapshot.racers.forEach((r,i)=>{
+      Object.assign(r,bikeCoursePoint(i ? distance : 10),{speed:i ? other : speed})
+    })
+    return snapshot
+  }
+
+  it('awards only closing contacts and suppresses sanctuary, height and parallel hits', () => {
+    const [a,b] = traffic(11,9,6).racers
+    a.position = [152,0,1]
+    b.position = [152,0,0]
+    a.yaw = b.yaw = 0
+    expect(ramContact(a,b)?.actor).toBe(a)
+    expect(ramContact(b,a)?.target).toBe(b)
+    b.speed = 6.01
+    expect(ramContact(a,b)).toBeUndefined()
+    b.speed = 0
+    b.position[1] = 3
+    expect(ramContact(a,b)).toBeUndefined()
+    a.position = [0,0,1]
+    b.position = [0,0,0]
+    expect(ramContact(a,b)).toBeUndefined()
+  })
+
+  it('replicates a ram, recovers at exactly 1 s with momentum and protects the following 1.5 s', () => {
+    const race = new BikeRaceMode({localId:'a',role:'client'})
+    const client = new BikeRaceMode({localId:'b',role:'client'})
+    expect(race.applySnapshot(traffic(11.3,10))).toBe(true)
+    race.promote()
+    race.update(.01,sprint)
+    const packet = race.snapshot()
+    expect(packet.events).toMatchObject([{actor:'a',target:'b',type:'ram'}])
+    expect(client.applySnapshot(packet)).toBe(true)
+    expect(client.snapshot()).toEqual(packet)
+    packet.racers[0].status.crash = Infinity
+    expect(validRace(packet)).toBe(false)
+    const victim = () => race.snapshot().racers.find(r=>r.id==='b')!
+    race.update(.999,sprint)
+    expect(victim().status.crash).toBeCloseTo(.001)
+    expect(victim().speed).toBe(0)
+    race.update(.001,sprint)
+    expect(victim().status).toMatchObject({crash:0,immune:1.5})
+    expect(victim().speed).toBeGreaterThan(15)
+    race.update(1.499,sprint)
+    expect(strike(victim().status,'ram',1)).toBe('ignored')
+    race.update(.001,sprint)
+    expect(strike(victim().status,'ram',1)).toBe('hit')
+    race.dispose()
+    client.dispose()
+  })
+
+  it('collects one box per pair, boosts for 2.5 s and replenishes after 12 s', () => {
+    const race = new BikeRaceMode({localId:'a',aiCount:0,random:()=>0})
+    race.start()
+    race.update(3)
+    for (let i=0;i<700 && !race.snapshot().events.some(e=>e.type==='pickup');i++) race.update(1/60,sprint)
+    expect(race.snapshot().respawns.filter(Boolean)).toEqual([12])
+    expect(race.snapshot().racers[0].status.nitro).toBe(2.5)
+    race.update(.01,sprint)
+    expect(race.snapshot().racers[0].speed).toBeCloseTo(NITRO_SPEED*1.35)
+    race.update(2.49,sprint)
+    expect(race.snapshot().racers[0].status.nitro).toBe(0)
+    race.update(9.5)
+    expect(race.snapshot().respawns.slice(0,2)).toEqual([0,0])
+    race.dispose()
+  })
+
+  it.each(['gun','fish','web'] as Attack[])('targets the correct lane and enforces %s ammo and duration', kind => {
+    const race = new BikeRaceMode({localId:'a',role:'client'})
+    const s = traffic(kind === 'gun' ? 2 : 18)
+    giveRoadItem(s.racers[0].status,kind)
+    expect(race.applySnapshot(s)).toBe(true)
+    expect(race.useItem('a',kind)).toBe(false)
+    race.promote()
+    expect(race.useItem('a',kind)).toBe(true)
+    const state = race.snapshot()
+    expect(state.events[0]).toMatchObject({actor:'a',target:'b',type:kind})
+    const hit = state.racers[1].status
+    if (kind === 'web') expect(hit.slow).toBe(1.5)
+    else expect(hit.crash).toBe(kind === 'fish' ? 1.5 : 1)
+    expect(hit.fishHit).toBe(kind === 'fish')
+    if (kind === 'gun') expect(race.useItem('a',kind)).toBe(true)
+    expect(race.useItem('a',kind)).toBe(false)
+    race.update(1.5)
+    expect(race.snapshot().racers.find(r=>r.id==='b')!.status).toMatchObject({crash:0,slow:0,fishHit:false})
+    race.dispose()
+  })
+
+  it('pops a helmet once on a ram or incoming item', () => {
+    for (const type of ['ram','fish','gun','web'] as const) {
+      const s = bikeStatus()
+      giveRoadItem(s,'shield')
+      expect(strike(s,type,1)).toBe('block')
+      expect(s).toMatchObject({shield:false,slow:0,crash:0})
+      tickStatus(s,.55)
+      expect(strike(s,type,1)).toBe('hit')
+    }
   })
 })

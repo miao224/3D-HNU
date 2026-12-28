@@ -3,7 +3,7 @@ import { Model } from '../core/Model'
 import type { Vec3 } from '../types/world'
 
 const fur = 0x7c746e, furLight = 0x9c9288, cream = 0xede6dc, charcoal = 0x34343a
-const white = 0xffffff, eye = 0x8de7ff, vest = 0x31566b, pouch = 0xc88643
+const white = 0xffffff, eye = 0x8de7ff, vest = 0x31566b
 /** A fully procedural, low-poly campus raccoon. Resources are owned by the root. */
 export function buildRaccoon(): Group {
   // One batch per animated joint, including facial details and the six tail rings.
@@ -25,7 +25,6 @@ export function buildRaccoon(): Group {
   mesh(new SphereGeometry(.34, 16, 12), fur, torso, [0, .04, 0], [1, 1.12, .86])
   mesh(new SphereGeometry(.25, 16, 10), cream, torso, [0, -.02, -.275], [1, 1.12, .22])
   mesh(new TorusGeometry(.25, .028, 6, 12), vest, torso, [0, .1, -.22])
-  mesh(new SphereGeometry(.1, 12, 8), pouch, torso, [.2, -.12, -.3], [1.2, .7, .55])
   mesh(new SphereGeometry(.19, 12, 8), cream, torso, [0,.405,0], [1,1.3,1])
   mesh(new TorusGeometry(.201,.055,8,20).rotateX(Math.PI/2), 0xb91c3c, torso, [0,.414,0])
   mesh(new SphereGeometry(.047,12,8), 0xffcc69, torso, [0,.386,-.245])
@@ -33,8 +32,8 @@ export function buildRaccoon(): Group {
   mesh(new SphereGeometry(.111, 16, 10), cream, head, [0,-.095,-.255], [1.12,.74,.62])
   mesh(new SphereGeometry(.042, 12, 8), charcoal, head, [0,-.073,-.323], [1.24,.8,.65])
   for (const s of [-1, 1]) {
-    mesh(new ConeGeometry(.105, .25, 8), white, head, [s * .2, .2, .01], [1, 1, .35])
-    mesh(new ConeGeometry(.07, .18, 8), charcoal, head, [s * .2, .2, -.01], [1, 1, .4])
+    mesh(new ConeGeometry(.105, .25, 8), white, hairSwing, [s * .2, .2, .01], [1, 1, .35])
+    mesh(new ConeGeometry(.07, .18, 8), charcoal, hairSwing, [s * .2, .2, -.01], [1, 1, .4])
     mesh(new SphereGeometry(.14,16,10).rotateZ(s*.22), charcoal, head, [s*.115,.015,-.234], [1,.75,.49])
     mesh(new SphereGeometry(.021,8,6),white,head,[s*.105-.012,.034,-.332])
     mesh(new SphereGeometry(.055, 10, 8), eye, head, [s * .105, .01, -.31], [1, 1.15, .3])
@@ -57,7 +56,7 @@ export function buildRaccoon(): Group {
       [-.045*i, .022*i*i, .08+.136*i], [1,1.04,1.1])
   }
   for (const [joint,model] of batches) {
-    const name = joint === head ? 'face' : joint === torso ? 'body' : joint.name+'-fur'
+    const name = joint === hairSwing ? 'ears' : joint === head ? 'face' : joint === torso ? 'body' : joint.name+'-fur'
     joint.add(model.build(name))
   }
   root.userData.parts = parts
@@ -66,33 +65,43 @@ export function buildRaccoon(): Group {
   return root
 }
 
-export function animateRaccoon(root: Group, dt: number, speed = 0, emote = 'none') {
-  const parts = root.userData.parts as Record<string, Group> | undefined
+export function animateRaccoon(root: Group, dt: number, speed = 0, emote = 'none', grounded = true) {
+  const state = root.userData
+  const parts = state.parts as Record<string, Group> | undefined
   if (!parts) return
-  const t = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
-  const bounce = Math.sin(t * (6 + speed))
-  parts.hips.position.y = .72 + Math.abs(bounce) * .025 * Math.min(1,speed)
-  parts.torso.rotation.x = 0
-  parts.head.rotation.z = Math.sin(t * 2.4) * .035
-  parts.hairSwing.rotation.z = Math.sin(t * 3.1) * .08
+  dt = Number.isFinite(dt) ? Math.max(0,Math.min(.05,dt)) : 0
+  const blend = (key: string, target: number, rate: number) => {
+    const prev = state[key] ?? 0
+    return state[key] = prev + (target-prev)*(1-Math.exp(-rate*dt))
+  }
+  const run = blend('gait', Number.isFinite(speed) ? Math.min(1,Math.abs(speed)/8) : 0, 10)
+  const air = blend('airborne', grounded ? 0 : 1, 11)
+  const wave = blend('wave', emote === 'wave' || emote === 'zakou' ? 1 : 0, 3.4)
+  const pack = blend('packBlend', state.pack?.root.visible ? 1 : 0, 8)
+  // Integrate angular velocity. Scaling the entire clock by changing speed
+  // caused phase discontinuities that grew with the length of the session.
+  const t = state.animationTime = (state.animationTime ?? 0) + dt
+  const stride = state.stride = (state.stride ?? 0) + dt*(6+run*5)
+  const wag = state.wag = (state.wag ?? 0) + dt*(2.7+run+wave*2)
+  const walk = run*(1-air)
+  parts.hips.position.set(0,.72 + .022*walk*Math.sin(stride)**2,0)
+  parts.hips.rotation.set(0,0,0)
+  parts.torso.rotation.x = -.09*run - .12*air*pack
+  parts.torso.scale.y = 1+.009*Math.sin(t*2.2)
+  parts.head.rotation.set(0,0,Math.sin(t*2.4)*.035)
+  parts.hairSwing.rotation.z = Math.sin(t*3.1)*.055
   for (const side of [-1, 1]) {
-    const arm = parts[side < 0 ? 'leftArm' : 'rightArm']
-    const leg = parts[side < 0 ? 'leftLeg' : 'rightLeg']
-    arm.rotation.x = 0
-    leg.position.y = -.25
-    parts[side < 0 ? 'leftKnee' : 'rightKnee'].rotation.x = 0
-    arm.rotation.z = (emote === 'wave' || emote === 'zakou') && side > 0 ? 2.2 + Math.sin(t * 9) * .3 : side * .12 * bounce
-    leg.rotation.x = side * Math.sin(t * 8) * Math.min(1, speed / 8) * .25
+    const key = side < 0 ? 'left' : 'right'
+    const arm = parts[key+'Arm'], leg = parts[key+'Leg']
+    const lift = side > 0 ? wave : 0
+    const swing = side*Math.sin(stride)*walk
+    arm.rotation.set(-swing*.34*(1-lift),0,side*(.07+.24*air)+lift*(1.98+.22*Math.sin(t*6)))
+    leg.rotation.x = swing*.44 + air*.35
+    parts[key+'Knee'].rotation.x = -.48*air
   }
-  const tail = root.userData.tail as Group | undefined
-  if (tail) {
-    const wag = emote === 'zakou'
-    const pack = root.userData.pack?.root.visible
-    tail.position.y = pack ? -.28 : -.14
-    tail.rotation.y = pack ? -1.14 : -.36
-    tail.rotation.z = Math.sin(t * (wag ? 15 : 5 + speed * .4)) * (wag ? .42 : .16)
-    tail.rotation.x = -.11
-  }
+  const tail = state.tail as Group
+  tail.position.y = -.14-.14*pack
+  tail.rotation.set(-.11,-.36-.78*pack,Math.sin(wag)*(.15+.11*wave))
 }
 
 export function raccoonFitsEquipment(root: Group): boolean {

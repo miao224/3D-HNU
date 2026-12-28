@@ -166,6 +166,7 @@ export class SharedBikeMesh {
   private readonly front = assembly(this.fork, 'wheel', buildWheel)
   private readonly crank = assembly(this.lean, 'crank', buildCrank)
   private readonly trail = new Group()
+  private readonly flames = new Group()
   private readonly legs: { thigh: Mesh; shin: Mesh; shoe: Mesh; side: number }[] = []
   private disposed = false
 
@@ -174,7 +175,7 @@ export class SharedBikeMesh {
     const color = BIKE_COLORS[bikeColor]
     this.root.name = 'shared-bike-' + bikeColor
     this.root.add(this.lean)
-    this.lean.add(this.mount, this.fork, this.trail)
+    this.lean.add(this.mount, this.fork, this.trail, this.flames)
     this.mount.position.set(...seat)
     this.fork.position.set(0, WHEEL_RADIUS, -.56)
     this.rear.position.set(0, WHEEL_RADIUS, .56)
@@ -189,6 +190,11 @@ export class SharedBikeMesh {
       const jet = new Mesh(geometry.get('jet'), glow)
       jet.position.set(side*.116, 0, .5)
       this.trail.add(jet)
+      const flame = assembly(this.flames,'nitro-flame',p=>{
+        p.add(new ConeGeometry(.094,1.4,8).rotateX(Math.PI/2),'#ff582a',0,0,.7)
+        p.add(new ConeGeometry(.072,.87,8).rotateX(Math.PI/2),'#ffe777',0,.044,.43)
+      })
+      flame.position.set(side*.12,.27,.68)
       if (helmet) {
         const limb = () => assembly(this.lean, 'leg', p => p.add(new CylinderGeometry(.061, .05, 1, 8), ink))
         this.legs.push({ side, thigh: limb(), shin: limb(),
@@ -204,7 +210,7 @@ export class SharedBikeMesh {
   getRiderMount() { return this.mount }
   getSeatOffset() { return this.mount.position.clone().applyQuaternion(this.lean.quaternion) }
 
-  updateMotion(dt: number, speed: number, steerAngle: number, boosting: boolean) {
+  updateMotion(dt: number, speed: number, steerAngle: number, boosting: boolean, fiery = false) {
     const spin = speed * dt / WHEEL_RADIUS
     this.rear.rotation.x -= spin
     this.front.rotation.x = this.rear.rotation.x
@@ -212,7 +218,9 @@ export class SharedBikeMesh {
     this.fork.rotation.y = steerAngle
     const tilt = Math.max(-.28, Math.min(.28, steerAngle * Math.abs(speed) * .055))
     this.lean.rotation.z += (tilt-this.lean.rotation.z) * (1 - Math.exp(-10*dt))
-    this.trail.visible = boosting
+    this.trail.visible = boosting && !fiery
+    this.flames.visible = fiery
+    this.flames.scale.z = 1+.11*Math.sin(this.rear.rotation.x*.2)
     this.trail.scale.z = .55 + Math.abs(speed)*.045 + .08*Math.sin(this.rear.rotation.x)
     for (const { thigh, shin, shoe, side } of this.legs) {
       const angle = this.crank.rotation.x

@@ -44,9 +44,6 @@ export interface AppEventMap {
   'controls:secondary': void
   'controls:interact': void
   'bike:boost': void
-  'lesson:open': void
-  'lesson:bell': void
-  'lesson:hit': void
   'zakou:auto': void
   'zakou:near': boolean
   'zakou:shout': void

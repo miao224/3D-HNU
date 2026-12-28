@@ -607,7 +607,7 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
       ...(state.chests && {chests:state.chests}),
       ...(state.memes && {memes:state.memes}),
-      ...(state.lesson && {lesson:state.lesson}),
+      ...(state.bikeHits && {bikeHits:state.bikeHits}),
       ...(state.race && {race:state.race}),
       ...(state.gear && { gear: state.gear }),
       ...(state.powerUps && { powerUps: state.powerUps }),

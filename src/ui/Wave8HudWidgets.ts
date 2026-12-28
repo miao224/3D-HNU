@@ -15,6 +15,7 @@ export interface BikeRaceHud {
   speedKmh: number
   /** Fraction from 0 to 1. */
   nitro: number
+  superSec?: number
   ready?: boolean
   /** 0 shows GO! Omit once racing. The simulation owns the clock. */
   countdown?: 3 | 2 | 1 | 0
@@ -147,7 +148,7 @@ export class Wave8HudWidgets {
     if (!race) return
     updateText(this.place, '第 ' + race.rank + ' / ' + race.riders + ' 名')
     updateText(this.checkpoint, '旗门 ' + race.checkpoint + ' / ' + race.checkpoints)
-    updateText(this.speed, race.speedKmh.toFixed(1) + ' km/h')
+    updateText(this.speed, race.superSec ? '⚡ 氮气 '+race.superSec.toFixed(1)+'s' : race.speedKmh.toFixed(1) + ' km/h')
     const fuel = Math.min(1, Math.max(0, race.nitro))
     if (this.nitro.value !== fuel) this.nitro.value = fuel
     this.sprint.disabled = race.ready === false || !fuel || !!race.countdown
