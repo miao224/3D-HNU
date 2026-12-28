@@ -96,8 +96,9 @@ export function interiorColliders(b: Building, plans: FloorPlan[], pool: Interio
       prism(stair.well, y - RAMP_THICKNESS, floorHeight, RAMP_THICKNESS)
       // A joined tread strip sits on the inclined stringer. The shallow
       // bevel lifts the capsule before its leading edge reaches each riser.
-      // Both edges stay within 35 mm of the horizontal finish.
-      const bevel = .035
+      // Leave room for the half-millimetre nosing finish and for
+      // world-space rounding, even on the shortest (steepest) flights.
+      const bevel = .022
       const begin = vertices.length / 3
       const edge = (z: number, h: number) => {
         for (const side of [-.5, .5]) {

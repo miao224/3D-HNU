@@ -7,7 +7,7 @@ export const FIXTURE_SOLIDNESS_LEDGER = {
   lamps: { sources: [4516, 5144, 2551, 4520, 2711, 5716], shape: 'compound', required: true },
   benches: { sources: [2941, 2552, 5445, 5610], shape: 'compound', required: true },
   bins: { sources: [2570, 2711], shape: 'cylinder', required: true },
-  planters: { sources: [4517, 2717, 2543, 5715], shape: 'oriented-box', required: true },
+  planters: { sources: [1755, 2711, 2717, 2902, 2933, 4517, 5715], shape: 'compound', required: true },
   sports: { sources: [2845, 2913, 2915, 5139, 5609], shape: 'compound', required: true },
   trees: { sourceCount: 872, shape: 'vertical-cylinder', radius: [.18, .32], required: true },
   interiors: { roomCount: 18, shape: 'oriented-box', required: true },
