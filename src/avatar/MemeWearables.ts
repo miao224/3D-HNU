@@ -1,12 +1,11 @@
 import {
-  BoxGeometry, CanvasTexture, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  BoxGeometry, CanvasTexture, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   PlaneGeometry, Shape, ShapeGeometry, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector3, type Object3D,
 } from 'three'
 import { disposeTree, Model, TAU } from '../gameplay/geometry'
 import type { Vec3 } from '../types/world'
 
 const plum = 0x4a207c, violet = 0x8d4bea, gold = 0xffc42b, ink = 0x201538
-const cyan = 0x73ffff
 export interface MemeVisual {
   root: Group
   update(seconds: number): void
@@ -42,31 +41,72 @@ function lease(build: () => Group, parent?: Object3D, cleanup?: () => void): Mem
 }
 
 function hood() {
-  const root = new Group(), armor = new Model()
+  const root = new Group(), mask = new Model()
   root.name = 'miejianguo-hood'
-  armor.add(new SphereGeometry(1,10,7).scale(.357,.36,.35), violet,[0,.045,0])
-  armor.box(plum,[0,-.012,-.185],[.607,.36,.24])
-  armor.box(ink,[0,.005,-.314],[.59,.153,.086])
-  armor.box(gold,[0,-.193,-.241],[.515,.142,.178])
-  armor.box(plum,[0,-.19,-.303],[.395,.109,.084])
-  for (const side of [-1,1]) {
-    armor.box(violet,[side*.282,-.11,-.177],[.116,.253,.227],[0,0,-side*.29])
-    armor.box(gold,[side*.165,.115,-.301],[.363,.058,.108],[0,0,side*.23])
-    armor.box(gold,[side*.343,.01,0],[.04,.188,.188],[.785,0,0])
-    armor.box(ink,[side*.076,-.19,-.35],[.035,.072,.015],[0,0,side*.27])
+  const skin = 0x9c7bd1, shadow = 0x70509f, crown = 0xd4a017
+  const oval = (c: number, at: Vec3, size: Vec3, tilt = 0) =>
+    mask.add(new SphereGeometry(1,24,16).scale(...size),c,at,[0,0,tilt])
+  oval(skin,[0,.045,0],[.353,.354,.318])
+  oval(0x8b6db8,[0,-.104,-.058],[.332,.194,.284])
+  // A sweet potato king with a sprouting, lopsided crown.
+  mask.add(new TorusGeometry(.132,.028,8,32),crown,[.068,.363,0],[Math.PI/2,0,-.15])
+  for (let i=0;i<8;i++) {
+    const a = i*TAU/8, x = Math.sin(a), z = Math.cos(a)
+    const tip: Vec3 = [.068+x*.17,.434+.036*x+(i%2 ? .03 : 0),z*.17]
+    mask.rod(crown,[.068+x*.129,.352,z*.129],tip,.027)
+    oval(0xffde67,tip,[.031,.031,.031])
   }
-  const bolt = new Shape()
-  bolt.moveTo(-.11,.52)
-  for (const [x,y] of [[.026,.52],[.129,.316],[.026,.316],[.09,.148],[-.135,.37],[-.034,.37]]) bolt.lineTo(x,y)
-  const crest = new Mesh(new ExtrudeGeometry(bolt,{depth:.095,bevelSize:.006,bevelThickness:.007,bevelSegments:1}),
-    new MeshBasicMaterial({color:gold,toneMapped:false}))
-  crest.position.z = -.313
-  root.add(crest)
-  root.add(armor.build('square-jaw'))
-  const visor = new Mesh(new BoxGeometry(.518,.045,.025), new MeshBasicMaterial({ color:cyan, toneMapped:false }))
-  visor.name = 'visor'
-  visor.position.set(0,.007,-.365)
-  root.add(visor)
+  mask.rod(0x478342,[.063,.36,0],[.095,.532,0],.022)
+  oval(0x65bc43,[.164,.53,0],[.126,.059,.051],.49)
+  oval(0x9cda46,[.004,.503,0],[.111,.045,.05],-.46)
+  for (const side of [-1,1]) {
+    oval(0x8b6db8,[side*.308,.018,-.029],[.07,.103,.059])
+    oval(shadow,[side*.336,.02,-.064],[.029,.059,.033])
+    oval(0x362144,[side*.142,.062,-.29],[.116,.065,.042],side*.23)
+    oval(0xfacc15,[side*.14,.062,-.313],[.081,.036,.027],side*.23)
+    oval(ink,[side*.115,.066,-.338],[.013,.025,.008])
+    oval(0x69418f,[side*.139,.133,-.284],[.157,.052,.052],side*.31)
+    oval(0xba97ee,[side*.139,.152,-.277],[.143,.039,.053],side*.31)
+    oval(skin,[side*.204,-.031,-.246],[.103,.068,.054],-side*.17)
+    for (let j=0;j<3;j++) oval(shadow,[side*(.197+.028*j),-.031+.013*(j%2),-.302+.008*j],[.009,.008,.008])
+  }
+  oval(0xb392e4,[0,.006,-.318],[.075,.05,.059])
+  oval(0x341d47,[0,-.078,-.325],[.136,.041,.026],-.09)
+  for (const s of [-1,1]) mask.box(0xfff6de,[s*.033,-.078,-.351],[.058,.052,.021],[0,0,-.09])
+  oval(0x8b6db8,[0,-.168,-.228],[.264,.124,.149])
+  // A fan of sculpted furrows with a shared printed skin under the ribs.
+  for (let i=-3;i<=3;i++) {
+    const x = i*.062
+    oval(skin,[x,-.194,-.357+.005*i*i],[.038,.084-.003*i*i,.035],x*.43)
+  }
+  for (let i=-2.5;i<=2.5;i++)
+    oval(0x503470,[i*.062,-.189,-.372+.005*i*i],[.008,.066-.003*i*i,.009],i*.029)
+  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : undefined
+  const pen = canvas?.getContext?.('2d')
+  if (canvas && pen) {
+    canvas.width = 256
+    canvas.height = 80
+    pen.fillStyle = '#8b6db8'
+    pen.fillRect(0,0,256,80)
+    for (let x=18;x<256;x+=36) {
+      pen.fillStyle = '#62448c'
+      pen.fillRect(x-4,6,8,61)
+      pen.fillStyle = '#bca2e2'
+      pen.fillRect(x+4,14,4,48)
+    }
+    const map = new CanvasTexture(canvas)
+    map.colorSpace = SRGBColorSpace
+    const skin = new PlaneGeometry(.361,.103,24,4)
+    const pos = skin.getAttribute('position')
+    for (let i=0;i<pos.count;i++) pos.setZ(i,-1.36*pos.getX(i)**2-2*pos.getY(i)**2)
+    skin.computeVertexNormals()
+    const patch = new Mesh(skin,new MeshStandardMaterial({map}))
+    patch.position.set(0,-.186,-.367)
+    patch.rotation.y = Math.PI
+    patch.name = 'potato-skin'
+    root.add(patch)
+  }
+  root.add(mask.build('ribbed-chin'))
   return root
 }
 

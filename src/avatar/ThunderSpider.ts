@@ -1,11 +1,11 @@
 import { CanvasTexture, Group, Mesh, MeshStandardMaterial, SphereGeometry, SRGBColorSpace, TorusGeometry } from 'three'
+import { thunderGoggles } from './ThunderGoggles'
 import { Model } from '../core/Model'
 import { bindRightHandSocket } from './RightHandSocket'
 import type { Vec3 } from '../types/world'
 
-// A mandarin-orange jumping spider mascot in vintage flying goggles.
-const plum = 0x321c58, violet = 0x6a37ba, citrus = 0xff7d17, gold = 0xffca31
-const cream = 0xfff7dd, ink = 0x190f31, coral = 0xe3274a
+// Crimson racing hood, lightning goggles and a campus jumping-spider club patch.
+const navy = 0x142d73, blue = 0x1d4ed8, red = 0xd92626, white = 0xf8fafc, ink = 0x111827
 let map: CanvasTexture | undefined
 let references = 0
 
@@ -16,14 +16,14 @@ function print() {
   canvas.height = 512
   const p = canvas.getContext?.('2d')
   if (!p?.ellipse) return
-  p.fillStyle = '#723bc5'
+  p.fillStyle = '#1d4ed8'
   p.fillRect(0, 0, 1024, 512)
   for (const [u, scale] of [[768, 1], [256,.46]]) {
     p.save()
     p.translate(u, 236)
     p.scale(scale,scale)
-    p.strokeStyle = '#32175e'
-    p.lineWidth = 5
+    p.strokeStyle = '#132864'
+    p.lineWidth = 3
     for (let j=0;j<12;j++) {
       p.rotate(Math.PI/6)
       p.beginPath()
@@ -35,7 +35,13 @@ function print() {
       }
       p.stroke()
     }
-    p.fillStyle = p.strokeStyle = '#ffce44'
+    for (const [radius,color] of [[150,'#d92626'],[123,'#f8fafc']] as const) {
+      p.fillStyle = color
+      p.beginPath()
+      p.ellipse(0,0,radius,radius*.9,0,0,Math.PI*2)
+      p.fill()
+    }
+    p.fillStyle = p.strokeStyle = '#111827'
     p.lineCap = p.lineJoin = 'round'
     p.lineWidth = 11
     for (const s of [-1,1]) for (let j=0;j<4;j++) {
@@ -49,11 +55,11 @@ function print() {
     p.ellipse(0,0,46,58,-.15,0,Math.PI*2)
     p.fill()
     for (const s of [-1,1]) {
-      p.fillStyle = '#24173f'
+      p.fillStyle = '#f8fafc'
       p.beginPath()
       p.ellipse(17*s,-13,13,s>0?8:19,0,0,Math.PI*2)
       p.fill()
-      p.fillStyle = 'white'
+      p.fillStyle = '#1d4ed8'
       p.fillRect(14*s,-19,6,6)
     }
     p.restore()
@@ -91,57 +97,50 @@ export function spider() {
   const head = joint(torso,'head',0,.96,-.035)
   root.userData = { presetId:'thunder-spider', parts:p }
   const body = new Shape()
-  body.oval(plum,[0,.08,0],[.425,.24,.32])
-  body.oval(citrus,[0,.535,0],[.404,.24,.3])
+  body.oval(navy,[0,.08,0],[.425,.24,.32])
+  body.oval(red,[0,.535,0],[.404,.24,.3])
   body.add(new TorusGeometry(.414,.055,10,48).scale(1,.99,1.16),ink,[0,.074,-.074],[Math.PI/2,0,0])
-  body.box(gold,[0,.071,-.508],[.184,.123,.072])
-  body.box(plum,[0,.073,-.546],[.111,.06,.009])
-  body.box(gold,[.023,.073,-.556],[.09,.018,.012])
+  body.box(white,[0,.071,-.508],[.184,.123,.072])
+  body.box(navy,[0,.073,-.546],[.111,.06,.009])
+  body.box(white,[.023,.073,-.556],[.09,.018,.012])
   torso.add(body.build('uniform'))
   const belly = joint(torso,'belly',0,.327,-.096)
   const texture = print()
   if (texture) { references++; root.userData.spiderPrint = true }
   belly.add(new Mesh(new SphereGeometry(1,48,32).scale(.47,.44,.454),
-    new MeshStandardMaterial({ color:texture ? 0xffffff : violet, map:texture ?? null, roughness:.36 })))
+    new MeshStandardMaterial({ color:texture ? 0xffffff : blue, map:texture ?? null, roughness:.36 })))
   const mask = new Shape()
-  mask.oval(citrus,[0,0,0],[.32,.30,.285])
-  mask.oval(ink,[0,-.148,-.234],[.065,.032,.026],.22)
-  mask.oval(cream,[.018,-.141,-.253],[.036,.013,.01],.22)
+  mask.oval(red,[0,0,0],[.324,.31,.306])
+  mask.oval(white,[0,0,0],[.138,.317,.314])
+  mask.oval(blue,[0,0,0],[.089,.32,.318])
+  thunderGoggles(mask,1,.012,-.228,-1)
   for (const s of [-1,1]) {
-    mask.rod(plum,[s*.136,.19,.02],[s*.223,.33,.022],.022)
-    mask.oval(gold,[s*.223,.33,.022],[.053,.053,.053])
-    mask.oval(plum,[s*.292,0,0],[.058,.104,.103])
-    mask.oval(gold,[s*.335,0,0],[.021,.072,.072])
-    const h = s>0 ? .083 : .147
-    mask.oval(ink,[s*.134,.017,-.252],[.149,h,.078],s*.11)
-    mask.oval(cream,[s*.134,.017,-.27],[.126,h*.76,.076],s*.11)
-    mask.oval(plum,[s*.105,.013,-.339],[.051,h*.45,.022])
-    mask.oval(0xffffff,[s*.105-.014,.034,-.356],[.015,.014,.009])
     const side = s<0?'left':'right'
     const arm = joint(torso,side+'Arm',s*.463,.535)
     const sleeve = new Shape()
-    sleeve.oval(violet,[0,-.106,0],[.112,.198,.122])
-    sleeve.oval(gold,[0,-.225,0],[.103,.045,.107])
-    sleeve.oval(coral,[0,-.31,-.021],[.107,.117,.115])
-    sleeve.oval(citrus,[-s*.073,-.28,-.092],[.048,.068,.06])
+    sleeve.oval(red,[0,-.106,0],[.112,.198,.122])
+    sleeve.oval(blue,[0,-.192,0],[.119,.042,.12])
+    sleeve.oval(white,[0,-.225,0],[.103,.045,.107])
+    sleeve.oval(red,[0,-.31,-.021],[.107,.117,.115])
+    sleeve.oval(red,[-s*.073,-.28,-.092],[.048,.068,.06])
     arm.add(sleeve.build(side+'-sleeve'))
     const leg = joint(hips,side+'Leg',s*.187,0)
     const thigh = new Shape()
-    thigh.oval(violet,[0,-.137,0],[.157,.214,.158])
+    thigh.oval(blue,[0,-.137,0],[.157,.214,.158])
     leg.add(thigh.build(side+'-thigh'))
     const knee = joint(leg,side+'Knee',0,-.24)
     const shoe = new Shape()
-    shoe.oval(plum,[0,-.063,0],[.119,.143,.131])
-    shoe.oval(coral,[0,-.145,-.07],[.153,.115,.215])
-    shoe.oval(cream,[0,-.233,-.07],[.156,.047,.223])
-    for (const z of [-.14,-.09]) shoe.box(gold,[0,-.047,z],[.162,.022,.026])
+    shoe.oval(navy,[0,-.063,0],[.119,.143,.131])
+    shoe.oval(red,[0,-.145,-.07],[.153,.115,.215])
+    shoe.oval(white,[0,-.233,-.07],[.156,.047,.223])
+    for (const z of [-.14,-.09]) shoe.box(white,[0,-.047,z],[.162,.022,.026])
     knee.add(shoe.build(side+'-shoe'))
   }
   head.add(mask.build('flight-goggles'))
   const cape = joint(torso,'cape',0,.6,.33)
   const cloth = new Shape()
-  cloth.box(coral,[0,-.112,.043],[.258,.225,.035],[-.32,0,0])
-  cloth.box(gold,[0,-.211,.076],[.262,.025,.039],[-.32,0,0])
+  cloth.box(red,[0,-.112,.043],[.258,.225,.035],[-.32,0,0])
+  cloth.box(white,[0,-.211,.076],[.262,.025,.039],[-.32,0,0])
   cape.add(cloth.build('pocket-cape'))
   bindRightHandSocket(root,p.rightArm).position.set(.052,-.31,-.118)
   return root

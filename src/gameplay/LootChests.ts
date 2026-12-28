@@ -1,8 +1,9 @@
 import {
   AdditiveBlending, BoxGeometry, CanvasTexture, CylinderGeometry, Float32BufferAttribute,
-  Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, SphereGeometry, Sprite, SpriteMaterial,
+  Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, Sprite, SpriteMaterial,
   SRGBColorSpace, TorusGeometry, type Scene, type Vector3,
 } from 'three'
+import { thunderGoggles } from '../avatar/ThunderGoggles'
 import type { ISoundEngine } from '../types/gameplay'
 import type { HideSeekArenaSpec, Vec3 } from '../types/world'
 import type { IPhysicsWorld } from '../types/physics'
@@ -19,7 +20,7 @@ export const TIERS = {
   common: { text: '📦 普通宝箱', color: '#3b82f6', height: 3.2, seconds: 24 },
   rare: { text: '🎁 稀有宝箱', color: '#a855f7', height: 4.2, seconds: 26 },
   epic: { text: '👑 史诗宝箱', color: '#f59e0b', height: 6.2, seconds: 28 },
-  'mj-thunder': { text: '⚡ 雷霆 MJ 宝箱', color: '#9947ff', height: 5.5, seconds: 20 },
+  'mj-thunder': { text: '⚡ 雷霆 MJ 宝箱', color: '#ff3347', height: 5.5, seconds: 20 },
 }
 export type ChestRarity = keyof typeof TIERS
 type Mode = 'demolition' | 'hide-and-seek'
@@ -270,11 +271,11 @@ function paint(w: number, h: number, draw: (p: CanvasRenderingContext2D) => void
 
 function webPrint() {
   return paint(256, 256, p => {
-    p.fillStyle = '#7833ca'
+    p.fillStyle = '#d92626'
     p.fillRect(0, 0, 256, 256)
     p.translate(128, 128)
-    p.strokeStyle = '#160d22'
-    p.lineWidth = 7
+    p.strokeStyle = '#111827'
+    p.lineWidth = 4
     for (let i = 0; i < 12; i++) {
       p.rotate(TAU / 12)
       p.beginPath()
@@ -289,13 +290,14 @@ function webPrint() {
   })
 }
 
-const gold = 0xffce38, ink = 0x211238, orange = 0xff7819
+const ink = 0x111827, blue = 0x1d4ed8
 function chestModel(tier: ChestRarity) {
   const root = new Group(), lid = new Group()
   const mj = tier === 'mj-thunder', epic = tier === 'epic'
   const { color, height } = TIERS[tier]
   const base = new Model(), top = new Model()
-  const trim = mj ? orange : color
+  const trim = mj ? blue : color
+  const gold = mj ? 0xf8fafc : 0xffce38
   lid.name = 'hinge'
   lid.position.set(0, .55, -.39)
   root.add(lid)
@@ -334,27 +336,12 @@ function chestModel(tier: ChestRarity) {
   base.box(ink,[0,.36,.427],[.26,.27,.06],[0,0,.785])
   base.box(gold,[0,.36,.464],[.21,.21,.04],[0,0,.785])
   if (mj) {
+    thunderGoggles(top,1.51,.195,.778,1)
     for (const s of [-1,1]) {
-      const h = s < 0 ? .23 : .15
-      const oval = (c: number, x: number, y: number, z: number, rx: number, ry: number) =>
-        top.add(new SphereGeometry(1,16,10).scale(rx,ry,.055),c,[x,y,z],[0,0,s*.21])
-      oval(ink,s*.245,.21,.83,.258,h+.04)
-      oval(gold,s*.245,.21,.856,.23,h+.012)
-      oval(0xfffbe6,s*.245,.21,.883,.217,h)
-      oval(ink,s*.184,.205,.923,.08,h*.6)
-      oval(0xffffff,s*.171,.243,.94,.027,.027)
-    }
-    const stalks = new Model()
-    for (const s of [-1,1]) {
-      stalks.rod(ink,[s*.2,0,0],[s*.34,.21,0],.025)
-      stalks.add(new SphereGeometry(.065,10,8),gold,[s*.34,.21,0])
       base.rod(gold,[s*.38,.52,.422],[s*.24,.33,.422],.033)
       base.rod(gold,[s*.24,.33,.422],[s*.38,.35,.422],.033)
       base.rod(gold,[s*.38,.35,.422],[s*.23,.12,.422],.033)
     }
-    const antenna = stalks.build('antennae')
-    antenna.position.set(0,.34,.39)
-    lid.add(antenna)
   } else {
     base.box(ink,[0,.36,.49],[.052,.105,.018])
     if (epic) top.box(gold,[0,.46,.39],[.11,.33,.09])
@@ -376,7 +363,7 @@ function chestModel(tier: ChestRarity) {
     column.setAttribute('color',new Float32BufferAttribute(rgba,4))
     const mat = glow.clone()
     mat.vertexColors = true
-    if (radius === .29) mat.color.set(orange)
+    if (radius === .29) mat.color.set(blue)
     const beam = new Mesh(column, mat)
     beam.position.y = height/2
     beacon.add(beam)
@@ -398,7 +385,7 @@ function view(model: Group, material: SpriteMaterial) {
   const solids: Mesh[] = []
   root.traverse(node => { if (node instanceof Mesh && node.castShadow) solids.push(node) })
   return { root, badge, solids, lid:root.getObjectByName('hinge')!, beacon:root.getObjectByName('beacon')!,
-    antenna:root.getObjectByName('antennae'), burst:root.getObjectByName('burst')! }
+    burst:root.getObjectByName('burst')! }
 }
 
 class ChestDisplay {
@@ -421,7 +408,7 @@ class ChestDisplay {
       else p.rect(5,5,566,94)
       p.fillStyle = '#18122eef'
       p.fill()
-      p.lineWidth = 7
+      p.lineWidth = 4
       p.strokeStyle = color
       p.stroke()
       p.font = '900 52px "Microsoft YaHei", sans-serif'
@@ -464,7 +451,6 @@ class ChestDisplay {
       for (const mesh of v.solids) mesh.castShadow = distance < 15**2
       v.lid.rotation.x = s.active ? 0 : -1.96 * (1 - (1-Math.min(1,age/.29))**3)
       const wave = Math.sin(time*4+i)
-      if (v.antenna) v.antenna.scale.y = 1+.22*Math.sin(time*9+i)
       v.beacon.visible = s.active
       v.beacon.scale.y = 1+.075*wave
       v.burst.visible = !s.active && age < .66

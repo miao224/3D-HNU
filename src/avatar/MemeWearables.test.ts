@@ -16,7 +16,10 @@ describe('procedural meme props', () => {
       const hood = attachHood(head,fat)
       expect(hood.root.parent).toBe(head)
       expect(hood.root.scale.x).toBe(fat ? 1.17 : 1)
-      expect(hood.root.getObjectByName('visor')!.position.z).toBeLessThan(-.35)
+      expect(hood.root.getObjectByName('visor')).toBeUndefined()
+      const jaw = hood.root.getObjectByName('ribbed-chin') as Mesh
+      jaw.geometry.computeBoundingBox()
+      expect(jaw.geometry.boundingBox!.min.z).toBeLessThan(-.38)
       setCharacterAnimation(root,1,true,'none',.1)
       expect(head.children.filter(o => o.visible)).toEqual([hood.root])
       hood.dispose(); hood.dispose()

@@ -102,12 +102,12 @@ export const portraits: Portrait[] = [
   },
   {
     id: 'thunder-spider', name: '雷霆胖蛛侠',
-    palette: ['#ffe67a', '#201636', '#eb694f', '#152a48'], back: '', uniform: '',
-    fringe: `<path fill="#502a93" stroke="#251942" stroke-width="4" d="M9 108Q11 76 60 76T111 108"/>
-      <ellipse fill="#ff9432" stroke="#29163d" stroke-width="4" cx="60" cy="49" rx="41" ry="39"/>
-      <path fill="#ffed76" d="M55 1L42 29H60L53 43L80 19H63L69 1Z"/>
-      <g fill="white" stroke="#301741" stroke-width="6"><circle cx="42" cy="51" r="18"/><ellipse cx="80" cy="51" rx="15" ry="9"/></g>
-      <g fill="#2c1743"><circle cx="47" cy="54" r="7"/><circle cx="75" cy="51" r="5"/><path d="M52 72Q69 78 76 66Q69 87 52 72"/></g>`,
+    palette: ['#c1eaff', '#111827', '#d92626', '#1d4ed8'], back: '', uniform: '',
+    fringe: `<path fill="#1d4ed8" stroke="#111827" stroke-width="4" d="M9 108Q11 76 60 76T111 108"/>
+      <ellipse fill="#d92626" stroke="#111827" stroke-width="4" cx="60" cy="49" rx="41" ry="39"/>
+      <path fill="#1d4ed8" stroke="#fff" stroke-width="3" d="M54 11H66Q73 47 65 86H55Q48 47 54 11Z"/>
+      <ellipse fill="#111827" stroke="#1d4ed8" stroke-width="4" cx="60" cy="48" rx="43" ry="22"/>
+      <path fill="white" d="M55 52L42 34H27L40 47H30L52 62L45 52ZM65 52L78 34H93L80 47H90L68 62L75 52Z"/>`,
   },
 ]
 
