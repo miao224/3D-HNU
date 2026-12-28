@@ -31,7 +31,8 @@ function audioWindow() {
   const sources: ReturnType<typeof source>[] = []
   function source() {
     return {
-      ...nodes, frequency: parameter(), start: vi.fn(), stop: vi.fn(), onended: null as (() => void) | null,
+      connect: vi.fn(), disconnect: vi.fn(), buffer: null as AudioBuffer | null,
+      frequency: parameter(), start: vi.fn(), stop: vi.fn(), onended: null as (() => void) | null,
     }
   }
   const output = () => {
@@ -62,7 +63,79 @@ function audioWindow() {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
+})
+
+describe('杂口 recording', () => {
+  it.each(['/', '/3D-HNU/'])('loads once under %s and shares the SFX gain and quiet zone', async base => {
+    const { context, sources } = audioWindow()
+    const bytes = new ArrayBuffer(12)
+    const clip = { duration: 1.41 }
+    const decodeAudioData = vi.fn().mockResolvedValue(clip)
+    Object.assign(context, { decodeAudioData })
+    const request = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => bytes })
+    vi.stubGlobal('fetch', request)
+    vi.stubEnv('BASE_URL', base)
+    const sound = new SoundEngine()
+    expect(request).not.toHaveBeenCalled()
+    await sound.unlock()
+    expect(request).toHaveBeenCalledExactlyOnceWith(base + 'assets/audio/zakou-shout.mp3')
+    const camera = new PerspectiveCamera()
+    camera.position.set(146, 1, -50)
+    sound.updateListener(camera)
+    sound.setVolume(.5)
+    sound.setSfxVolume(.25)
+    const master = context.createGain.mock.results[0].value
+    expect(master.gain.value).toBe(.125)
+    await sound.playZakouShout()
+    await sound.unlock()
+    await sound.playZakouShout([146, 0, -50])
+    expect(request).toHaveBeenCalledOnce()
+    expect(decodeAudioData).toHaveBeenCalledExactlyOnceWith(bytes)
+    expect(sources).toHaveLength(2)
+    for (const source of sources) {
+      expect(source.buffer).toBe(clip)
+      expect(source.start).toHaveBeenCalledOnce()
+    }
+    expect(sources[0].connect).toHaveBeenCalledExactlyOnceWith(master)
+    const pan = context.createPanner.mock.results[0].value
+    expect(sources[1].connect).toHaveBeenCalledExactlyOnceWith(pan)
+    expect(pan.connect).toHaveBeenCalledWith(master)
+    sources[0].onended?.()
+    expect(sources[0].disconnect).toHaveBeenCalledOnce()
+    sound.setMuted(true)
+    await sound.playZakouShout()
+    sound.setMuted(false)
+    await sound.playZakouShout([55, 0, 0])
+    camera.position.set(0, 1, 55)
+    sound.updateListener(camera)
+    expect(sources[1].stop).toHaveBeenCalledOnce()
+    await sound.playZakouShout([146, 0, -50])
+    expect(sources).toHaveLength(2)
+    sound.dispose()
+    expect(sources[0].stop).not.toHaveBeenCalled()
+  })
+
+  it.each(['offline', 'missing', 'decode'])('uses the chirp on %s failure without a rejected playback promise', async failure => {
+    const { context, sources } = audioWindow()
+    const decodeAudioData = vi.fn().mockRejectedValue(new Error('unsupported codec'))
+    Object.assign(context, { decodeAudioData })
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (failure === 'offline') throw new Error('offline')
+      return { ok: failure !== 'missing', arrayBuffer: async () => new ArrayBuffer(0) }
+    }))
+    const sound = new SoundEngine()
+    await sound.unlock()
+    const camera = new PerspectiveCamera()
+    camera.position.set(146, 1, -50)
+    sound.updateListener(camera)
+    await expect(sound.playZakouShout()).resolves.toBeUndefined()
+    expect(decodeAudioData).toHaveBeenCalledTimes(failure === 'decode' ? 1 : 0)
+    expect(context.createOscillator).toHaveBeenCalledTimes(2)
+    expect(sources).toHaveLength(3)
+    sound.dispose()
+  })
 })
 
 describe('Procedural sound engine', () => {
