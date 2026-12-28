@@ -197,10 +197,13 @@ export class BikeRaceCourse {
       block(gate, neon, [7.36, .085, .41], [0, 3.61, 0])
       const label = new Mesh(sign, gateLabel(banners.get(p.distance) ?? (i === BIKE_CHECKPOINTS.length-1
         ? '起终点  ' + p.name : String(i+1).padStart(2,'0') + '   ' + p.name)))
-      label.position.set(0, 4.08, .21)
+      // Keep the readable planes clear of the 0.4 m-deep crossbar. The old
+      // 0.21 m offset left only 1 cm of separation and caused z-fighting that
+      // blanked banners at several gate orientations.
+      label.position.set(0, 4.08, .29)
       const reverse = label.clone()
       reverse.rotation.y = Math.PI
-      reverse.position.z = -.21
+      reverse.position.z = -.29
       gate.add(label,reverse)
     })
     // One draw for all posts of a colour, plus the individual numbered signs.

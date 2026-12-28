@@ -362,6 +362,10 @@ describe('pooled visuals', () => {
       const gateMaterials = instanced.map(mesh => Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)
       expect(gateMaterials.some(material => material.color.getHex() === 0xc6264e && material.side === DoubleSide)).toBe(true)
       expect(gateMaterials.some(material => material.color.getHex() === 0xffb52e && material.side === DoubleSide)).toBe(true)
+      const signs = course.root.children.flatMap(gate => gate.children.filter(child => child instanceof Mesh &&
+        child.geometry.type === 'PlaneGeometry'))
+      expect(signs).toHaveLength(40)
+      expect(signs.every(sign => Math.abs(sign.position.z) >= .28)).toBe(true)
     } finally { course.dispose() }
   })
 
