@@ -65,6 +65,8 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   }
   let emote: EmoteId = 'none'
   let emoteTime = 0
+  let zakouBubble: AvatarPoseState['speechBubble'] = null
+  let zakouCooldown = 0
   let morphedPropId: string | null = null
   let avatarRequest = 0
   let started = false
@@ -425,7 +427,16 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
       bus.emit('ui:toast', { level: 'info', text: '毛主席雕像瞻仰区域请保持庄重，暂不支持娱乐动作或道具变身', durationMs: 2200 })
       return
     }
+    if (id === 'zakou' && profile.presetId !== 'raccoon') return
     emote = emote === id ? 'none' : id
+    if (id === 'zakou') {
+      const now = Date.now()
+      if (zakouCooldown <= 0) {
+        zakouBubble = { id: `zakou-${now}`, text: '「杂口！！！」', channel: 'all', expiresAt: now + 3500 }
+        zakouCooldown = 3.5
+        sound.playZakouShout?.(position)
+      }
+    }
     emoteTime = 0
   })
   bus.on('avatar:morph', id => {
@@ -481,17 +492,20 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     sampling = undefined
     world.setPlayerPositionForStreaming?.(physics.streamingTarget ?? player.position)
     world.update(dt)
-    if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId)) {
+    if (sanctuaryId(player.position) === 'dongfanghong_mao_statue' && (emote !== 'none' || morphedPropId || zakouBubble)) {
       emote = 'none'
       morphedPropId = null
+      zakouBubble = null
       avatar.setLocalMorphProp(null)
     }
     emoteTime += dt
+    zakouCooldown = Math.max(0, zakouCooldown - dt)
+    if (zakouBubble && zakouBubble.expiresAt <= Date.now()) zakouBubble = null
     if ((emote === 'sit' && (input.jump || input.forward || input.right)) ||
         ((emote === 'wave' || emote === 'cheer') && emoteTime > 3)) emote = 'none'
     const pose: AvatarPoseState = {
       position: player.position, grounded: player.grounded, yaw: input.yaw, pitch: input.pitch,
-      speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId, lifeState,
+      speed: Math.hypot(player.velocity[0], player.velocity[2]), emote, morphedPropId, lifeState, speechBubble: zakouBubble,
     }
     controls.updateCamera(pose, dt)
     gameplay.update(dt, pose, input)

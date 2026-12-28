@@ -18,7 +18,7 @@ export class RiderGear {
     const bones = root.userData.vrm?.humanoid
     const head: Object3D | undefined = parts?.head ?? bones?.getNormalizedBoneNode('head')
     const torso: Object3D | undefined = parts?.torso ?? bones?.getNormalizedBoneNode('chest')
-    const fat = root.userData.presetId === 'thunder-spider'
+    const fat = root.userData.presetId === 'thunder-spider' || root.userData.presetId === 'raccoon'
     const show = !pose.morphedPropId && (pose.lifeState ?? 'alive') === 'alive'
     if (show && head && pose.hasMiejianguoHood) this.hood ??= attachHood(head,fat)
     else { this.hood?.dispose(); this.hood = undefined }

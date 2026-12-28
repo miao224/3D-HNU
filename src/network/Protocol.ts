@@ -6,13 +6,13 @@ import { POWER_UP_KINDS } from '../types/powerups'
 import type { HuntRound, HuntStanding } from './HuntRound'
 import { isRoomCode } from './RoomCode'
 
-export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit'] as const
+export const EMOTES = ['none', 'wave', 'cheer', 'dance', 'sit', 'zakou'] as const
 export const ROLES = ['spectator', 'hider', 'seeker'] as const
 export const LIFE_STATES = ['alive', 'downed', 'ghost'] as const
 export const CHANNELS = ['all', 'ghost', 'sos'] as const
 export const ARENAS = ['core-academic', 'yuelu-hall', 'full-campus'] as const
 export const MAX_TOPPLED_TREE_IDS = 1000
-const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo', 'thunder-spider']
+const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo', 'thunder-spider', 'raccoon']
 const MODES = ['free-roam', 'demolition', 'hide-and-seek', 'bike-race']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
 const TIMES = ['morning', 'noon', 'sunset', 'night']

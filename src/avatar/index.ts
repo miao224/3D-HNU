@@ -276,7 +276,7 @@ export class AvatarSystem implements IAvatarSystem {
     for (const original of players) {
       if (original.peerId === 'local') continue
       const state = sanctuaryId(original.pose.position) === 'dongfanghong_mao_statue'
-        ? { ...original, pose: { ...original.pose, emote: 'none' as const, morphedPropId: null } }
+        ? { ...original, pose: { ...original.pose, emote: 'none' as const, morphedPropId: null, speechBubble: null } }
         : original
       seen.add(state.peerId)
       let current = this.remote.get(state.peerId)
@@ -386,4 +386,5 @@ export { PropMorphVisuals } from './PropMorphVisuals'
 export { Nameplate, attachNameplate } from './Nameplate'
 export { CameraRig } from './CameraRig'
 export { SpeechBubble } from './SpeechBubble'
+export { buildRaccoon, animateRaccoon, raccoonFitsEquipment } from './Raccoon'
 export { GhostVisual } from './GhostVisual'

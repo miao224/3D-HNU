@@ -288,6 +288,13 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   playBackwardGun(at?: Vec3) { this.lootSound(lootSounds.backward, at) }
   playVinegarFishThrow(at?: Vec3) { this.lootSound(lootSounds.toss, at) }
   playVinegarFishSplat(at?: Vec3) { this.lootSound(lootSounds.splat, at) }
+  /** Procedural two-syllable raccoon chirp, subject to sliders and quiet zone. */
+  playZakouShout(at?: Vec3) {
+    this.lootSound([
+      ['triangle', 520, 880, .12, .16], ['triangle', 760, 460, .16, .14, .11],
+      ['noise', 1800, 700, .09, .08, .06],
+    ], at)
+  }
 
   update(dt = 0): void { this.bgm.update(dt) }
 

@@ -198,6 +198,7 @@ export interface ISoundEngine {
   playBackwardGun?(at?: Vec3): void
   playVinegarFishThrow?(at?: Vec3): void
   playVinegarFishSplat?(at?: Vec3): void
+  playZakouShout?(at?: Vec3): void
   playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void

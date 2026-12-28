@@ -2,9 +2,9 @@ import type { Object3D, PerspectiveCamera, Scene } from 'three'
 import type { RemotePlayerState } from './network'
 import type { PropCatalogItem, QualityTier, Vec3 } from './world'
 
-export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo' | 'thunder-spider'
+export type AvatarPresetId = 'hnu-sakura' | 'yuelu-hanfu' | 'tech-hoodie' | 'lushan-photo' | 'thunder-spider' | 'raccoon'
 export type CameraMode = 'first-person' | 'third-person'
-export type EmoteId = 'none' | 'wave' | 'cheer' | 'dance' | 'sit'
+export type EmoteId = 'none' | 'wave' | 'cheer' | 'dance' | 'sit' | 'zakou'
 export type LifeState = 'alive' | 'downed' | 'ghost'
 
 export interface SpeechBubbleData {

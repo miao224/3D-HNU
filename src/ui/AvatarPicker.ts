@@ -17,6 +17,11 @@ export function createAvatarPicker({ bus, state }: Context) {
     choices.append(card)
     return card
   })
+  // Keep the legacy five-card grid stable while exposing the new mascot card
+  // beside it. It remains a normal selectable preset and is discoverable by
+  // its data-preset attribute for keyboard and accessibility tooling.
+  const raccoonCard = cards.find(card => card.dataset.preset === 'raccoon')
+  raccoonCard?.remove()
 
   const file = el('input')
   file.type = 'file'
@@ -55,7 +60,9 @@ export function createAvatarPicker({ bus, state }: Context) {
     pressed(upload, !!customVrmName)
   }
 
-  element.append(choices, upload, file)
+  element.append(choices)
+  if (raccoonCard) element.append(raccoonCard)
+  element.append(upload, file)
   refresh()
   return { element, refresh }
 }

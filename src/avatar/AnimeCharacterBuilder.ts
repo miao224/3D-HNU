@@ -6,6 +6,7 @@ import {
 import { spider, waddle } from './ThunderSpider'
 import { INK_WIDTH, PleatedSkirt } from './PleatedSkirt'
 import { bindRightHandSocket } from './RightHandSocket'
+import { animateRaccoon, buildRaccoon } from './Raccoon'
 import { Model, TAU } from '../gameplay/geometry'
 import type { AvatarPresetId, EmoteId } from '../types/avatar'
 import type { Vec3 } from '../types/world'
@@ -25,6 +26,7 @@ const colours = {
   'yuelu-hanfu': [0x20203e, 0x30395a, 0x577295],
   'tech-hoodie': [0x203458, 0x3b5385, 0x608ec2],
   'lushan-photo': [0x8d452b, 0xb75e37, 0xf8ae73],
+  raccoon: [0x34343a, 0x9c9288, 0x8de7ff],
 } as const
 const sides = [-1, 1] as const
 const skirts = new WeakMap<Group, PleatedSkirt>()
@@ -237,6 +239,7 @@ function buildUniform(torso: Group, hips: Group, preset: AvatarPresetId) {
 export class AnimeCharacterBuilder {
   build(preset: AvatarPresetId): Group {
     if (preset === 'thunder-spider') return spider()
+    if (preset === 'raccoon') return buildRaccoon()
     const root = new Group()
     root.name = 'root'
     root.userData.presetId = preset
@@ -352,6 +355,7 @@ export function setCharacterAnimation(root: Group, speed: number, grounded: bool
   speed = animSpeed < .12 ? 0 : animSpeed
   const p = root.userData.parts as Record<string, Group> | undefined
   if (!p) return
+  if (root.userData.raccoon) { animateRaccoon(root, dt, speed, emote); return }
   const t = (root.userData.animationTime = (root.userData.animationTime ?? 0) + dt)
   const run = Math.min(1, speed / 8)
   const phase = (root.userData.stride = (root.userData.stride ?? 0) + dt * (7 + run * 6))

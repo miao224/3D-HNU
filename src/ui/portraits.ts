@@ -12,6 +12,13 @@ interface Portrait {
 
 export const portraits: Portrait[] = [
   {
+    id: 'raccoon', name: '杂口小浣熊',
+    palette: ['#c9c0b8', '#34343a', '#9c9288', '#8de7ff'],
+    back: `<path fill="#7c746e" d="M20 82Q4 70 12 52Q22 35 34 51L27 68Z"/><path fill="#34343a" d="M18 52Q10 62 17 73L25 69Z"/>`,
+    fringe: `<path fill="#34343a" d="M22 47Q60 29 98 47L91 67Q60 55 29 67Z"/><path fill="#ede6dc" d="M48 72Q60 83 72 72L68 84H52Z"/>`,
+    uniform: `<path fill="#31566b" d="M18 108Q20 84 43 80L60 91 77 80Q100 86 102 108Z"/><path fill="#c88643" d="M51 91H69V106H51Z"/>`,
+  },
+  {
     id: 'hnu-sakura', name: '湖大樱花水手服',
     palette: ['#ffe0e6', '#794052', '#a85969', '#c14763'],
     back: `

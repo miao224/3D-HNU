@@ -10,7 +10,7 @@ import { normalizeLookSensitivity } from './LookSensitivity'
 interface TouchPoint { x: number; y: number; side: 'left' | 'right' }
 
 const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
-const emoteKeys: Record<string, EmoteId> = { KeyZ: 'wave', KeyX: 'cheer', KeyC: 'dance', KeyB: 'sit' }
+const emoteKeys: Record<string, EmoteId> = { KeyZ: 'wave', KeyX: 'cheer', KeyC: 'zakou', KeyB: 'sit' }
 const cameraExclusions = ['debris', 'trigger', 'ghost']
 
 function isEditable(target: EventTarget | null): boolean {
@@ -296,7 +296,7 @@ export class InputManager implements IControls {
       case 'camera': this.bus.emit('controls:toggle-camera'); break
       default: {
         const id = control.replace(/^emote:/, '')
-        if (id === 'wave' || id === 'cheer' || id === 'dance' || id === 'sit') this.bus.emit('avatar:emote', id)
+        if (id === 'wave' || id === 'cheer' || id === 'dance' || id === 'sit' || id === 'zakou') this.bus.emit('avatar:emote', id)
       }
     }
   }
