@@ -392,7 +392,7 @@ describe('V4 Rapier clearance and connectivity', () => {
     pool.dispose()
   })
 
-  it('matches visible nosings and treads across every flight within 4 cm', async () => {
+  it('matches visible nosings and treads across every flight within 3 cm', async () => {
     let samples = 0, flights = 0
     await withPhysics((b, g, physics) => {
       const stair = stairPlan(b)
@@ -404,8 +404,8 @@ describe('V4 Rapier clearance and connectivity', () => {
           for (const lane of [-.34, 0, .34]) {
             const p = worldPoint(b, stair.x + lane * stair.width, top + .15, z)
             const hit = physics.raycast(p, [0, -1, 0], 1.1)
-            const finish = f * stair.tread < .035 ? .0005 : 0
-            if (!hit || Math.abs(.15 - hit.distance - finish) > .04) {
+            const finish = f * stair.tread >= .001 && f * stair.tread < .035 ? .0005 : 0
+            if (!hit || Math.abs(.15 - hit.distance - finish) > .03) {
               throw new Error('Tread grade ' + [b.id, level, i, f, lane, hit?.distance].join('/'))
             }
             samples++
@@ -450,7 +450,7 @@ describe('V4 Rapier clearance and connectivity', () => {
             const edge = t * stair.count
             const levels = [Math.ceil(edge - .0001), Math.ceil(edge + .0001)]
             if (side ? Math.abs(actual - top) > .0002
-              : !levels.some(n => Math.abs(actual - y - n * stair.step) <= .04)) {
+              : !levels.some(n => Math.abs(actual - y - n * stair.step) <= .03)) {
               throw new Error('Stair or rail profile ' + [b.id, plan.level, t, side, hit?.distance].join('/'))
             }
             if (side && cast(x, h + 1.5, z, .35)) throw new Error('Tall stair wall ' + [b.id, plan.level, t].join('/'))

@@ -62,7 +62,9 @@ function flight(p: Paint, b: Building, level: number) {
   for (let i = 0; i < count; i++) {
     const y = (i + 1) * step, z = run / 2 - (i + .5) * depth
     p.box(0, y - step / 2, z, width + .24, step, depth, i % 2 ? 0xdab68e : 0xe4c6a0)
-    p.box(0, y - .013, z + depth / 2 - .017, width + .25, .027, .036, band)
+    // Inset the strip 1 mm so its front face cannot project beyond the
+    // riser or fight the tread face at grazing angles.
+    p.box(0, y - .013, z + depth / 2 - .018, width + .25, .027, .034, band)
   }
   for (const side of [-1, 1]) {
     const u = side * width / 2

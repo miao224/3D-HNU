@@ -1,11 +1,12 @@
 import { readFileSync, statSync } from 'node:fs'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Box3, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Scene, Vector3 } from 'three'
+import { Box3, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Scene, Vector3 } from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventBus } from '../core/EventBus'
 import { connectWorldPhysics } from '../core/WorldPhysics'
 import { createPhysicsWorld } from '../physics'
 import { BlastRules } from '../gameplay/BlastRules'
+import { initialBikeMotion, NITRO_SPEED, sweepBikeMotion } from '../gameplay/BikeRaceMode'
 import { PropLayout, separated } from '../gameplay/PropLayout'
 import { FlightSurfaces } from './FlightSurfaces'
 import { CampusLoader } from './CampusLoader'
@@ -140,6 +141,175 @@ it('matches the mechanical forecourt and climbs from the street through the port
     physics.dispose()
   }
 }, 30000)
+
+it('supports the full library stair, both gallery flights and planted edges without blocking the door', async () => {
+  serveCampus()
+  const bus = new EventBus(), scene = new Scene(), loader = new CampusLoader(bus)
+  const physics = createPhysicsWorld(bus)
+  await physics.init()
+  const register = connectWorldPhysics(bus, physics)
+  const rescue = vi.fn()
+  bus.on('physics:void-rescue', rescue)
+  loader.init(scene)
+  try {
+    await loader.loadInitialChunks(() => {})
+    register(loader)
+    const b = loader.getInteriorZones().find(zone => zone.id === 'main_library')!
+    loader.setPlayerPositionForStreaming(b.entrancePosition)
+    loader.update(0)
+    physics.step(1/60)
+    const front = b.depth/2
+    const outside = (x: number, y: number, z: number) => worldPoint(b, x, y-b.center[1], front+z)
+    let probes = 0, error = 0
+    function grade([x,y,z]: Vec3, exterior: boolean) {
+      const hit = physics.raycast([x,y+.09,z],[0,-1,0],3)
+      const sample = exterior ? loader.getGroundHeightAt(x,z) : y
+      if (!hit || sample===null) throw Error('Missing library support '+[x,y,z])
+      error = Math.max(error, Math.abs(hit.point[1]-y), Math.abs(sample-y))
+      probes++
+    }
+    // Survey the restored nosings from both sides of the old central cut.
+    const fronts = [7.428,7.854,8.282,8.708,9.136,9.562,9.99,10.417,10.843]
+    const tops = [1.71,1.537,1.369,1.201,1.033,.865,.697,.529,.359]
+    const inward: Vec3 = [-Math.sin(b.entranceYaw),0,-Math.cos(b.entranceYaw)]
+    for (let i=0; i<fronts.length; i++) {
+      for (let x=-8.21; x<11.43; x+=.08) {
+        const start = outside(x,tops[i]-.06,fronts[i]+.09)
+        const face = physics.raycast(start,inward,.18)
+        if (!face || Math.abs(face.distance-.09)>.003) throw Error('Missing library riser '+start)
+        for (let z=(fronts[i-1] ?? 7.03)+.02; z<fronts[i]-.005; z+=.04) {
+          if (z<7.33 && (x< -7 || x>10)) continue // plinths
+          grade(outside(x,tops[i],z),true)
+        }
+      }
+    }
+    for (let x=-1.55; x<1.55; x+=.08) {
+      for (let z=-.8; z<7; z+=.06) grade(outside(x,1.71,z),true)
+    }
+    // Wing planters must butt up to the stair without projecting into it.
+    for (const side of [-1,1]) {
+      for (let z=7.5; z<10.8; z+=.08) {
+        const x = side<0 ? -8.278 : 11.469
+        const hit = physics.raycast(outside(x-side*.2,.32,z),
+          [side*Math.cos(b.entranceYaw),0,-side*Math.sin(b.entranceYaw)],.4)
+        expect(hit?.distance,[side,z,hit?.entityId,hit?.point].join('/')).toBeCloseTo(.2,2)
+      }
+    }
+    // Check the actual rendered tiles as well as the stair survey. The
+    // eastern edge is nearly 20 cm higher than the buried street grade.
+    const core = scene.getObjectByName('Campus/core_plaza')!
+    const stone = (core.getObjectByName('B_Masonry') as Mesh).geometry
+    const ids = stone.index!.array, v = new Vector3(), center = new Vector3()
+    let tiles = 0
+    for (let i=0; i<ids.length; i+=3) {
+      center.set(0,0,0)
+      for (let j=0; j<3; j++) center.add(v.fromBufferAttribute(stone.attributes.position,ids[i+j]))
+      center.multiplyScalar(1/3)
+      if (center.x<36 || center.x>59 || center.y>1.72 || center.y<-.2) continue
+      const [x,,z] = localPoint(b,center.toArray())
+      if (x< -7 || x>10 || z<front+11 || z>front+27.8) continue
+      grade(center.toArray(),true)
+      tiles++
+    }
+    expect(tiles).toBeGreaterThan(55)
+    const stair = stairPlan(b)
+    const matte = scene.getObjectByName('interior/main_library/matte') as Mesh
+    matte.updateWorldMatrix(true,false)
+    const ray = new Raycaster(new Vector3(),new Vector3(0,-1,0),0,.25)
+    for (let level=0; level<b.floors-1; level++) {
+      const upper = (level+1)*b.floorHeight
+      for (const side of [-1,1]) {
+        const guard = worldPoint(b,side*3.398,upper+1.2,front-5)
+        expect(physics.raycast(guard,[0,-1,0],.3)?.distance).toBeCloseTo(.155,3)
+      }
+      expect(physics.raycast(worldPoint(b,0,upper+.3,front-5),[0,-1,0],.6)).toBeNull()
+      const under = worldPoint(b,stair.x,upper-b.floorHeight/2-.4,stair.start-stair.run/2)
+      expect(physics.raycast(under,[0,1,0],.5)?.distance).toBeCloseTo(.26,3)
+      for (let i=0; i<stair.count; i++) for (const lane of [-1,0,1]) {
+        for (let d=.005; d<stair.tread; d+=.04) {
+          const p = worldPoint(b,stair.x+lane,level*b.floorHeight+(i+1)*stair.step+.1,
+            stair.start-i*stair.tread-d)
+          ray.ray.origin.set(...p)
+          const hit = ray.intersectObject(matte,false)[0]
+          if (!hit) throw Error('Missing rendered tread '+p)
+          grade(hit.point.toArray(),false)
+        }
+      }
+    }
+    expect(probes).toBeGreaterThan(27000)
+    expect(error).toBeLessThan(.03)
+
+    // Climb from the plaza through the door, and traverse the wing lanes
+    // either side of the former wall. No resets at intermediate landings.
+    function trip(x: number, start: number, end: number, bottom: number, top: number) {
+      let feet = worldPoint(b,x,bottom+.03,start)
+      physics.teleportPlayer(feet)
+      for (const [target,height] of [[end,top],[start,bottom]]) {
+        const sign = target===end ? 1 : -1
+        for (let frame=0; frame<310; frame++) {
+          const [u,,v] = localPoint(b,feet)
+          if (sign*(v-target)<.07) break
+          const state = physics.stepPlayer({ forward:sign, right:1.8*(x-u), yaw:b.entranceYaw,
+            sprint:false, jump:false },1/60)
+          feet = state.position
+          physics.step(1/60)
+          loader.setPlayerPositionForStreaming(feet)
+          loader.update(0)
+          if (!state.grounded) throw Error('Lost support at '+feet)
+        }
+        const [u,h,v] = localPoint(b,feet)
+        expect(Math.hypot(x-u,target-v),[x,target,u,h,v].join('/')).toBeLessThan(.13)
+        expect(Math.abs(h-.03-height)).toBeLessThan(.03)
+      }
+    }
+    for (const x of [-5,-1.2,0,1.2,7.8]) {
+      const [u,,v] = outside(x,0,13.25)
+      trip(x,front+13.25,front+(Math.abs(x)<2 ? -1.2 : 5.5),loader.getGroundHeightAt(u,v)!-b.center[1],0)
+    }
+    for (let level=0; level<b.floors-1; level++) {
+      trip(stair.x,stair.start+.85,stair.end-.85,level*b.floorHeight,(level+1)*b.floorHeight)
+    }
+
+    // Shoot horizontally from outside the front faces in all four chunks.
+    for (const [x,y,z,dz,edge] of [
+      [15,.25,5,1,5.971],[15,.25,-5,-1,-5.971],
+      [-12,.25,5,1,6.17],[-12,.25,-5,-1,-6.17],
+      [-22,.2,8.8,1,9.36],[-22,.2,-8.8,-1,-9.36],
+      [34,.8,-44,-1,-45.37],[62,.8,-46,-1,-47.07],
+      [649.04,-10.10,-31.25,-1,-31.705],[-191.578,4.15,86,-1,85.706],
+      [331.19,-6.55,393.1,1,393.25],
+    ]) {
+      const hit = physics.raycast([x,y,z],[0,0,dz],2)
+      expect(hit?.entityId,[x,y,z].join('/')).toMatch(/^campus\/.+\/(fixture|cylinder)\//)
+      expect(Math.abs(hit!.point[2]-edge),[x,y,z,hit?.point].join('/')).toBeLessThan(.03)
+    }
+    for (const mode of ['walk','sprint','bike']) {
+      const advance = (yaw: number) => mode==='bike'
+        ? sweepBikeMotion(physics,{ ...initialBikeMotion(yaw), speed:NITRO_SPEED },1/60)
+        : physics.stepPlayer({forward:1,right:0,yaw,sprint:mode==='sprint',jump:false},1/60)
+      physics.teleportPlayer([15,.03,4])
+      for (let i=0; i<75; i++) {
+        const state = advance(Math.PI)
+        physics.step(1/60)
+        const [,y,z] = state.position
+        if (z>=5.971 && z<12) expect(y).toBeGreaterThanOrEqual(z<7.056 ? .388 : .439)
+      }
+      physics.teleportPlayer([34,.2,-43.8])
+      let z = 0
+      for (let i=0; i<60; i++) {
+        const state = advance(b.entranceYaw)
+        physics.step(1/60)
+        z = state.position[2]
+      }
+      expect(z).toBeGreaterThan(-45.1)
+      expect(z).toBeLessThan(-44.85)
+    }
+    expect(rescue).not.toHaveBeenCalled()
+  } finally {
+    loader.dispose()
+    physics.dispose()
+  }
+},30000)
 
 it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings, trees & interiors in Rapier', async () => {
   const imageSizes = serveCampus()

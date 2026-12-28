@@ -8,6 +8,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { runnerImport } from 'vite'
 import { Box3, Matrix4, Triangle, Vector3 } from 'three'
 import { assets, CHUNK_IDS, decode, probe, readCampus, readColliders, round, surfaces, xyz } from './inspect.mjs'
+import { plantedFixtures } from './planters.mjs'
 
 const destination = new URL('campus/manifest.json', assets)
 const lampData = JSON.parse(await readFile(new URL('campus/lamp-data.json', assets), 'utf8'))
@@ -377,7 +378,7 @@ const manifest = {
   propCatalog,
   interiors,
   fenceSegments: [...facilityData.fenceSegments.map(f => ({ ...f, name: f.id })), ...rails],
-  facilityColliders: [...facilityColliders, ...fixtureSolids],
+  facilityColliders: [...facilityColliders, ...plantedFixtures(campus, fixtureSolids)],
   lampSolids: lampData.solids,
   lampAssemblies: lampData.assemblies,
   minimap,

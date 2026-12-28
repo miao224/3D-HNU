@@ -1,8 +1,7 @@
 /** After streets.mjs, restore the original broad entrance at 机械院 and stitch
  * four stone flights to their rendered forecourts. */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { finish, exposedWalks } from './stonework.mjs'
 import { Matrix4, Vector3 } from 'three'
 import { assets, decode } from './inspect.mjs'
 import { repack } from './repack.mjs'
@@ -150,52 +149,6 @@ quad(...bevel)
 const offset = masonry.attributes.position.count
 stone.push(offset,offset+1,offset+2,offset,offset+2,offset+3)
 
-// Meshopt's index predictor depends on sequential vertex allocation. Drop
-// unused vertices left by the aperture to avoid inflating the entire batch.
-function finish(g, ids, extra = [], tile = 4.25) {
-  const original = [...new Set(ids)].sort((a,b) => a-b)
-  const remap = new Map(original.map((j,i) => [j,i]))
-  const fields = indices(g,ids.map(j => remap.get(j)))
-  for (const [name, key] of [['position','POSITION'],['color','COLOR_0'],['uv','TEXCOORD_0']]) {
-    const attr = g.attributes[name]
-    if (!attr) continue
-    const { array, itemSize } = attr
-    const values = new array.constructor(original.length*itemSize)
-    original.forEach((j,i) => {
-      if (j>=attr.count) {
-        const { p, color } = extra[j-attr.count]
-        values.set(name==='position' ? p.toArray() : name==='color' ? color : [p.x/tile,p.z/tile],i*itemSize)
-      } else {
-        for (let k=0; k<itemSize; k++) values[i*itemSize+k] = array[j*itemSize+k]
-      }
-    })
-    fields[key] = values
-  }
-  return fields
-}
-
-function exposedWalks(root) {
-  const g = root.getObjectByName('S_Walks').geometry
-  const { color, position } = g.attributes
-  const ids = g.index.array
-  const script = fileURLToPath(new URL('./street_surface.py', import.meta.url))
-  const input = JSON.stringify({
-    walks: Array.from(ids,i => point(g,i).toArray()),
-    steps: surfaces.slice(originalCount).map(i => positions.slice(i*3,i*3+3)),
-  })
-  const changes = JSON.parse(execFileSync('python', [script,'--trim'], { input, maxBuffer:16<<20 }))
-  const keep = [], extra = []
-  for (let i=0; i<ids.length; i+=3) {
-    const rest = changes[i/3]
-    if (!rest) keep.push(ids[i],ids[i+1],ids[i+2])
-    else for (const v of rest) {
-      keep.push(position.count + extra.length)
-      extra.push({ p:new Vector3(...v), color:color.array.slice(ids[i]*4,ids[i]*4+4) })
-    }
-  }
-  return finish(g,keep,extra,4)
-}
-
 // The wall section previously stopped at the stair. Preserve the actual
 // portico piers and glazing on either side of the 3.6 m clear doorway.
 const sides = cut(skirts,4,synthetic)
@@ -222,11 +175,15 @@ const colliders = {
 // The south landing reaches x=330.6. Clip the last strip on the far side
 // of the x=330 chunk seam with exactly the same world-space triangles.
 const east = 'campus/chunk_peach_lake_east.glb'
-const eastWalks = exposedWalks((await decode(east)).scene)
+const added = surfaces.slice(originalCount).map(i => positions.slice(i*3,i*3+3))
+const eastWalks = exposedWalks((await decode(east)).scene, added)
 repack(new URL(visual,assets), {
   B_Masonry: finish(masonry, stone, bevel.map(p => ({p,color:[122,128,129,255]}))),
   B_Pigment: finish(paint, stripes),
-  S_Walks: exposedWalks(scene),
+  S_Walks: exposedWalks(scene, added),
 })
 repack(new URL(east,assets), { S_Walks: eastWalks })
 repack(new URL(collision,assets),colliders)
+
+// The library needs the already trimmed core/east sidewalk streams.
+await import('./library.mjs')
