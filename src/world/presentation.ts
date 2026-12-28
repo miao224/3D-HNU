@@ -157,7 +157,7 @@ export class CampusPresentation {
   readonly clearance = new InteriorClearance()
   private readonly waveTime = { value: 0 }
   private readonly bins: Bin[] = []
-  private readonly tiles: Array<{ mesh: Mesh, bounds: Box3, detail: boolean }> = []
+  private readonly tiles: Array<{ mesh: Mesh, bounds: Box3, detail: boolean, caster: boolean }> = []
   private readonly materials = new Set<Material>()
   private readonly glow = new Map<MeshStandardMaterial, number>()
   private readonly halos: Array<NonNullable<ReturnType<typeof lampGlow>>> = []
@@ -230,7 +230,7 @@ export class CampusPresentation {
       if (mesh instanceof InstancedMesh) instanced.push(mesh)
       else this.tiles.push({
         mesh, bounds: new Box3().setFromObject(mesh),
-        detail: /^[DF]_/.test(mesh.name),
+        caster: mesh.castShadow, detail: /^[DF]_/.test(mesh.name),
       })
     })
     // Mutate the scene graph only after traversal. No spare matrix/colour
@@ -306,9 +306,12 @@ export class CampusPresentation {
     const architecture = effectiveFog * 1.15
     const surfaceRange = effectiveFog * 1.25
     const trim = effectiveFog * 0.92
-    for (const { mesh, bounds, detail } of this.tiles) {
+    for (const { mesh, bounds, detail, caster } of this.tiles) {
       const range = detail ? trim : mesh.name.startsWith('S_') ? surfaceRange : architecture
-      mesh.visible = bounds.distanceToPoint(this.position) <= range
+      const distance = bounds.distanceToPoint(this.position)
+      mesh.visible = distance <= range
+      // Chunk spheres can span hundreds of metres beyond the near shadow camera.
+      mesh.castShadow = caster && distance <= 85
     }
     const profileRange = Math.min(trim, TRIM_RANGE[this.tier])
     for (const bin of this.bins) {

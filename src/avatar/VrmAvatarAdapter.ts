@@ -108,7 +108,14 @@ export class VrmAvatarAdapter {
     const hips = this.bones.get('hips')
     if (hips) {
       hips.userData.restHeight ??= hips.position.y
-      hips.position.y = hips.userData.restHeight * (emote === 'sit' ? .23 : 1)
+      hips.position.y = pose.ridingBike ? .99 : hips.userData.restHeight * (emote === 'sit' ? .23 : 1)
+    }
+    if (pose.ridingBike) {
+      rotate('leftUpperLeg',-1.1+stride*.5)
+      rotate('rightUpperLeg',-1.1-stride*.5)
+      rotate('leftLowerLeg',1-stride*.6)
+      rotate('rightLowerLeg',1+stride*.6)
+      rotate('spine',.25)
     }
     this.vrm.expressionManager?.setValue('blink', (Math.sin(time * 0.7) > 0.997) ? 1 : 0)
     this.vrm.update(dt)

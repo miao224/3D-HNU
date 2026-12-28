@@ -2,6 +2,8 @@ import type { AvatarPoseState } from '../types/avatar'
 import type { RemotePlayerState } from '../types/network'
 import { CHANNELS, EMOTES, LIFE_STATES, ROLES } from './Protocol'
 
+const colors = ['hello-blue', 'meituan-yellow', 'qingju-teal'] as const
+
 // Six little-endian floats, Unix milliseconds, and one byte of flags. A prop ID
 // only occupies space while morphed. Profiles travel on their own reliable action.
 const BASE_BYTES = 33
@@ -22,7 +24,12 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
   // Old poses without any V2 fields keep their original 33-byte format.
   let extras = (pose.lifeState ? LIFE_STATES.indexOf(pose.lifeState) + 1 : 0)
     | (bubble === null ? 0x20 : bubble ? (CHANNELS.indexOf(bubble.channel) + 1) << 6 : 0)
-  let size = BASE_BYTES + (pose.jetpackEquipped ? 1 : 0) + (prop?.length ?? 0)
+  // Preserve the original equipment byte for jetpack-only packets.
+  const color = pose.ridingBike ? colors.indexOf(pose.bikeColor ?? colors[0])+1 : 0
+  const equipment = (pose.jetpackEquipped ? pose.jetpackThrusting ? 2 : 1 : 0)
+    | (pose.hasMiejianguoHood ? 4 : 0) | (pose.hasBackwardsGun ? 8 : 0)
+    | (pose.vomitStunned ? 16 : 0) | color << 5 | (color && pose.bikeBoosting ? 128 : 0)
+  let size = BASE_BYTES + (equipment ? 1 : 0) + (color ? 1 : 0) + (prop?.length ?? 0)
   for (const [i, key] of STATS.entries()) {
     if (pose[key] === undefined) continue
     extras |= 4 << i
@@ -40,7 +47,7 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
   view.setFloat32(20, pose.speed, true)
   view.setFloat64(24, updatedAt, true)
   bytes[32] = Number(pose.grounded) | (EMOTES.indexOf(pose.emote) << 1)
-    | ((role ? ROLES.indexOf(role) + 1 : 0) << 4) | (extras ? EXTENDED : 0) | (pose.jetpackEquipped ? 0x80 : 0)
+    | ((role ? ROLES.indexOf(role) + 1 : 0) << 4) | (extras ? EXTENDED : 0) | (equipment ? 0x80 : 0)
   let offset = BASE_BYTES
   if (extras) {
     bytes[offset++] = extras
@@ -61,7 +68,8 @@ export function encodePose({ pose, role, updatedAt }: RemotePlayerState): Uint8A
       offset += text.length
     }
   }
-  if (pose.jetpackEquipped) bytes[offset++] = pose.jetpackThrusting ? 2 : 1
+  if (equipment) bytes[offset++] = equipment
+  if (color) view.setInt8(offset++, Math.round((pose.bikeSteer ?? 0)*120))
   if (prop) bytes.set(prop, offset)
   return bytes
 }
@@ -103,9 +111,21 @@ export function decodePose(bytes: Uint8Array, peerId: string): RemotePlayerState
     }
     if (flags & 0x80) {
       const state = bytes[offset++]
-      if (state !== 1 && state !== 2) return null
-      vitals.jetpackEquipped = true
-      vitals.jetpackThrusting = state === 2
+      const color = (state >> 5) & 3
+      if (!state || (state & 3) === 3 || (!color && (state & 128))) return null
+      if (state & 3) {
+        vitals.jetpackEquipped = true
+        vitals.jetpackThrusting = (state & 3) === 2
+      }
+      if (state & 4) vitals.hasMiejianguoHood = true
+      if (state & 8) vitals.hasBackwardsGun = true
+      if (state & 16) vitals.vomitStunned = true
+      if (color) {
+        vitals.ridingBike = true
+        vitals.bikeColor = colors[color-1]
+        vitals.bikeBoosting = !!(state & 128)
+        vitals.bikeSteer = view.getInt8(offset++)/120
+      }
     }
     if (bytes.length - offset > 512) return null
     if (bytes.length > offset) prop = decoder.decode(bytes.subarray(offset))

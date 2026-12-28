@@ -6,7 +6,7 @@ import type { PowerUpSnapshot } from './powerups'
 import type { IPhysicsWorld } from './physics'
 import type { HideSeekArenaId, IWorldSystem, Vec3 } from './world'
 
-export type GameModeId = 'free-roam' | 'demolition' | 'hide-and-seek'
+export type GameModeId = 'free-roam' | 'demolition' | 'hide-and-seek' | 'bike-race'
 export type WeaponId = 'c4' | 'firework-rpg' | 'shock-grenade'
 
 export interface DemolitionEvent {
@@ -100,6 +100,8 @@ export type RevivePromptState = {
 
 /** Network-safe requests. The host validates the actor and resolves hits. */
 export type GameplayAction =
+  | { type: 'backward-gun' | 'throw-fish' | 'open-chest' | 'race-restart' }
+  | { type: 'bike-input'; round: number; sequence: number; input: import('../gameplay/BikeRaceMode').BikeInput }
   | { type: 'web-shot'; origin: Vec3; direction: Vec3 }
   | { type: 'fire'; weapon: WeaponId; origin: Vec3; direction: Vec3 }
   | { type: 'detonate' }
@@ -122,7 +124,12 @@ export interface GearSnapshot {
   players: Record<string, { pack: number; ammo: number; cooldown: number; root: number; immune: number }>
   shot?: { id: string; by: string; hit?: string; from: Vec3; to: Vec3 }
 }
-export interface GameplayState {
+export interface RoundExtras {
+  chests?: import('../gameplay/LootChests').ChestSnapshot
+  memes?: import('../gameplay/MemeItems').MemeSnapshot
+  race?: import('../gameplay/BikeRaceMode').BikeRaceSnapshot
+}
+export interface GameplayState extends RoundExtras {
   gear?: GearSnapshot
   mode: GameModeId
   demolitionDamage: Record<string, BuildingDamageState>
@@ -185,6 +192,12 @@ export interface ISoundEngine {
   setMode?(mode: GameModeId, intense?: boolean): void
   playModeStart?(mode: GameModeId): void
   jetSound?(on: boolean): void
+  playBikeBell?(at?: Vec3): void
+  playChestOpen?(rarity: import('../gameplay/LootChests').ChestRarity, at?: Vec3): void
+  playHoodEquip?(at?: Vec3): void
+  playBackwardGun?(at?: Vec3): void
+  playVinegarFishThrow?(at?: Vec3): void
+  playVinegarFishSplat?(at?: Vec3): void
   playPickupChime?(kind: string, at?: Vec3): void
   setBgmZone?(zone: 'campus' | 'quiet-dongfanghong' | 'action' | 'ghost' | 'interior'): void
   play(id: SoundId, position?: Vec3): void

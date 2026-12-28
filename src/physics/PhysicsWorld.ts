@@ -1,5 +1,6 @@
 import * as RAPIER from '@dimforge/rapier3d-compat'
 import type { Mesh, Object3D } from 'three'
+import { EventBus } from '../core/EventBus'
 import type { IEventBus } from '../types/events'
 import type { DebrisSpawnConfig, IPhysicsWorld, MoveInput, PlayerPhysicsState, RaycastHit } from '../types/physics'
 import type { HideSeekArenaSpec, Vec3 } from '../types/world'
@@ -60,6 +61,7 @@ function finiteVec3(value: Vec3): boolean {
 export class PhysicsWorld implements IPhysicsWorld {
   private world?: RAPIER.World
   private player?: PlayerMotor
+  private readonly riders = new Map<number,PlayerMotor>()
   private debris?: DebrisPool
   private readonly clock = new FixedClock()
   private safety?: Walkability
@@ -377,6 +379,24 @@ export class PhysicsWorld implements IPhysicsWorld {
 
   resetDynamicBalls(): void { this.clearDynamicBalls() }
 
+  createRiderMotor() {
+    if (!this.world || !this.safety) throw new Error('Physics is not ready')
+    // Remote transforms must never emit local camera, HUD or teleport events.
+    const motor = new PlayerMotor(this.world,new EventBus(),this.safety)
+    const handle = motor.collider.handle
+    this.riders.set(handle,motor)
+    return {
+      stepPlayer:(input: MoveInput,dt: number) => { this.refreshQueries(); return motor.step(input,dt) },
+      teleportPlayer:(at: Vec3) => { this.refreshQueries(); motor.teleport(at) },
+      dispose:() => {
+        if (!this.riders.delete(handle)) return
+        motor.dispose()
+        const body = motor.collider.parent()
+        if (body) this.world?.removeRigidBody(body)
+      },
+    }
+  }
+
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState {
     if (!this.ensureReady()) {
       return { position: [0, 0, 0], velocity: [0, 0, 0], grounded: false, stepDistance: 0, landedImpact: 0 }
@@ -422,7 +442,7 @@ export class PhysicsWorld implements IPhysicsWorld {
     )
     this.refreshQueries()
     const hit = this.world!.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, this.player!.collider, undefined,
-      collider => collider.handle !== this.catchPlane!.handle &&
+      collider => collider.handle !== this.catchPlane!.handle && !this.riders.has(collider.handle) &&
         (!excludeTags?.length || !excludeTags.includes(this.metadata(collider)?.tag ?? '')))
     if (!hit) return null
     const point = ray.pointAt(hit.timeOfImpact)
@@ -470,6 +490,8 @@ export class PhysicsWorld implements IPhysicsWorld {
     this.player = undefined
     this.debris = undefined
     this.world = undefined
+    for (const rider of this.riders.values()) rider.dispose()
+    this.riders.clear()
     player?.dispose()
     world?.free()
   }

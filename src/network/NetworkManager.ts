@@ -496,6 +496,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const bubble = pose.speechBubble
     const last = this.lastPose
     const immediate = !last || last.pose.emote !== pose.emote
+      || last.pose.hasMiejianguoHood !== pose.hasMiejianguoHood || last.pose.hasBackwardsGun !== pose.hasBackwardsGun
+      || last.pose.vomitStunned !== pose.vomitStunned || last.pose.bikeColor !== pose.bikeColor
       || last.pose.jetpackEquipped !== pose.jetpackEquipped || last.pose.jetpackThrusting !== pose.jetpackThrusting
       || last.pose.morphedPropId !== pose.morphedPropId || last.role !== role
       || last.pose.lifeState !== this.lifeState || last.pose.hp !== hp || last.pose.maxHp !== maxHp
@@ -510,6 +512,8 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       ...this.profile, role,
       pose: {
         position: [...pose.position], yaw, pitch: pose.pitch, speed: pose.speed, grounded: pose.grounded,
+        hasMiejianguoHood:pose.hasMiejianguoHood, hasBackwardsGun:pose.hasBackwardsGun, vomitStunned:pose.vomitStunned,
+        ridingBike:pose.ridingBike, bikeColor:pose.bikeColor, bikeBoosting:pose.bikeBoosting, bikeSteer:pose.bikeSteer,
         jetpackEquipped: pose.jetpackEquipped, jetpackThrusting: pose.jetpackThrusting,
         emote: pose.emote, morphedPropId: pose.morphedPropId, lifeState: this.lifeState, hp, maxHp,
         downedTimeLeft: pose.downedTimeLeft ?? this.vitals.downedTimeLeft, speechBubble,
@@ -601,6 +605,9 @@ export class NetworkManager extends EventTarget implements INetworkManager {
     const toppledTreeIds = compactTreeIds(rawTreeIds)
     this.snapshot = structuredClone({
       roomCode, hostId: localId, mode, timeOfDay, demolitionDamage, hideSeek,
+      ...(state.chests && {chests:state.chests}),
+      ...(state.memes && {memes:state.memes}),
+      ...(state.race && {race:state.race}),
       ...(state.gear && { gear: state.gear }),
       ...(state.powerUps && { powerUps: state.powerUps }),
       ...(demolitionMatch && { demolitionMatch }),
@@ -608,6 +615,13 @@ export class NetworkManager extends EventTarget implements INetworkManager {
       revision: (this.snapshot?.revision ?? 0) + 1,
     })
     this.send({ type: 'snapshot', snapshot: this.snapshot })
+  }
+
+  broadcastRace(race: NonNullable<GameplayState['race']>) {
+    const room = this.snapshot
+    if (!this.connected || !this.session.isHost || !room || room.mode !== 'bike-race') return
+    room.race = race
+    this.send({ type:'race', race, revision:room.revision })
   }
 
   broadcastDemolition(event: DemolitionEvent): void {
@@ -667,6 +681,14 @@ export class NetworkManager extends EventTarget implements INetworkManager {
         }
         if (isHost) this.bus.emit('network:action', { actorId: id, action: data.action })
         break
+      case 'race': {
+        const room = this.snapshot
+        if (isHost || id !== hostId || !room || room.mode !== 'bike-race' || room.revision !== data.revision ||
+          !room.race || room.race.round !== data.race.round || room.race.tick >= data.race.tick) return
+        room.race = data.race
+        this.bus.emit('network:race',data.race)
+        break
+      }
       case 'demolition':
         if (!isHost && hostId === id && this.fresh('fx:' + data.event.id)) {
           this.bus.emit('network:demolition', data.event)

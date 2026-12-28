@@ -140,6 +140,7 @@ export class HideAndSeekMode {
     private readonly changed: () => void,
     scores?: Record<string, number>,
     private readonly pumpRate: (id: string) => number = () => 1,
+    private readonly blockShotgun?: (id: string) => boolean,
   ) {
     this.arenas = resolveHideSeekArenas(ctx.world)
     this.state = lobby(scores, DEFAULT_ARENA_ID)
@@ -570,6 +571,7 @@ export class HideAndSeekMode {
     }
     this.scanAt.set(actorId, this.time + SHOTGUN_COOLDOWN_SEC * pump)
     if (!this.ctx.network.getSession().isHost) return
+    if (this.blockShotgun?.(targetId)) { this.changed(); return }
     this.state.caughtIds.push(targetId)
     this.points(actorId, 100)
     const seeker = this.state.leaderboard?.find(row => row.peerId === actorId)

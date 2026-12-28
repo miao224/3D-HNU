@@ -3,6 +3,8 @@
 @import './dialogs.css';
 @import './mode-guide.css';
 @import './solemn.css';
+@import './wave8.css';
+@import './worst-class.css';
 
 @layer base {
   html, body, #app {

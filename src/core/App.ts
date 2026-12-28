@@ -331,7 +331,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   })
   bus.on('audio:play', ({ id, position }) => sound.play(id, position))
   bus.on('world:teleport', id => {
-    const destination = world.getLandmarks().find(item => item.id === id)
+    const destination = landmarks.find(item => item.id === id)
     if (destination) teleport(destination)
   })
   bus.on('controls:enabled', enabled => {
@@ -440,7 +440,11 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     avatar.setLocalMorphProp(id)
   })
 
-  const landmarks = world.getLandmarks()
+  const landmarks: LandmarkInfo[] = world.getLandmarks().map(place => place.id === 'mechanical'
+    ? { ...place, subtitle:'🎓 机械院 · 《带过最差的一届》', position:[293.4,-4.89,146.3], lookAt:[295.5,-3.7,144.25] }
+    : place)
+  if (landmarks.some(p => p.id === 'mechanical')) landmarks.push({ id:'bike_start', category:'sports-lake', name:'🚲 单车大赛起点', subtitle:'共享单车大赛 · 南校区操场',
+    position:[176,-3.1,12], lookAt:[170,-1.2,12], chunkId:'core_plaza' })
   bus.emit('world:ready', {
     landmarks,
     propCatalog: world.getPropCatalog(),
@@ -451,7 +455,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
   syncGameplayHud(true)
   if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').has('qa')) {
     ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
-      engine, world, physics, gameplay, controls, avatar, bus,
+      engine, world, physics, gameplay, controls, avatar, bus, sound, network,
       getFrameTelemetry: () => engine.getFrameTelemetry(),
       renderOnce: () => renderer.render(scene, camera),
     }
@@ -467,7 +471,13 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     Object.assign(input, gameplay.getMovementModifiers(), gameplay.gearMovement?.((input.flyUp ?? 0)>0, dt))
     if (morphedPropId) input.jetpack = undefined
     sampling = input
-    const player = physics.stepPlayer(input, dt)
+    const bike = gameplay.stepBike(input, dt)
+    if (bike) {
+      input.yaw = bike.yaw
+      input.pitch = -.19
+      controls.setLook(input.yaw,input.pitch)
+    }
+    const player = bike ?? physics.stepPlayer(gameplay.modifyMovement(input), dt)
     sampling = undefined
     world.setPlayerPositionForStreaming?.(physics.streamingTarget ?? player.position)
     world.update(dt)
@@ -487,7 +497,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     gameplay.update(dt, pose, input)
     syncGameplayHud()
     avatar.updateLocal(pose, dt)
-    avatar.syncRemotePlayers(network.getRemotePlayers(), dt)
+    avatar.syncRemotePlayers(gameplay.remotePlayers(), dt)
     physics.step(dt, gameplay.getDebrisMeshes())
     sound.updateListener(camera)
     network.sendPose(pose, gameplay.getRole(network.getSession().localId))

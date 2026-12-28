@@ -1,8 +1,8 @@
-import { Ray, Vector3, type Object3D, type Scene } from 'three'
+import { Group, Ray, Vector3, type Object3D, type Scene } from 'three'
 import {
   attachBackwardGun, attachHood, attachVomit, createVinegarFish, gunTrace, hoodBurst, type MemeVisual,
 } from '../avatar/MemeWearables'
-import type { SoundEngine } from '../audio/SoundEngine'
+import type { ISoundEngine } from '../types/gameplay'
 import type { LifeState } from '../types/avatar'
 import type { HideSeekRole } from '../types/gameplay'
 import type { IPhysicsWorld, MoveInput } from '../types/physics'
@@ -32,7 +32,7 @@ export interface MemeOptions {
   actor?: (id: string) => MemeActor | undefined
   /** Gear owns the existing web CC clock. Tick both ledgers once per frame. */
   gear?: Pick<Gear, 'snapshot' | 'apply'>
-  sound?: Pick<SoundEngine, 'playHoodEquip' | 'playBackwardGun' | 'playVinegarFishThrow' | 'playVinegarFishSplat'>
+  sound?: Pick<ISoundEngine, 'playHoodEquip' | 'playBackwardGun' | 'playVinegarFishThrow' | 'playVinegarFishSplat'>
   toast?: (id: string, text: string) => void
   impulse?: (id: string, impulse: Vec3) => void
   damage?: (by: string, target: string, damage: number) => void
@@ -64,7 +64,7 @@ interface Equipment {
   vomit?: MemeVisual
 }
 type Effect = { id: number; age: number; at: Vec3; actor: string } & (
-  { type: 'shot'; to: Vec3 } | { type: 'break' | 'block' | 'splat' | 'equip' | 'throw' | 'stun' }
+  { type: 'shot'; to: Vec3; recoil?: Vec3; target?: string; impulse?: Vec3 } | { type: 'break' | 'block' | 'splat' | 'equip' | 'throw' | 'stun' }
 )
 export interface MemeSnapshot {
   mode: 'demolition' | 'hide-and-seek'
@@ -85,6 +85,7 @@ const decay = (value: number, dt: number) => value - dt > 1e-8 ? value - dt : 0
 /** Host-owned inventory and swept projectiles. No callbacks for damage or impulses on replication. */
 export class MemeItems {
   private readonly players = new Map<string, Inventory>()
+  private readonly botHeads = new Map<string, Group>()
   private readonly equipment = new Map<string, Equipment>()
   private readonly visuals = new Map<number, MemeVisual>()
   private readonly rules: BlastRules
@@ -148,7 +149,7 @@ export class MemeItems {
         if (this.mode === 'demolition') p.hoodHp = 50
         else p.shotgunShield = true
         if (at) this.emit('equip',id,at)
-        else this.options.sound?.playHoodEquip()
+        else this.options.sound?.playHoodEquip?.()
         break
       case 'hechenguang-gun': p.shots += 4; break
       case 'westlake-fish': p.throws += 2; break
@@ -255,7 +256,13 @@ export class MemeItems {
       else this.player(hit.id).slow = 1.5
       this.options.impulse?.(hit.id,shot.hit.impulse)
     }
-    this.emit('shot',id,origin,to)
+    // Hit tests use the eye ray. Visuals originate on the rear-facing barrel.
+    const muzzle = new Vector3(...origin)
+    const side = new Vector3(-forward[2],0,forward[0]).normalize()
+    muzzle.addScaledVector(side,actor?.preset === 'thunder-spider' ? .587 : .352)
+    muzzle.y -= .33
+    const at = muzzle.toArray()
+    this.emit('shot',id,this.rules.crosses(at,to,.2) ? origin : at,shot)
     this.dress(id)
     return shot
   }
@@ -304,6 +311,8 @@ export class MemeItems {
 
   private advance(f: Fish, dt: number, targets: readonly MemeActor[]) {
     // Bounded parabolic segments prevent tunnelling on a dropped frame.
+    const owner = this.options.actor?.(f.by)
+    if (this.host && this.options.actor && (!owner || !alive(owner) || this.rules.zone(owner.position,.2))) return false
     const velocity = new Vector3(...f.velocity)
     const role = f.role ?? targets.find(a => a.id === f.by)?.role
     for (let left = dt; left > 0 && f.age < 4; ) {
@@ -333,9 +342,10 @@ export class MemeItems {
     return f.age < 4
   }
 
-  private emit(type: Effect['type'], actor: string, at: Vec3, to?: Vec3) {
+  private emit(type: Effect['type'], actor: string, at: Vec3, shot?: GunShot) {
     const data = {id:++this.serial, actor, age:0, at:[...at] as Vec3}
-    const effect: Effect = type === 'shot' ? {...data,type,to:to!} : {...data,type}
+    const effect: Effect = type === 'shot' ? {...data,type,to:shot!.to,recoil:shot!.recoil.map(v=>v || 0) as Vec3,
+      target:shot!.hit?.id,impulse:shot!.hit?.impulse.map(v=>v || 0) as Vec3 | undefined} : {...data,type}
     this.effects.push(effect)
     this.present(effect)
   }
@@ -344,7 +354,11 @@ export class MemeItems {
     const { sound, scene, toast } = this.options
     switch (e.type) {
       case 'shot':
-        sound?.playBackwardGun(e.at)
+        if (!this.host) {
+          if (e.recoil) this.options.impulse?.(e.actor,e.recoil)
+          if (e.target && e.impulse) this.options.impulse?.(e.target,e.impulse)
+        }
+        sound?.playBackwardGun?.(e.at)
         toast?.(e.actor,'💥 贺晨光的枪：子弹往背后飞啦！')
         if (scene) this.visuals.set(e.id,gunTrace(scene,e.at,e.to))
         break
@@ -353,9 +367,9 @@ export class MemeItems {
         if (scene) this.visuals.set(e.id,hoodBurst(scene,e.at))
         break
       case 'stun': toast?.(e.actor,'🤮 被西湖醋鱼砸脸了！呕吐硬控 2.2 秒'); break
-      case 'splat': sound?.playVinegarFishSplat(e.at); break
-      case 'throw': sound?.playVinegarFishThrow(e.at); break
-      case 'equip': sound?.playHoodEquip(e.at); break
+      case 'splat': sound?.playVinegarFishSplat?.(e.at); break
+      case 'throw': sound?.playVinegarFishThrow?.(e.at); break
+      case 'equip': sound?.playHoodEquip?.(e.at); break
     }
   }
 
@@ -379,6 +393,32 @@ export class MemeItems {
     for (const [id,v] of this.visuals) if (!live.has(id)) {
       v.dispose()
       this.visuals.delete(id)
+    }
+  }
+
+  /** Solo bots have no avatar rig. Keep pooled effects outside the disposable bot mesh. */
+  syncBotEffects(bots: readonly Object3D[]) {
+    const scene = this.options.scene
+    if (!scene) return
+    for (const [id,head] of this.botHeads) {
+      if (this.players.get(id)?.stun && bots.some(bot=>bot.userData.peerId === id)) continue
+      this.unbindAvatar(id)
+      head.removeFromParent()
+      this.botHeads.delete(id)
+    }
+    for (const bot of bots) {
+      const id = bot.userData.peerId
+      if (!this.players.get(id)?.stun) continue
+      let head = this.botHeads.get(id)
+      if (!head) {
+        head = new Group()
+        this.botHeads.set(id,head)
+        scene.add(head)
+        this.bindAvatar(id,head,head)
+      }
+      head.position.copy(bot.position)
+      head.position.y += bot.userData.morphPropId ? .85 : 1.49
+      head.rotation.y = bot.rotation.y + Math.PI
     }
   }
 
@@ -434,6 +474,7 @@ export class MemeItems {
     this.visuals.clear()
     if (this.host) for (const id of this.players.keys()) this.onDeath(id)
     this.players.clear()
+    this.syncBotEffects([])
     for (const id of this.equipment.keys()) this.dress(id)
   }
   dispose() {

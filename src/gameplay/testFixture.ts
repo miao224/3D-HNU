@@ -39,7 +39,7 @@ export function snapshot(state: GameplayState, revision: number, hostId = 'host'
 
 /** Exercises the same synchronous intent / authority wiring as core/App. */
 export async function fixture(
-  specs = [rangeHall], players: RemotePlayerState[] = [], host = true, landmarks = campuses, catalog = defaultProps,
+  specs = [rangeHall], players: RemotePlayerState[] = [], host = true, landmarks = campuses, catalog = defaultProps, source: 'pads' | 'chests' = 'chests',
 ) {
   const bus = new EventBus()
   const scene = new Scene()
@@ -117,7 +117,7 @@ export async function fixture(
       getSession: () => session, getRemotePlayers: () => players,
     },
   } satisfies GameplayContext
-  const game = createGameplaySystem(bus)
+  const game = createGameplaySystem(bus, source)
   const actions: RoomAction[] = []
   const states: GameplayState[] = []
   const explosions: DemolitionEvent[] = []

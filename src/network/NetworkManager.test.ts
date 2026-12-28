@@ -129,6 +129,32 @@ afterEach(() => {
 })
 
 describe('NetworkManager', () => {
+  it('routes race inputs by sender and only accepts fresh host ticks for the current room revision', async () => {
+    const {host,guest} = await room()
+    const game = await gameFixture([],[],true)
+    game.game.setMode('bike-race')
+    const state = game.game.getState()
+    host.manager.publishState(state,'noon')
+    const roomState = guest.snapshots.at(-1)!
+    expect(roomState.race?.phase).toBe('countdown')
+    const accepted = vi.fn(), input = vi.fn()
+    guest.bus.on('network:race',accepted)
+    host.bus.on('network:action',input)
+    const action = {type:'bike-input',round:1,sequence:8,input:{forward:1,right:.4,sprint:true,bell:false}} as const
+    guest.manager.sendAction(action)
+    expect(input).toHaveBeenCalledWith({actorId:'b',action})
+    const race = {...state.race!,tick:10}
+    host.manager.broadcastRace(race)
+    host.manager.broadcastRace(race)
+    guest.transport.handlers!.onMessage('z',{type:'race',revision:roomState.revision-1,race:{...race,tick:11}})
+    guest.transport.handlers!.onMessage('z',{type:'race',revision:roomState.revision,race:{...race,tick:12,racers:[{}]}})
+    expect(accepted).toHaveBeenCalledTimes(1)
+    expect(accepted).toHaveBeenCalledWith(race)
+    game.game.dispose()
+    guest.manager.dispose()
+    host.manager.dispose()
+  })
+
   it('migrates a live round over MQTT alone and syncs the preserved state to a late joiner', async () => {
     relayFixture()
     const members = [0, 1, 2].map(() => {

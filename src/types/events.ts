@@ -43,6 +43,12 @@ export interface AppEventMap {
   'controls:primary': void
   'controls:secondary': void
   'controls:interact': void
+  'bike:boost': void
+  'lesson:open': void
+  'wave8:prompt': string | null
+  'wave8:gear': { hoodHp: number; shotgunShield: boolean; shots: number; throws: number; stun: number } | null
+  'network:race': NonNullable<GameplayState['race']>
+  'wave8:race': import('../gameplay/BikeRaceMode').BikeRaceSnapshot | null
   'controls:toggle-camera': void
   'controls:move': { forward: number; right: number }
   'controls:look': { yawDelta: number; pitchDelta: number }

@@ -6,7 +6,7 @@ import { disposeTree, Model, TAU } from '../gameplay/geometry'
 import type { Vec3 } from '../types/world'
 
 const plum = 0x4a207c, violet = 0x8d4bea, gold = 0xffc42b, ink = 0x201538
-const lime = 0xa6ff32, cyan = 0x73ffff
+const cyan = 0x73ffff
 export interface MemeVisual {
   root: Group
   update(seconds: number): void
@@ -165,7 +165,7 @@ function fish() {
 function bubbles() {
   const root = new Group()
   const sphere = new SphereGeometry(1,9,7)
-  const mat = new MeshBasicMaterial({color:lime, transparent:true, opacity:.65, depthWrite:false})
+  const mat = new MeshBasicMaterial({color:0x78ff28, transparent:true, opacity:.86, depthWrite:false, toneMapped:false})
   for (let i=0; i<7; i++) root.add(new Mesh(sphere,mat))
   return root
 }
@@ -173,8 +173,8 @@ function bubbles() {
 function fumes(root: Group, seconds: number, trail: boolean) {
   root.children.forEach((bubble,i) => {
     const t = (seconds*1.75 + i/7)%1
-    bubble.position.set(.145*Math.sin(i*13+t*4), t*.56, trail ? -t*1.28 : -.04-.11*Math.sin(i*3))
-    bubble.scale.setScalar((.036+.012*(i%4))*Math.sin(t*Math.PI))
+    bubble.position.set(.18*Math.sin(i*13+t*4), t*.56, trail ? -t*1.28 : -.13-.18*Math.sin(i*3))
+    bubble.scale.setScalar((.053+.016*(i%4))*Math.sin(t*Math.PI))
   })
 }
 
@@ -268,7 +268,7 @@ export function gunTrace(parent: Object3D, from: Vec3, to: Vec3) {
   const [flash, beam] = visual.root.children
   const distance = visual.root.position.set(...from).distanceTo(new Vector3(...to))
   visual.root.lookAt(...to)
-  flash.position.z = Math.min(distance,.52)
+  flash.position.z = Math.min(distance,.81)
   visual.update = t => {
     flash.scale.setScalar(.24*Math.max(0,1-t/.115))
     const front = Math.min(distance,t*245)

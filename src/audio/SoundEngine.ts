@@ -1,7 +1,7 @@
 import { Vector3, type PerspectiveCamera } from 'three'
-import { BgmSynthesizer, type BgmMode, type BgmZone } from './BgmSynthesizer'
+import { BgmSynthesizer, type BgmZone } from './BgmSynthesizer'
 import type { IEventBus, Unsubscribe } from '../types/events'
-import type { ISoundEngine, SoundId } from '../types/gameplay'
+import type { GameModeId, ISoundEngine, SoundId } from '../types/gameplay'
 import type { Vec3 } from '../types/world'
 import type { ChestRarity } from '../gameplay/LootChests'
 import type { SoundCue, SportsSound } from './cues'
@@ -241,7 +241,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
     this.bgm.setBgmZone(zone)
   }
 
-  setMode(mode: BgmMode, intense = false): void { this.bgm.setMode(mode, intense) }
+  setMode(mode: GameModeId, intense = false): void { this.bgm.setMode(mode === 'bike-race' ? 'free-roam' : mode, intense) }
 
   playShotgunBlast(at?: Vec3): void { this.playCue('shotgun-blast', at) }
   playShotgunPump(at?: Vec3): void { this.playCue('shotgun-pump', at) }
@@ -257,7 +257,7 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   playSettlementFanfare(win: boolean, at?: Vec3): void {
     this.playCue(win ? 'settlement-victory' : 'tag-miss', at)
   }
-  playModeStart(mode: BgmMode, at?: Vec3): void {
+  playModeStart(mode: GameModeId, at?: Vec3): void {
     this.setMode(mode)
     this.playCue('mode-start', at)
   }
@@ -272,6 +272,13 @@ export class SoundEngine implements ISoundEngine, SportsSound {
   private lootSound(layers: Layer[], at?: Vec3) {
     if (Math.hypot(this.position.x, this.position.z) <= 55 || (at && Math.hypot(at[0], at[2]) <= 55)) return
     this.playLayers(layers, at)
+  }
+
+  playBikeBell(at?: Vec3) {
+    this.lootSound([
+      ['sine', 1556, 1540, .42, .16], ['sine', 3910, 3890, .21, .06],
+      ['sine', 1860, 1852, .55, .14, .14], ['sine', 4580, 4570, .23, .048, .14],
+    ], at)
   }
 
   playChestOpen(rarity: ChestRarity, at?: Vec3) {

@@ -1,4 +1,4 @@
-import { Group } from 'three'
+import { Group, InstancedMesh, Mesh } from 'three'
 import type { IPhysicsWorld } from '../types/physics'
 import type { Vec3 } from '../types/world'
 import {
@@ -10,6 +10,8 @@ import { BIKE_COLORWAYS, SharedBikeMesh, type BikeColor } from './SharedBikeMesh
 export type BikeRacePhase = 'idle' | 'countdown' | 'racing' | 'finished'
 export interface BikeEntrant { id: string; name: string; bikeColor: BikeColor }
 export interface BikeRacerSnapshot extends BikeEntrant {
+  distance?: number
+  boostSec?: number
   ai: boolean
   /** Number cleared. BIKE_CHECKPOINTS[checkpointIndex] is the next target. */
   checkpointIndex: number
@@ -196,8 +198,10 @@ export class BikeRaceMode {
   private countdownSec = 0
   private riders: Rider[] = []
   private roster: BikeEntrant[] = []
+  private readonly batches = new Map<string, { mesh: InstancedMesh; parts: Mesh[] }>()
   private disposed = false
   private best: number | null = null
+  private clientAge = 0
 
   constructor(private readonly options: BikeRaceOptions) {
     this.course = new BikeRaceCourse(options.ground)
@@ -261,6 +265,49 @@ export class BikeRaceMode {
     return true
   }
 
+  /** Keep the latest accepted progress when the elected host changes. */
+  promote() {
+    if (this.options.role !== 'client') return
+    this.options.role = 'host'
+    for (const r of this.riders) {
+      const d = r.data
+      r.distance = d.distance ?? (BIKE_CHECKPOINTS[d.checkpointIndex-1]?.distance ?? 0)
+      r.lateral = across(d.position,bikeCoursePoint(r.distance))
+      r.motion = { ...initialBikeMotion(d.yaw), speed:d.speed, steerAngle:d.steerAngle,
+        boostSec:d.boostSec ?? 0, cooldownSec:d.cooldownSec }
+      BIKE_BOOST_PADS.forEach((pad,i) => { if (pad.distance <= r.distance) r.pads.add(i) })
+      if (!d.ai) {
+        r.motor = this.options.motorFor?.(d.id)
+        r.motor?.teleportPlayer([...d.position])
+      }
+    }
+    this.roster = this.riders.filter(r=>!r.data.ai).map(r=>r.data)
+  }
+
+  reconcile(players: BikeEntrant[]) {
+    if (this.options.role === 'client' || !players.length || players.length > 27) return false
+    if (this.phase === 'idle') return this.start(players)
+    const removed = this.riders.filter(r => !r.data.ai && !players.some(p => p.id === r.data.id))
+    const added = players.filter(p => !this.riders.some(r => r.data.id === p.id))
+    if (!removed.length && !added.length) return false
+    for (const r of removed) r.bike.dispose()
+    this.riders = this.riders.filter(r => !removed.includes(r))
+    for (const e of added) {
+      const index = this.riders.length
+      const p = bikeCoursePoint(-1-2.6*Math.floor(index/3),[0,-1.25,1.25][index%3])
+      const r = this.add({ ...e, ai:false, checkpointIndex:0, lap:1, finishedMs:null, rank:index+1,
+        position:p.position, yaw:p.yaw, speed:0, boosting:false, cooldownSec:0, steerAngle:0 },
+        index,-1,this.options.motorFor?.(e.id))
+      r.motor?.teleportPlayer([...p.position])
+    }
+    this.roster = players
+    this.riders.forEach((r,i)=> { r.data.rank = i+1 })
+    this.round++
+    this.tick = 0
+    this.render(0)
+    return true
+  }
+
   restart() { return !!this.roster.length && this.start(this.roster) }
 
   submitInput(id: string, round: number, sequence: number, input: BikeInput) {
@@ -292,6 +339,7 @@ export class BikeRaceMode {
         remaining -= step
       }
     }
+    if (this.options.role === 'client') this.clientAge += dt
     this.render(dt)
   }
 
@@ -398,7 +446,8 @@ export class BikeRaceMode {
 
   snapshot(): BikeRaceSnapshot {
     return { phase: this.phase, round: this.round, tick: this.tick, elapsedSec: this.elapsedSec,
-      countdownSec: this.countdownSec, racers: this.riders.map(r => copyRacer(r.data)) }
+      countdownSec: this.countdownSec, racers: this.riders.map(r => this.options.role === 'client' ? copyRacer(r.data) :
+        { ...copyRacer(r.data), distance:r.distance, boostSec:r.motion.boostSec }) }
   }
 
   /** Only call after the transport has authenticated the sender as host. */
@@ -408,6 +457,7 @@ export class BikeRaceMode {
     if (s.round !== this.round) this.clearRiders()
     else if (s.racers.length !== this.riders.length || !s.racers.every(d =>
       this.riders.some(r => r.data.id === d.id && r.data.ai === d.ai && r.data.bikeColor === d.bikeColor))) return false
+    this.clientAge = 0
     this.round = s.round
     this.tick = s.tick
     this.phase = s.phase
@@ -425,15 +475,54 @@ export class BikeRaceMode {
     return true
   }
 
+  // Animated wheels, forks, cranks and limbs share geometry across riders.
+  // Keep the original transform tree as the animation source for each instance.
+  private renderBots() {
+    if (!this.batches.size) {
+      const sets = new Map<string, Mesh[]>()
+      for (const r of this.riders) if (r.data.ai) {
+        r.bike.root.traverse(part => {
+          if (!(part instanceof Mesh)) return
+          const key = part.geometry.uuid
+          if (!sets.has(key)) sets.set(key,[])
+          sets.get(key)!.push(part)
+        })
+      }
+      for (const [key,parts] of sets) {
+        if (parts.length < 2) continue
+        const mesh = new InstancedMesh(parts[0].geometry,parts[0].material,parts.length)
+        for (const part of parts) part.visible = false
+        this.batches.set(key,{ mesh,parts })
+        this.root.add(mesh)
+      }
+    }
+    for (const r of this.riders) if (r.data.ai) r.bike.root.updateMatrixWorld()
+    for (const {mesh,parts} of this.batches.values()) {
+      mesh.count = 0
+      for (const part of parts) {
+        if (part.parent?.visible) mesh.setMatrixAt(mesh.count++,part.matrixWorld)
+      }
+      mesh.visible = mesh.count > 0
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.visible) mesh.computeBoundingSphere()
+    }
+  }
+
   private render(dt: number) {
     const local = this.riders.find(r => r.data.id === this.options.localId)
-    this.course.update(dt, local?.data.checkpointIndex ?? 0)
+    this.course.update(dt, local?.data.checkpointIndex ?? 0, local?.data.position)
     for (const { data, bike, motor } of this.riders) {
       const [x,y,z] = data.position
-      bike.root.position.set(x, motor ? y : this.options.ground?.(x,z,y+.6) ?? y, z)
+      // Interpolate on replicas only. No extrapolation through walls or gates.
+      const ground = motor || !data.ai ? y : this.options.ground?.(x,z,y+.6) ?? y
+      const p = bike.root.position
+      const blend = this.options.role === 'client' && this.phase === 'racing' && this.clientAge < .14 &&
+        Math.hypot(p.x-x,p.y-ground,p.z-z) < 5 ? 1-Math.exp(-dt*24) : 1
+      p.set(p.x+(x-p.x)*blend,p.y+(ground-p.y)*blend,p.z+(z-p.z)*blend)
       bike.root.rotation.y = data.yaw
       bike.updateMotion(dt, data.speed, data.steerAngle, data.boosting)
     }
+    this.renderBots()
   }
 
   /** Keep pooled course resources for re-entry. The caller owns motors and
@@ -446,6 +535,11 @@ export class BikeRaceMode {
   }
 
   private clearRiders() {
+    for (const {mesh} of this.batches.values()) {
+      mesh.removeFromParent()
+      mesh.dispose()
+    }
+    this.batches.clear()
     for (const r of this.riders) r.bike.dispose()
     this.riders = []
   }

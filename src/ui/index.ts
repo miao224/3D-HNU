@@ -14,6 +14,8 @@ import { createSettingsModal } from './SettingsModal'
 import { createTeleportMapDrawer } from './TeleportMapDrawer'
 import { createToastAndCrosshair, RESCUE_TEXT } from './ToastAndCrosshair'
 import { createTopHudBar } from './TopHudBar'
+import { Wave8HudWidgets } from './Wave8HudWidgets'
+import { WorstClassMinigame } from './WorstClassMinigame'
 import { createVictoryModal } from './VictoryModal'
 import { el, isBlind, isSeeker, life, readPreference, savePreference, type Context, type Panel, type TeleportPolicy, type ViewState } from './dom'
 
@@ -61,7 +63,71 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   tank.append(bar,value)
   gear.append(bound,tank,web)
   gear.hidden = true
-  hud.append(gear)
+  const wave = new Wave8HudWidgets({
+    onInteract: () => bus.emit('controls:interact'),
+    onBell: () => bus.emit('controls:secondary'),
+    onSprint: () => bus.emit('bike:boost'),
+    onUseItem: item => {
+      if (item !== 'helmet') bus.emit('room:action',{type:item === 'gun' ? 'backward-gun' : 'throw-fish'})
+    },
+    onReplay: () => bus.emit('room:action',{type:'race-restart'}),
+    onExit: () => bus.emit('room:action',{type:'set-mode',mode:'free-roam'}),
+  })
+  hud.append(gear,wave.element)
+  let celebration = ''
+  const lesson = new WorstClassMinigame({
+    host: surface,
+    onClose: () => {
+      if (signal.aborted) return
+      layout()
+      // A native modal covers the campus toast layer until it closes.
+      if (celebration) bus.emit('ui:toast',{level:'success',text:celebration,durationMs:5500})
+      celebration = ''
+    },
+    onComplete: ({score,rank}) => {
+      const text = '🎓 '+state.profile.nickname+' 在机械院玩《带过最差的一届》拿下 '+rank+'（'+score+'分）！'
+      celebration = text
+      if (state.session.status === 'connected') bus.emit('chat:send',text)
+    },
+  })
+  on('lesson:open', () => {
+    if (state.panel || state.chatOpen || state.gameplay.mode !== 'free-roam' || lesson.isOpen()) return
+    lesson.open()
+    layout()
+  })
+  on('wave8:prompt', prompt => {
+    wave.setPrompt(prompt)
+    wave.setFreeRide(!!prompt?.endsWith('下车'))
+  })
+  on('wave8:gear', p => {
+    wave.setGear(p && {
+      helmet:p.hoodHp || p.shotgunShield ? {hp:p.hoodHp,shield:Number(p.shotgunShield)} : undefined,
+      gun:p.shots, fish:p.throws,
+    })
+    wave.setStun(p?.stun ? 'vomit' : null,p?.stun)
+  })
+  let podium = false
+  on('wave8:race', race => {
+    const me = race?.racers.find(r=>r.id === state.session.localId)
+    if (race?.phase === 'finished') {
+      if (podium) return
+      podium = true
+      layout()
+      wave.setPodium(race.racers.map(r=>({name:r.name,local:r===me,
+        time:r.finishedMs ? (r.finishedMs/1000).toFixed(2)+' 秒' : '未完赛'})))
+      return
+    }
+    if (podium) {
+      podium = false
+      wave.setPodium(null)
+      layout()
+    }
+    wave.setRace(race && me ? {
+      rank:me.rank,riders:race.racers.length,checkpoint:me.checkpointIndex,checkpoints:12,
+      speedKmh:Math.abs(me.speed)*3.6,nitro:1-me.cooldownSec/7,ready:!me.cooldownSec && !me.boosting,
+      countdown:race.phase === 'countdown' ? Math.ceil(race.countdownSec) as 1|2|3 : race.elapsedSec < .85 ? 0 : undefined,
+    } : null)
+  })
   let previousGear = ''
   on('gear:hud', ({fuel,time,web:ammo,root,immune,blocked}) => {
     const key = [Math.round(fuel*100), Math.ceil(time), ammo, root.toFixed(1), Math.ceil(immune), blocked, state.touch].join('/')
@@ -204,7 +270,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
       state.panel = null
       state.chatOpen = false
     }
-    hud.hidden = !state.ready || !!state.panel || blind
+    hud.hidden = !state.ready || !!state.panel || blind || lesson.isOpen()
     hud.classList.toggle('chatting', state.chatOpen)
     if (sports) refreshSports()
     mode.blind.hidden = !blind
@@ -215,7 +281,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     else map.pause()
     updateTouch()
     refreshHud()
-    const enabled = !hud.hidden && !state.chatOpen
+    const enabled = !hud.hidden && !state.chatOpen && !podium
     if (state.chatOpen !== typing) {
       typing = state.chatOpen
       bus.emit('chat:typing', typing)
@@ -321,6 +387,7 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
   on('gameplay:state', gameplay => {
     const modeChanged = gameplay.mode !== state.gameplay.mode
     state.gameplay = gameplay
+    if (modeChanged) lesson.close()
     if (modeChanged) {
       feedback.clearTransient()
       mode.setActiveBuffs([])
@@ -403,6 +470,8 @@ function mountCampus(bus: IEventBus, root: HTMLElement, initial: UIState, collid
     refreshSports()
     solemn.dispose()
     lifetime.abort()
+    lesson.dispose()
+    wave.dispose()
     subscriptions.forEach(off => off())
     localFacing(bus).lockedYaw = null
     surface.remove()

@@ -23,6 +23,13 @@ export interface AvatarPoseState {
   grounded: boolean
   emote: EmoteId
   morphedPropId: string | null
+  hasMiejianguoHood?: boolean
+  hasBackwardsGun?: boolean
+  vomitStunned?: boolean
+  ridingBike?: boolean
+  bikeColor?: import('../gameplay/SharedBikeMesh').BikeColor
+  bikeBoosting?: boolean
+  bikeSteer?: number
   jetpackEquipped?: boolean
   jetpackThrusting?: boolean
   lifeState?: LifeState
@@ -43,6 +50,7 @@ export interface PlayerProfile {
 export interface IAvatarSystem {
   init(scene: Scene, camera: PerspectiveCamera): Promise<void>
   setQuality(tier: QualityTier): void
+  setBike?(id: string, bike?: import('../gameplay/SharedBikeMesh').SharedBikeMesh): void
   setLocalPreset(presetId: AvatarPresetId): Promise<void>
   loadCustomVrm(fileOrUrl: File | string): Promise<void>
   setCameraMode(mode: CameraMode): void

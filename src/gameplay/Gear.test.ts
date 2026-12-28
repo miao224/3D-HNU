@@ -78,10 +78,10 @@ describe('host equipment ledger', () => {
       f.act({type:'start-round'})
       f.advance(91)
     }
-    const launchers = f.game.getPowerUpSnapshot()!.slots.filter(s=>s.kind==='web-shooter')
+    const launchers = f.game.getState().chests!.slots.filter(s=>s.rarity==='mj-thunder')
     expect(launchers.length).toBeGreaterThanOrEqual(2)
     const [x,y,z] = launchers[0].position
-    const from: Vec3 = [x,y-.89,z]
+    const from: Vec3 = [x,y,z]
     f.bus.emit('avatar:profile',preset)
     f.advance(.01,pose([90,0,30]))
     f.act(web([90,0,30]))
@@ -90,7 +90,7 @@ describe('host equipment ledger', () => {
     target.pose = pose([x,from[1],z-6])
     f.advance(.01,pose(from))
     expect(f.game.getState().gear?.players.local.ammo).toBe(2)
-    expect(f.game.getPowerUpSnapshot()!.slots.find(s=>s.id===launchers[0].id)?.respawnInSec).toBeCloseTo(20)
+    expect(f.game.getState().chests!.slots.find(s=>s.id===launchers[0].id)?.respawnInSec).toBeCloseTo(20)
     f.act(web(from))
     expect(f.game.getState().gear?.players.guest).toMatchObject({root:1.8,immune:7.8})
     f.advance(.7,pose(from))

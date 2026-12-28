@@ -7,6 +7,7 @@ type Position = readonly [number, number, number]
 const TITLE = '🎓 机械院 · 《带过最差的一届》'
 
 function nameplate() {
+  if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 1024
   canvas.height = 140
@@ -91,7 +92,7 @@ function createAssets() {
       crimson.dispose()
       gold.dispose()
       sign.dispose()
-      texture.dispose()
+      texture?.dispose()
     },
   }
 }

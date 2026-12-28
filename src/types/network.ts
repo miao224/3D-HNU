@@ -1,6 +1,6 @@
 import type { AvatarPoseState, AvatarPresetId, PlayerProfile } from './avatar'
 import type {
-  BuildingDamageState, DemolitionEvent, GameModeId, GameplayAction, GameplayState,
+  RoundExtras, BuildingDamageState, DemolitionEvent, GameModeId, GameplayAction, GameplayState,
   DemolitionMatchState, HideSeekRole, HideSeekState,
 } from './gameplay'
 import type { TimeOfDay } from './world'
@@ -28,7 +28,7 @@ export interface ChatMessage {
   bubble?: boolean
 }
 
-export interface RoomStateSnapshot {
+export interface RoomStateSnapshot extends RoundExtras {
   roomCode: string
   hostId: string
   mode: GameModeId
@@ -63,6 +63,7 @@ export type RoomAction =
 
 /** Serializable protocol. Sender identity comes from the transport. */
 export type NetworkMessage =
+  | { type:'race'; race: NonNullable<GameplayState['race']>; revision: number }
   | { type: 'profile'; profile: PlayerProfile }
   | { type: 'pose'; player: RemotePlayerState }
   | { type: 'chat'; message: ChatMessage }
@@ -108,6 +109,7 @@ export interface INetworkManager {
   /** Called each frame. The manager throttles and drops stale poses. */
   sendPose(pose: AvatarPoseState, role?: HideSeekRole): void
   sendAction(action: RoomAction): void
+  broadcastRace?(race: NonNullable<GameplayState['race']>): void
   broadcastDemolition(event: DemolitionEvent): void
   /** Host assigns revision, roomCode and hostId, caching the latest state for late joins. */
   publishState(state: GameplayState, timeOfDay: TimeOfDay): void

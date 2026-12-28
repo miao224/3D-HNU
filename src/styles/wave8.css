@@ -1,3 +1,4 @@
+.map-badge.activity { background: #fff0c6; color: #80380d; }
 .w8-hud {
   --w8-red: #b8293d;
   --w8-ink: #24344b;
@@ -56,7 +57,7 @@
   border-color: #ffda82;
 }
 .w8-stun {
-  top: 34%;
+  top: 24%;
   text-align: center;
   border: 2px solid #ffce8a;
   border-radius: 18px;
@@ -129,7 +130,7 @@
   .w8-race { top: calc(var(--panel-top, 106px) + 8px); }
   .touch .hud:has(.gear-hud:not([hidden]), .sports-hud:not([hidden])) .w8-countdown { top: 44%; }
   .hud:has(.w8-race:not([hidden])) ~ .feedback[data-layer="game"] .toast-stack { top: calc(var(--top) + 160px); }
-  .hud:has(.mode-panel:not([hidden])) .w8-stun { top: auto; bottom: calc(var(--bottom) + 325px); }
+  .hud:has(.mode-panel:not([hidden])) .w8-stun { top: auto; bottom: calc(var(--bottom) + 356px); }
   .hud:has(.mode-panel:not([hidden])):has(.w8-gear:not([hidden])) .mode-panel {
     max-height: calc(100dvh - var(--panel-top) - var(--bottom) - 375px);
   }

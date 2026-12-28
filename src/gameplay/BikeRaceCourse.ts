@@ -94,7 +94,7 @@ export class BikeRaceCourse {
   private time = 0
   private disposed = false
 
-  constructor(ground?: BikeGroundHeight) {
+  constructor(ground?: BikeGroundHeight, startOnly = false) {
     this.root.name = 'south-campus-bike-race'
     const box = new BoxGeometry()
     const sign = new PlaneGeometry(6.7, .84)
@@ -114,6 +114,7 @@ export class BikeRaceCourse {
       return m
     }
     BIKE_CHECKPOINTS.forEach((p, i) => {
+      if (startOnly && i !== BIKE_CHECKPOINTS.length-1) return
       const gate = new Group()
       gate.name = p.name
       place(gate, p)
@@ -129,8 +130,23 @@ export class BikeRaceCourse {
       const label = new Mesh(sign, gateLabel(i === BIKE_CHECKPOINTS.length-1
         ? '起终点  ' + p.name : String(i+1).padStart(2,'0') + '   ' + p.name))
       label.position.set(0, 4.08, .21)
-      gate.add(label)
+      const reverse = label.clone()
+      reverse.rotation.y = Math.PI
+      reverse.position.z = -.21
+      gate.add(label,reverse)
     })
+    // One draw for all posts of a colour, plus the individual numbered signs.
+    for (const material of [midnight,neon]) {
+      const blocks = this.gates.flatMap(gate => gate.children.filter(o => o instanceof Mesh && o.material === material))
+      const batch = new InstancedMesh(box,material,blocks.length)
+      this.root.updateMatrixWorld()
+      blocks.forEach((block,i) => {
+        batch.setMatrixAt(i,block.matrixWorld)
+        block.removeFromParent()
+      })
+      this.root.add(batch)
+    }
+    if (startOnly) { green.dispose(); this.light.dispose(); return }
     const ring = new TorusGeometry(.62, .04, 6, 32)
     for (const s of [-1, 1]) {
       const halo = new Mesh(ring, this.light)
@@ -169,7 +185,10 @@ export class BikeRaceCourse {
   }
 
   /** next is the number of checkpoints already passed, including finish. */
-  update(dt: number, next: number) {
+  update(dt: number, next: number, viewer?: Vec3) {
+    if (viewer) for (const gate of this.gates) {
+      gate.visible = Math.hypot(viewer[0]-gate.position.x,viewer[2]-gate.position.z) < 135
+    }
     this.time += dt
     const gate = this.gates[next]
     this.highlight.visible = !!gate

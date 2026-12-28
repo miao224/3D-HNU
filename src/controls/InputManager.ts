@@ -151,6 +151,9 @@ export class InputManager implements IControls {
     if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
       this.bus.emit('gameplay:weapon', code === 'Digit1' ? 'c4' : code === 'Digit2' ? 'firework-rpg' : 'shock-grenade')
     }
+    if ((code === 'KeyQ' || code === 'KeyG') && this.life === 'alive' && !modalOpen()) {
+      this.bus.emit('room:action', { type: code === 'KeyQ' ? 'backward-gun' : 'throw-fish' })
+    }
     if (code === 'KeyE') this.bus.emit('controls:interact')
     if (code === 'KeyF') {
       if (this.hasWeb && this.life === 'alive' && !modalOpen()) this.bus.emit('gear:fire')

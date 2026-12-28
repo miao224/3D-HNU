@@ -58,6 +58,8 @@ export interface IPhysicsWorld {
   registerStaticOrientedBox?(id: string, pos: Vec3, halfExtents: Vec3, rotationY: number, tag?: string): void
   removeStaticBody(id: string): void
   /** Integrate the character once. The rigid-body world advances separately in step(). */
+  /** Isolated controller for an authoritative remote racer, sharing only static geometry. */
+  createRiderMotor?(): Pick<IPhysicsWorld,'stepPlayer' | 'teleportPlayer' | 'dispose'>
   stepPlayer(input: MoveInput, dt: number): PlayerPhysicsState
   teleportPlayer(pos: Vec3, beforeCommit?: (feet: Vec3) => boolean): void
   /** Verify support, capsule headroom and a clear route out at the requested grade. */

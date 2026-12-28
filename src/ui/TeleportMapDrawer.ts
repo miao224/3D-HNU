@@ -122,6 +122,8 @@ interface Destination {
 
 function badges(place: LandmarkInfo) {
   const result = []
+  if (place.id === 'mechanical') result.push(el('span','map-badge activity','🎓 课堂'))
+  if (place.id === 'bike_start') result.push(el('span','map-badge activity','🚲 起点'))
   if (canEnter(place)) result.push(el('span', 'map-badge enterable', '可进室内'))
   if (place.protected) result.push(el('span', 'map-badge protected', '文保保护'))
   return result

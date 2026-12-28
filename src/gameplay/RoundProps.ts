@@ -100,7 +100,7 @@ export class RoundProps {
     if (viewer) {
       for (const instance of this.root.children) {
         const p = instance.position
-        instance.visible = (viewer[0] - p.x) ** 2 + (viewer[2] - p.z) ** 2 < 105 ** 2
+        instance.visible = (viewer[0] - p.x) ** 2 + (viewer[2] - p.z) ** 2 < 72 ** 2
       }
     }
     if (!this.isActive) return

@@ -16,6 +16,8 @@ export default defineConfig({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            { name: 'campus-ui', test: /src[\\/]ui[\\/]/ },
+            { name: 'bike-race', test: /src[\\/]gameplay[\\/](?:BikeRaceMode|BikeRaceCourse|SharedBikeMesh)\.ts$/ },
             { name: 'avatar-models', test: /src[\\/](?:avatar[\\/](?:AnimeCharacterBuilder|ThunderSpider|Jetpack|RightHandSocket|PleatedSkirt)|gameplay[\\/]geometry|core[\\/]Model)\.ts$/ },
             { name: 'three-addons', test: /node_modules[\\/]three[\\/]examples[\\/]/ },
             { name: 'interiors', test: /src[\\/](?:world[\\/](?:Interior[^\\/]*|Sanctuaries)|core[\\/]Monuments)\.ts$/ },

@@ -19,6 +19,6 @@ export { SportsBalls } from './SportsBalls'
 export { ShotgunModel } from './ShotgunModel'
 export type { ActiveBuff, MovementModifiers, PowerUpKind, PowerUpSnapshot, PowerUpSlotSnapshot } from './PowerUps'
 
-export function createGameplaySystem(bus: IEventBus): ModeManager {
-  return new ModeManager(bus)
+export function createGameplaySystem(bus: IEventBus, source: 'pads' | 'chests' = 'chests'): ModeManager {
+  return new ModeManager(bus, source)
 }

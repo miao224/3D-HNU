@@ -3,7 +3,7 @@ import {
   Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, SphereGeometry, Sprite, SpriteMaterial,
   SRGBColorSpace, TorusGeometry, type Scene, type Vector3,
 } from 'three'
-import type { SoundEngine } from '../audio/SoundEngine'
+import type { ISoundEngine } from '../types/gameplay'
 import type { HideSeekArenaSpec, Vec3 } from '../types/world'
 import type { IPhysicsWorld } from '../types/physics'
 import { DEFAULT_HIDE_SEEK_ARENAS, isInsideArena } from './ArenaBoundary'
@@ -48,12 +48,12 @@ export interface ChestOptions {
   positionOf?: (actorId: string) => Vec3 | undefined
   physics?: Pick<IPhysicsWorld, 'raycast'>
   camera?: { position: Vector3 }
-  sound?: Pick<SoundEngine, 'playChestOpen'>
+  sound?: Pick<ISoundEngine, 'playChestOpen'>
   rewards?: { powerUps: Pick<PowerUps, 'grant'>; gear: Pick<Gear, 'giveWeb' | 'snapshot' | 'apply'>; memes: Pick<MemeItems, 'grant'> }
   onOpen?: (event: ChestOpen) => void
 }
 
-const labels: Record<ChestLoot, string> = {
+export const labels: Record<ChestLoot, string> = {
   ...PICKUP_LABELS, ...MEME_LABELS, 'blast-boost': '💥 爆破增强', jetpack: '🚀 喷气背包', 'web-shooter': '🕸 MJ 蛛丝发射器 (2发)',
 }
 const memes: MemeItem[] = ['miejianguo-hood', 'hechenguang-gun', 'westlake-fish']
@@ -152,6 +152,8 @@ export class LootChests {
       !this.options.physics?.raycast([p[0], p[1]+.6, p[2]], delta.map(n => n/d) as Vec3, d))
   }
 
+  near(pos: Vec3) { return this.slots.some(s => s.active && this.inReach(pos,s)) }
+
   tryOpen(actorId: string, pos: Vec3): ChestOpen | undefined {
     if (!this.host) return
     const p = this.options.positionOf ? this.options.positionOf(actorId) : pos
@@ -195,7 +197,7 @@ export class LootChests {
         default: rewards.powerUps.grant(actorId, loot)
       }
     }
-    this.options.sound?.playChestOpen(slot.rarity, slot.position)
+    this.options.sound?.playChestOpen?.(slot.rarity, slot.position)
     this.draw()
     this.options.onOpen?.(event)
     return event
@@ -236,7 +238,7 @@ export class LootChests {
       if (value?.id !== slot.id || !Number.isFinite(value.respawnInSec) || !Number.isSafeInteger(value.openings)) continue
       const duration = TIERS[slot.rarity].seconds
       if (!value.active && value.openings > slot.openings && value.respawnInSec > duration - .5)
-        this.options.sound?.playChestOpen(slot.rarity, slot.position)
+        this.options.sound?.playChestOpen?.(slot.rarity, slot.position)
       slot.openings = value.openings
       slot.active = value.active
       slot.respawnInSec = value.active ? 0 : Math.max(0, Math.min(duration, value.respawnInSec))
@@ -393,7 +395,9 @@ function view(model: Group, material: SpriteMaterial) {
   const root = model.clone()
   const badge = new Sprite(material)
   root.add(badge)
-  return { root, badge, lid:root.getObjectByName('hinge')!, beacon:root.getObjectByName('beacon')!,
+  const solids: Mesh[] = []
+  root.traverse(node => { if (node instanceof Mesh && node.castShadow) solids.push(node) })
+  return { root, badge, solids, lid:root.getObjectByName('hinge')!, beacon:root.getObjectByName('beacon')!,
     antenna:root.getObjectByName('antennae'), burst:root.getObjectByName('burst')! }
 }
 
@@ -455,8 +459,9 @@ class ChestDisplay {
       const s = slots[i], v = this.views[i], tier = TIERS[s.rarity]
       const age = tier.seconds - s.respawnInSec
       const distance = eye ? v.root.position.distanceToSquared(eye) : 0
-      v.root.visible = distance < 150**2 && (s.active || age < 1.65)
+      v.root.visible = distance < 60**2 && (s.active || age < 1.65)
       if (!v.root.visible) continue
+      for (const mesh of v.solids) mesh.castShadow = distance < 15**2
       v.lid.rotation.x = s.active ? 0 : -1.96 * (1 - (1-Math.min(1,age/.29))**3)
       const wave = Math.sin(time*4+i)
       if (v.antenna) v.antenna.scale.y = 1+.22*Math.sin(time*9+i)
@@ -470,7 +475,7 @@ class ChestDisplay {
       }
       const text = s.active ? tier.text : labels[roll(s, mode)]
       v.badge.material = this.badge(text, s.active ? tier.color : '#ffda55')
-      v.badge.visible = distance < 43**2
+      v.badge.visible = distance < 32**2
       v.badge.userData.text = text
       v.badge.position.y = s.active ? 1.63+.06*wave : 1.15+1.28*Math.min(1,age*2)
       v.badge.scale.set(s.active ? 2.18 : 2.85,.45,1)

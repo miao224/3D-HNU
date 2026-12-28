@@ -59,6 +59,7 @@ export class DemolitionMode {
     private readonly bus: IEventBus,
     private readonly changed: () => void,
     absorbDamage?: (id: string, damage: number) => number,
+    private readonly blastMultiplier: (id: string) => number = () => 1,
   ) {
     const raw = ctx.world.getDestructibleSpecs()
     this.rules = new BlastRules(ctx.world.getLandmarks(), raw)
@@ -163,7 +164,7 @@ export class DemolitionMode {
     const timestamp = Date.now()
     const chain = chainAt !== undefined
     const { radius } = blast[weapon]
-    const power = chain ? 185 : blast[weapon].power
+    const power = chain ? 185 : blast[weapon].power * this.blastMultiplier(actorId)
     const id = (chain ? 'chain-' : '') + timestamp.toString(36) + '-' + (++sequence).toString(36) + '-' + actorId
     const event: DemolitionEvent = { id, timestamp, origin, weapon, actorId, radius, power }
     // Weapons owns the launch cue. ExplosionVfx plays the impact once.

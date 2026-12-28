@@ -13,7 +13,7 @@ export const CHANNELS = ['all', 'ghost', 'sos'] as const
 export const ARENAS = ['core-academic', 'yuelu-hall', 'full-campus'] as const
 export const MAX_TOPPLED_TREE_IDS = 1000
 const PRESETS = ['hnu-sakura', 'yuelu-hanfu', 'tech-hoodie', 'lushan-photo', 'thunder-spider']
-const MODES = ['free-roam', 'demolition', 'hide-and-seek']
+const MODES = ['free-roam', 'demolition', 'hide-and-seek', 'bike-race']
 const WEAPONS = ['c4', 'firework-rpg', 'shock-grenade']
 const TIMES = ['morning', 'noon', 'sunset', 'night']
 const PHASES = ['lobby', 'hiding', 'seeking', 'round-end']
@@ -75,6 +75,10 @@ function pose(value: unknown): value is AvatarPoseState {
   return record(value) && vector(value.position) && finite(value.yaw, -1e6, 1e6)
     && finite(value.pitch, -Math.PI, Math.PI) && finite(value.speed, 0, 10000)
     && typeof value.grounded === 'boolean' && choice(value.emote, EMOTES)
+    && ['ridingBike','bikeBoosting','hasBackwardsGun','hasMiejianguoHood','vomitStunned'].every(k =>
+      value[k] === undefined || typeof value[k] === 'boolean')
+    && (value.ridingBike ? choice(value.bikeColor, COLORS) : !value.bikeColor && !value.bikeBoosting)
+    && (value.bikeSteer === undefined || finite(value.bikeSteer,-1,1))
     && (value.jetpackEquipped === undefined || typeof value.jetpackEquipped === 'boolean')
     && (value.jetpackThrusting === undefined || typeof value.jetpackThrusting === 'boolean' && (!value.jetpackThrusting || value.jetpackEquipped === true))
     && (value.morphedPropId === null || validId(value.morphedPropId))
@@ -188,10 +192,53 @@ function gear(value: unknown) {
     finite(p.root, 0, 2.5) && finite(p.immune, 0, 8.5))
 }
 
+const COLORS = ['hello-blue','meituan-yellow','qingju-teal']
+
+function race(value: unknown) {
+  return record(value) && integer(value.round) && value.round > 0 && integer(value.tick)
+    && choice(value.phase,['countdown','racing','finished']) && finite(value.countdownSec,0,3)
+    && finite(value.elapsedSec,0,181) && Array.isArray(value.racers) && value.racers.length > 0 && value.racers.length <= 32
+    && value.racers.every((r,i) => record(r) && validId(r.id) && text(r.name,32) && choice(r.bikeColor,COLORS)
+      && typeof r.ai === 'boolean' && r.ai === /^bike-ai:[0-4]$/.test(r.id) && typeof r.boosting === 'boolean'
+      && vector(r.position) && finite(r.speed,-5,22) && finite(r.steerAngle,-1,1) && finite(r.yaw,-1e6,1e6)
+      && finite(r.cooldownSec,0,7) && integer(r.checkpointIndex,12) && r.rank === i+1 && r.lap === 1
+      && (r.distance === undefined || finite(r.distance,-5000,5000))
+      && (r.boostSec === undefined || finite(r.boostSec,0,3))
+      && (r.finishedMs === null || integer(r.finishedMs,181000)))
+}
+
+function chests(s: unknown, mode: unknown) {
+  return record(s) && s.mode === mode && integer(s.seed,0xffffffff) && finite(s.elapsed,0,1e9)
+    && (mode === 'demolition' ? s.arenaId === undefined : mode === 'hide-and-seek' && choice(s.arenaId,ARENAS))
+    && record(s.blastUntil) && Object.keys(s.blastUntil).length <= 128
+    && Object.entries(s.blastUntil).every(([id,t]) => validId(id) && finite(t,0,1e9))
+    && Array.isArray(s.slots) && s.slots.length === (mode === 'demolition' ? 31 : 16)
+    && s.slots.every(slot => record(slot) && validId(slot.id) && vector(slot.position) && typeof slot.active === 'boolean'
+      && choice(slot.rarity,['common','rare','epic','mj-thunder']) && integer(slot.openings) && finite(slot.respawnInSec,0,28))
+}
+
+function memes(s: unknown, mode: unknown) {
+  return record(s) && s.mode === mode && choice(mode,['demolition','hide-and-seek']) && integer(s.serial)
+    && record(s.players) && Object.keys(s.players).length <= 128 && Object.entries(s.players).every(([id,p]) =>
+      validId(id) && record(p) && finite(p.hoodHp,0,50) && typeof p.shotgunShield === 'boolean'
+      && integer(p.shots) && integer(p.throws) && finite(p.cooldown,0,1) && finite(p.slow,0,2)
+      && finite(p.stun,0,2.2) && finite(p.immune,0,8.2))
+    && Array.isArray(s.fish) && s.fish.length <= 128 && s.fish.every(f => record(f) && integer(f.id)
+      && validId(f.by) && vector(f.position) && vector(f.velocity) && finite(f.age,0,4)
+      && (f.role === undefined || choice(f.role,ROLES)))
+    && Array.isArray(s.effects) && s.effects.length <= 256 && s.effects.every(e => record(e) && integer(e.id)
+      && finite(e.age,0,.5) && vector(e.at) && validId(e.actor)
+      && (e.type === 'shot' ? vector(e.to) && vector(e.recoil) && (e.target === undefined ||
+        validId(e.target) && vector(e.impulse)) : choice(e.type,['equip','break','block','splat','throw','stun'])))
+}
+
 function snapshot(value: unknown): value is RoomStateSnapshot {
   if (!record(value) || !isRoomCode(value.roomCode) || !integer(value.revision)
     || !validId(value.hostId) || !choice(value.mode, MODES) || !choice(value.timeOfDay, TIMES)
     || (value.demolitionMatch !== undefined && !match(value.demolitionMatch))
+    || (value.race !== undefined && (value.mode !== 'bike-race' || !race(value.race)))
+    || (value.memes !== undefined && !memes(value.memes,value.mode))
+    || (value.chests !== undefined && !chests(value.chests,value.mode))
     || (value.gear !== undefined && !gear(value.gear))
     || (value.powerUps !== undefined && !powerUps(value.powerUps))
     || (value.toppledTreeIds !== undefined && !idList(value.toppledTreeIds, MAX_TOPPLED_TREE_IDS))
@@ -215,6 +262,13 @@ export function validAction(value: unknown): value is RoomAction {
   switch (value.type) {
     case 'set-mode': return choice(value.mode, MODES)
     case 'set-time': return choice(value.timeOfDay, TIMES)
+    case 'bike-input': {
+      const input = value.input
+      return integer(value.round) && integer(value.sequence) && record(input) && finite(input.forward,-1,1)
+        && finite(input.right,-1,1) && typeof input.sprint === 'boolean' && typeof input.bell === 'boolean'
+    }
+    case 'race-restart': case 'backward-gun': case 'throw-fish': case 'open-chest':
+      return Object.keys(value).length === 1
     case 'web-shot': return vector(value.origin) && vector(value.direction) && Math.abs(Math.hypot(...value.direction) - 1) <= .01
     case 'fire':
       return choice(value.weapon, WEAPONS) && vector(value.origin) && vector(value.direction)
@@ -252,6 +306,7 @@ export function validAction(value: unknown): value is RoomAction {
 export function isNetworkMessage(data: unknown): data is NetworkMessage {
   if (!record(data)) return false
   switch (data.type) {
+    case 'race': return integer(data.revision) && race(data.race)
     case 'profile': return profile(data.profile)
     case 'pose':
       return profile(data.player) && 'pose' in data.player && pose(data.player.pose)

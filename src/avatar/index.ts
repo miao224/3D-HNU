@@ -8,6 +8,8 @@ import { AnimeCharacterBuilder, resetSkirtPose, setCharacterAnimation } from './
 import { Nameplate, attachNameplate } from './Nameplate'
 import { showSpeechBubble, type SpeechBubble } from './SpeechBubble'
 import { GhostVisual, createDownedRing } from './GhostVisual'
+import { RiderGear } from './RiderGear'
+import type { SharedBikeMesh } from '../gameplay/SharedBikeMesh'
 import { equip } from './Jetpack'
 import { releaseSpider } from './ThunderSpider'
 import { CameraRig } from './CameraRig'
@@ -46,6 +48,8 @@ export class AvatarSystem implements IAvatarSystem {
   private readonly vrm = new VrmAvatarAdapter()
   private readonly props = new PropMorphVisuals(root => this.applyQuality(root))
   private readonly hiddenByGhost = new WeakMap<Group, Object3D[]>()
+  private readonly accessories = new WeakMap<Group,RiderGear>()
+  private readonly bikes = new Map<string,SharedBikeMesh>()
   private readonly remote = new Map<string, RemoteAvatar>()
   private readonly off: (() => void)[] = []
 
@@ -179,7 +183,20 @@ export class AvatarSystem implements IAvatarSystem {
     if (ring?.visible) (ring.material as MeshBasicMaterial).opacity = .5 + Math.sin(performance.now() * .008) * .25
   }
 
+  setBike(id: string, bike?: SharedBikeMesh) {
+    if (bike) this.bikes.set(id,bike)
+    else this.bikes.delete(id)
+  }
+
+  private dress(root: Group, pose: AvatarPoseState, dt: number, id: string) {
+    let gear = this.accessories.get(root)
+    if (!gear) this.accessories.set(root,gear = new RiderGear())
+    gear.update(root,pose,dt,this.bikes.get(id))
+  }
+
   private clearVisuals(root: Group) {
+    this.accessories.get(root)?.dispose()
+    this.accessories.delete(root)
     root.userData.pack?.dispose()
     releaseSpider(root)
     releaseRightHandSocket(root)
@@ -246,9 +263,11 @@ export class AvatarSystem implements IAvatarSystem {
     eye.y += 1.54
     this.localRoot.visible = this.cameraMode === 'third-person' &&
       (!this.camera || this.camera.position.distanceToSquared(eye) > .38 ** 2)
-    if (this.localMorph || this.localLifeState === 'ghost') return
-    if (this.vrm.root === this.localRoot) this.vrm.update(pose, dt, pose.emote)
-    else setCharacterAnimation(this.localRoot, pose.speed, pose.grounded, pose.emote, dt)
+    if (!this.localMorph && this.localLifeState !== 'ghost') {
+      if (this.vrm.root === this.localRoot) this.vrm.update(pose, dt, pose.emote)
+      else setCharacterAnimation(this.localRoot, pose.speed, pose.grounded, pose.emote, dt)
+    }
+    this.dress(this.localRoot,pose,dt,this.localId)
   }
 
   syncRemotePlayers(players: readonly RemotePlayerState[], dt: number): void {
@@ -283,16 +302,18 @@ export class AvatarSystem implements IAvatarSystem {
       const target = state.pose.position
       const alpha = 1 - Math.exp(-Math.max(0, Math.min(0.05, dt)) * 14)
       this.target.set(...target)
-      if (current.root.position.distanceToSquared(this.target) > 9 ** 2) {
+      if (state.pose.ridingBike) current.root.position.copy(this.target)
+      else if (current.root.position.distanceToSquared(this.target) > 9 ** 2) {
         resetSkirtPose(current.root)
         current.root.position.copy(this.target)
       } else current.root.position.lerp(this.target, alpha)
       const delta = state.pose.yaw - current.root.rotation.y
-      current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * alpha
+      current.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * (state.pose.ridingBike ? 1 : alpha)
       current.state = state
       this.applyLife(current.root, state.pose.lifeState ?? 'alive', state.pose.morphedPropId)
       this.updateVisuals(current.root, state.pose, dt)
       if (!state.pose.morphedPropId && state.pose.lifeState !== 'ghost') setCharacterAnimation(current.root, state.pose.speed, state.pose.grounded, state.pose.emote, dt)
+      this.dress(current.root,state.pose,dt,state.peerId)
     }
     this.applyRemoteVisibility()
     for (const [peerId] of this.remote) if (!seen.has(peerId)) this.removeRemotePlayer(peerId)
@@ -325,6 +346,7 @@ export class AvatarSystem implements IAvatarSystem {
     for (const peerId of [...this.remote.keys()]) this.removeRemotePlayer(peerId)
     this.releaseLocal()
     this.vrm.dispose()
+    this.bikes.clear()
     this.props.dispose()
     this.cameraRig = undefined
     this.camera = undefined

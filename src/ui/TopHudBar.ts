@@ -84,7 +84,7 @@ export function createTopHudBar({ bus, state, signal, open }: Context) {
   room.append(summary, retry, claim, invite, enter, leave)
 
   const modes = segment<GameModeId>('游戏模式', [
-    ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'],
+    ['free-roam', '自由探索'], ['demolition', '炸校园'], ['hide-and-seek', '躲猫猫'], ['bike-race', '🚲 单车大赛'],
   ], mode => bus.emit('room:action', { type: 'set-mode', mode }), 'glass mode-switch')
   const times = segment<TimeOfDay>('校园时间', [
     ['morning', '晨'], ['noon', '昼'], ['sunset', '夕'], ['night', '夜'],

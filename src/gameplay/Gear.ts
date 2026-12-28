@@ -9,6 +9,7 @@ import { isInsideArena } from './ArenaBoundary'
 import { eyeRay, type Aim } from './Scanner'
 
 export const PACK = {
+  'bike-race': { fuel:6, recharge:2.5, ceiling:38, airSpeed:1.16, duration:-1, refresh:3 },
   'free-roam': { fuel:6, recharge:2.5, ceiling:38, airSpeed:1.16, duration:-1, refresh:3 },
   demolition: { fuel:4, recharge:5, ceiling:28, airSpeed:1.1, duration:40, refresh:45 },
   'hide-and-seek': { fuel:2.5, recharge:6, ceiling:16, airSpeed:1, duration:25, refresh:60 },

@@ -26,6 +26,8 @@ function stubCanvasDocument() {
     roundRect: vi.fn(),
     rect: vi.fn(),
     fill: vi.fn(),
+    fillRect: vi.fn(),
+    stroke: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     strokeText: vi.fn(),

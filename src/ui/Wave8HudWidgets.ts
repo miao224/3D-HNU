@@ -15,6 +15,7 @@ export interface BikeRaceHud {
   speedKmh: number
   /** Fraction from 0 to 1. */
   nitro: number
+  ready?: boolean
   /** 0 shows GO! Omit once racing. The simulation owns the clock. */
   countdown?: 3 | 2 | 1 | 0
 }
@@ -71,7 +72,7 @@ export class Wave8HudWidgets {
     this.prompt = control('', 'w8-prompt', callbacks.onInteract)
     this.gear.setAttribute('aria-label', '校园装备')
     for (const [item, title] of [
-      ['helmet', '🪖 灭建国头套'], ['gun', '💥 贺晨光的枪'], ['fish', '🐟 西湖醋鱼'],
+      ['helmet', '🪖 灭建国的头套'], ['gun', '💥 贺晨光的枪'], ['fish', '🐟 西湖醋鱼'],
     ] as const) {
       const button = control('', 'w8-slot', () => callbacks.onUseItem?.(item))
       button.dataset.item = item
@@ -110,7 +111,8 @@ export class Wave8HudWidgets {
       button.hidden = item === 'helmet' ? !helmet : !count
       if (button.hidden) continue
       visible = true
-      updateText(detail, item === 'helmet' && helmet ? '+' + helmet.hp + ' HP / 护盾 ' + helmet.shield
+      updateText(detail, item === 'helmet' && helmet
+        ? [helmet.hp ? '+' + helmet.hp + ' HP' : '', helmet.shield ? '护盾 ' + helmet.shield : ''].filter(Boolean).join(' / ')
         : (item === 'gun' ? '[Q]' : '[G]') + ' ×' + count)
     }
     this.gear.hidden = !visible
@@ -120,13 +122,18 @@ export class Wave8HudWidgets {
     this.status.hidden = !type || (seconds !== undefined && seconds <= 0)
     const duration = seconds === undefined ? '' : ' ' + seconds.toFixed(1) + 's'
     updateText(this.status, this.status.hidden ? '' :
-      (type === 'vomit' ? '🤮 被西湖醋鱼砸脸！呕吐硬控' : '🕸 被蛛丝捆住！') + duration)
+      (type === 'vomit' ? '🤮 被西湖醋鱼砸脸了！呕吐硬控' : '🕸 被蛛丝捆住！') + duration)
   }
 
   /** Supply the full hint, including the current input binding. */
   setPrompt(text: string | null) {
     updateText(this.prompt, text ?? '')
     this.prompt.hidden = !text
+  }
+
+  setFreeRide(active: boolean) {
+    this.bike.hidden = !active
+    this.sprint.disabled = false
   }
 
   setRace(race: BikeRaceHud | null) {
@@ -138,7 +145,7 @@ export class Wave8HudWidgets {
     updateText(this.speed, race.speedKmh.toFixed(1) + ' km/h')
     const fuel = Math.min(1, Math.max(0, race.nitro))
     if (this.nitro.value !== fuel) this.nitro.value = fuel
-    this.sprint.disabled = !fuel || !!race.countdown
+    this.sprint.disabled = race.ready === false || !fuel || !!race.countdown
     if (race.countdown !== undefined) updateText(this.countdown, String(race.countdown || 'GO!'))
   }
 

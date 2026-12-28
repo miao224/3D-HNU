@@ -5,7 +5,12 @@ import type { PowerUpKind } from '../types/powerups'
 import type { Vec3 } from '../types/world'
 import { ArenaBoundary, DEFAULT_HIDE_SEEK_ARENAS } from './ArenaBoundary'
 import { canLandInArena } from './HideAndSeekMode'
-import { fixture, player, pose, snapshot } from './testFixture'
+import { fixture as createFixture, player, pose, snapshot } from './testFixture'
+
+// Preserve the legacy pad contract independently of the chest integration suite.
+function fixture(specs: Parameters<typeof createFixture>[0], peers?: Parameters<typeof createFixture>[1], host = true) {
+  return createFixture(specs, peers, host, undefined, undefined, 'pads')
+}
 
 type Game = Awaited<ReturnType<typeof fixture>>['game']
 

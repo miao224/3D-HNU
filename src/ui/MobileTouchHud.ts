@@ -117,7 +117,7 @@ export function createMobileTouchHud({ bus, signal, state }: Context, emotes: ()
     if (!visible) release()
     const mode = life(state)
     if (!visible || mode !== 'alive') releaseJump()
-    for (const item of ground) item.hidden = mode !== 'alive'
+    for (const item of ground) item.hidden = mode !== 'alive' || state.gameplay.mode === 'bike-race'
     for (const control of flying) {
       control.item.hidden = mode !== 'ghost'
       if (!visible || control.item.hidden) control.release()

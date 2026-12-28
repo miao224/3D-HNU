@@ -106,6 +106,24 @@ describe('backward gun', () => {
 })
 
 describe('vinegar fish and shared control immunity', () => {
+  it('anchors bubbles to a solo target and releases them on despawn and reset', () => {
+    const scene = new Scene(), items = new MemeItems('demolition',{scene})
+    const bot = new Group()
+    bot.userData.peerId = 'student'
+    bot.position.set(150,0,-6)
+    items.grant('me','westlake-fish')
+    items.throwFish('me',origin,aim)
+    items.update(.3,[actor('student',-6)])
+    items.syncBotEffects([bot])
+    expect(scene.getObjectByName('vinegar-vomit')?.parent?.position.y).toBe(1.49)
+    items.syncBotEffects([])
+    expect(scene.getObjectByName('vinegar-vomit')).toBeUndefined()
+    items.syncBotEffects([bot])
+    items.reset()
+    expect(scene.children).toHaveLength(0)
+    items.dispose()
+  })
+
   it('uses ballistic flight, splash, 2.2s hard control, 6s post-release immunity and two throws', () => {
     const scene = new Scene(), toast = vi.fn(), m = new MemeItems('demolition',{scene,toast})
     const targets: MemeActor[] = [actor('a',-6),actor('near',-6,151.8),actor('far',-6,152.1),
