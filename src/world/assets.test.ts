@@ -371,6 +371,94 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     expect((scene.getObjectByName('Football goals · tubular frame and cord') as InstancedMesh).count).toBe(2)
     expect((scene.getObjectByName('Street lamps · grounded feet') as InstancedMesh).count).toBe(568)
     expect((scene.getObjectByName('Street lamps · heads') as InstancedMesh).count).toBe(568)
+    const seats = scene.getObjectByName('Sideline slatted benches') as InstancedMesh
+    const benchBoxes = extraSolids.filter(b => b.tag === 'bench')
+    expect(benchBoxes).toHaveLength(2185)
+    expect(seats.count).toBe(4)
+    const site = new Matrix4()
+    for (let i = 0; i < seats.count; i++) {
+      const seat = benchBoxes.find(b => b.id === 'sideline-bench-' + i)!
+      seats.getMatrixAt(i, site)
+      expect(new Vector3().setFromMatrixPosition(site).distanceTo(new Vector3(
+        seat.position[0],seat.position[1]-seat.halfExtents[1],seat.position[2]))).toBeLessThan(.001)
+    }
+    const track = scene.getObjectByName('S_TrackFinish') as Mesh
+    expect(track.geometry.index!.count).toBe(186 * 3)
+    expect(track.geometry.attributes.position.count).toBe(186)
+    expect(track.geometry.attributes.normal.array.every(Number.isFinite)).toBe(true)
+    for (const mesh of [track, scene.getObjectByName('D_KioskTrim') as Mesh]) {
+      expect(mesh.castShadow).toBe(false)
+      expect(surfaces.includes(mesh)).toBe(false)
+      expect(mesh.geometry.attributes.position.array.every(Number.isFinite)).toBe(true)
+    }
+    // The local trim is render-only and shares the stone maps of its parent
+    // chunk. It must never enter Rapier or cast duplicate dynamic shadows.
+    const ornaments: Mesh[] = []
+    scene.traverse(o => {
+      if (o instanceof Mesh && o.name.startsWith('D_Stonework_')) ornaments.push(o)
+    })
+    expect(ornaments.map(o => o.name.slice('D_Stonework_'.length)).sort()).toEqual(
+      ['academy', 'arch', 'auditorium', 'collection', 'nameStone', 'parterres', 'pavilion', 'redHall'])
+    const risers=scene.getObjectByName('Plaza/risers') as InstancedMesh
+    expect(risers.count).toBe(4)
+    expect(risers.geometry.index!.count/3).toBeLessThan(4000)
+    expect(surfaces.includes(risers)).toBe(false)
+    for(const id of ['core_plaza','yuelu_academy','peach_lake_east','south_engineering']) {
+      const root=scene.getObjectByName('Campus/'+id)!
+      let ledges=0, windows=0, business=0
+      root.traverse(o=>{
+        if (!(o instanceof InstancedMesh) || !o.name.startsWith('Joinery/')) return
+        expect(surfaces.includes(o)).toBe(false)
+        expect(o.instanceMatrix.array.every(Number.isFinite)).toBe(true)
+        if(o.name.startsWith('Joinery/ledge')) ledges+=o.count
+        else windows+=o.count
+        if(o.name.startsWith('Joinery/business')) {
+          business+=o.count
+          const matrix=new Matrix4()
+          for(let i=0;i<o.count;i++) {
+            o.getMatrixAt(i,matrix)
+            const p=new Vector3().setFromMatrixPosition(matrix)
+            expect((p.x-130)*.0042+(p.z-300.37)*.99999118).toBeCloseTo(.019,3)
+            if(p.y<.97) expect(Math.abs(p.x-130)).toBeGreaterThan(3.2)
+          }
+        }
+      })
+      if(id==='south_engineering') expect(business).toBe(26)
+      expect(ledges,id).toBeGreaterThan(100)
+      expect(windows,id).toBeGreaterThan(500)
+      console.info('P7',id,{ledges,windows})
+    }
+    for (const trim of ornaments) {
+      const original = trim.parent!.getObjectByName('B_Masonry') as Mesh
+      expect(trim.material, trim.name).toBe(original.material)
+      expect(trim.castShadow).toBe(false)
+      expect(trim.geometry.attributes.position.array.every(Number.isFinite)).toBe(true)
+      expect(trim.geometry.attributes.uv.array.every(Number.isFinite)).toBe(true)
+      expect(trim.geometry.index!.count / 3).toBeLessThan(4000)
+      expect(surfaces.includes(trim)).toBe(false)
+    }
+    const tufts = scene.getObjectByName('F_ShoreTufts') as InstancedMesh
+    expect(tufts.count).toBeGreaterThan(0)
+    expect(tufts.count * tufts.geometry.index!.count / 3).toBeLessThan(27000)
+    expect(surfaces.includes(tufts)).toBe(false)
+    loader.follow([728, -14, -20])
+    for (const tier of ['high', 'low', 'medium'] as const) {
+      loader.setQuality(tier)
+      loader.update(0)
+      expect(tufts.visible).toBe(tier !== 'low')
+      expect(tufts.castShadow).toBe(false)
+    }
+    // The shades follow each original arm, with their sockets facing back.
+    const shades = scene.getObjectByName('Street lamps · housings') as InstancedMesh
+    const frame = new Matrix4()
+    let maxLampError = 0
+    manifest.lampAssemblies.forEach(([x, , z, , , u, h, v]: number[], i: number) => {
+      shades.getMatrixAt(i, frame)
+      const dir = new Vector3(0, 0, 1).transformDirection(frame)
+      maxLampError = Math.max(maxLampError, new Vector3().setFromMatrixPosition(frame).distanceTo(new Vector3(u, h, v)),
+        dir.distanceTo(new Vector3(u - x, 0, v - z).normalize()))
+    })
+    expect(maxLampError).toBeLessThan(.001)
     // Use actual rendered triangles as the source, not CampusGround's
     // collider-derived height. Probe all eight pavement batches in Rapier.
     // This 46.8° corner of Peach Lake was accepted by Rapier but omitted
@@ -523,18 +611,30 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
       }
     }
 
-    // Verify 600-900 real DigitalHNU instanced trees in 4 InstancedMesh draw calls
+    // Four shared prototypes, local batches and optional detail near the player.
     const trees = loader.getDestructibleTrees()
     expect(trees.length).toBeGreaterThanOrEqual(600)
     expect(trees.length).toBeLessThanOrEqual(900)
     const treeGroup = scene.getObjectByName('CampusTrees')
-    expect(treeGroup?.children.length).toBe(4)
+    const solids = treeGroup!.children as InstancedMesh[]
+    expect(solids.length).toBeGreaterThan(4)
+    expect(new Set(solids.map(b => b.geometry)).size).toBe(4)
+    expect(solids.reduce((n, b) => n + b.count, 0)).toBe(trees.length)
+    expect(solids.filter(b => b.children.length)).toHaveLength(4)
+    expect(solids.every(b => b.boundingSphere && b.boundingSphere.radius < 220)).toBe(true)
     for (const batch of treeGroup!.children) {
       expect(batch).toBeInstanceOf(InstancedMesh)
       const geo = (batch as InstancedMesh).geometry
       geo.computeBoundingBox()
       const height = geo.boundingBox!.max.y - geo.boundingBox!.min.y
       expect(height, batch.name + ' dequantized height').toBeGreaterThanOrEqual(6)
+      const uv = geo.getAttribute('uv')
+      expect(uv.count).toBe(geo.attributes.position.count)
+      expect([...uv.array].every(n => n > 0 && n < 1)).toBe(true)
+      if (!batch.children.length) continue
+      const sprays = batch.children[0] as InstancedMesh
+      expect(sprays.geometry.index!.count).toBeGreaterThan(0)
+      expect(sprays.castShadow).toBe(false)
     }
     const destructibleTrees = trees.filter(t => !t.protected)
     expect(destructibleTrees.length).toBeGreaterThanOrEqual(350)
@@ -549,9 +649,31 @@ it('loads 4-chunk Meshopt campus, enforces HD collider budget, verifies landings
     expect(loader.getExtraSolidColliders().filter(box => box.tag === 'tree-trunk')).toHaveLength(treeBefore - 1)
     loader.restoreAllTreesVisual()
     expect(loader.getExtraSolidColliders().filter(box => box.tag === 'tree-trunk')).toHaveLength(treeBefore)
-    // Verify hiding & restoring an instanced campus tree works cleanly
-    loader.setTreeVisible(destructibleTrees[0].id, false)
+    const tree = destructibleTrees.find(t => t.id === 'hnu-tree-0001')!
+    const leaves = scene.getObjectByName('F_Sprays_ginkgo') as InstancedMesh
+    const grass = scene.getObjectByName('F_Understory') as InstancedMesh
+    const detail = () => {
+      loader.update(0)
+      return [leaves.count, grass.count]
+    }
+    loader.follow(tree.position)
+    loader.setQuality('medium')
+    const [l, g] = detail()
+    expect(l).toBeGreaterThan(0)
+    expect(g).toBeGreaterThan(0)
+    loader.setTreeVisible(tree.id, false)
+    expect(detail()).toEqual([l-1, g-1])
     loader.restoreAllTreesVisual()
+    expect(detail()).toEqual([l, g])
+    loader.setQuality('low')
+    expect(detail()).toEqual([0, 0])
+    loader.setQuality('high')
+    expect(detail()[0]).toBeGreaterThanOrEqual(l)
+    loader.follow([9999, 0, 9999])
+    expect(detail()).toEqual([0, 0])
+    loader.follow(tree.position)
+    loader.setQuality('medium')
+    expect(detail()).toEqual([l, g])
 
     // All 18 modern portals must actually have loaded in their owning chunks.
     const zones = loader.getInteriorZones()

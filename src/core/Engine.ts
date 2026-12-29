@@ -5,6 +5,7 @@ import {
 } from 'three'
 import type { IEventBus } from '../types/events'
 import type { QualityTier } from '../types/world'
+import { CoveragePass } from './CoveragePass'
 import { detectQuality, QUALITY_CONFIG } from './QualityConfig'
 
 export type FrameUpdate = (dt: number) => void
@@ -33,6 +34,7 @@ export class Engine {
   // Quality controls fog, mesh culling and shadows independently of the clip plane.
   readonly camera = new PerspectiveCamera(60, 1, 0.075, 2500)
   readonly renderer: WebGLRenderer
+  private coverage?: CoveragePass
   private readonly observer = new ResizeObserver(() => this.resize())
   private tier: QualityTier
   private lastTime?: number
@@ -60,6 +62,7 @@ export class Engine {
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: quality !== 'low',
+      reversedDepthBuffer: true,
       powerPreference: quality === 'low' ? 'low-power' : 'high-performance',
     })
     this.applyRendererConfig()
@@ -172,12 +175,15 @@ export class Engine {
   }
 
   private applyRendererConfig(): void {
+    this.coverage?.dispose()
+    this.coverage = this.renderer.capabilities?.maxSamples ? new CoveragePass(this.renderer) : undefined
     this.renderer.toneMapping = ACESFilmicToneMapping
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.shadowMap.type = PCFShadowMap
   }
 
   setQuality(tier: QualityTier): void {
+    if (tier !== this.tier) this.lastResize = undefined
     this.tier = tier
     this.adaptiveMaxPixelRatio = undefined
     this.applyQuality()
@@ -217,11 +223,15 @@ export class Engine {
     const height = Math.max(1, this.canvas.clientHeight)
     const pixelRatio = this.effectivePixelRatio()
     const previous = this.lastResize
-    if (previous && previous.width === width && previous.height === height && Math.abs(previous.pixelRatio - pixelRatio) < 1e-6) return
+    if (previous && previous.width === width && previous.height === height && Math.abs(previous.pixelRatio - pixelRatio) < 1e-6) {
+      this.coverage?.resize(this.tier, this.adaptiveMaxPixelRatio === undefined)
+      return
+    }
     this.lastResize = { width, height, pixelRatio }
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.renderer.setDrawingBufferSize(width, height, pixelRatio)
+    this.coverage?.resize(this.tier, this.adaptiveMaxPixelRatio === undefined)
     this.bus.emit('engine:resize', { width, height, pixelRatio })
   }
 
@@ -285,6 +295,13 @@ export class Engine {
     if (this.pressureMs < FRAME_PRESSURE_HOLD_MS) return
     this.pressureMs = 0
     const current = this.effectivePixelRatio()
+    // Shed the extra samples first. This also protects DPR 1 devices
+    // where the existing pixel-ratio floor would otherwise prevent relief.
+    if (this.coverage?.boosted) {
+      this.adaptiveMaxPixelRatio = current
+      this.coverage.resize(this.tier, false)
+      return
+    }
     const floor = Math.max(ADAPTIVE_DPR_FLOOR * .5, this.adaptiveFloor())
     if (current <= floor) return
     this.adaptiveMaxPixelRatio = Math.max(
@@ -311,7 +328,7 @@ export class Engine {
     this.checkFramePressure(rawMs)
     try {
       this.update(dt)
-      this.renderer.render(this.scene, this.camera)
+      this.renderOnce()
       this.lastFrameError = undefined
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -321,6 +338,11 @@ export class Engine {
         this.bus.emit('app:error', { source: 'engine', message })
       }
     }
+  }
+
+  renderOnce() {
+    if (this.coverage) this.coverage.render(this.scene, this.camera)
+    else this.renderer.render(this.scene, this.camera)
   }
 
   start(update: FrameUpdate): void {
@@ -351,6 +373,7 @@ export class Engine {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     window.removeEventListener('resize', this.resize)
     document.removeEventListener('visibilitychange', this.resetClock)
+    this.coverage?.dispose()
     this.renderer.dispose()
     this.frameSamples.length = 0
   }

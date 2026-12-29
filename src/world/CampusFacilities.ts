@@ -1,6 +1,6 @@
 import {
-  BoxGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, Quaternion, TorusGeometry, Vector3,
+  BoxGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh,
+  MeshBasicMaterial, MeshLambertMaterial, Quaternion, TorusGeometry, Vector2, Vector3,
 } from 'three'
 import type { BufferGeometry, Material } from 'three'
 import { Model } from '../core/Model'
@@ -45,6 +45,22 @@ function hoop(group: Group, sites: Site[]) {
     model.box(white, [0, 3.453 + s * .534, -2.015], [1.855, .048, .082])
     model.box(white, [s * .295, 3.31, -2.044], [.043, .45, .016])
     model.box(white, [0, 3.31 + s * .225, -2.044], [.63, .04, .016])
+  }
+  // Sleeve seams, foot plates and mounting hardware inside each surveyed
+  // base. Keep the target rectangle, rim and net completely clear.
+  model.box(0x102c43, [0,.047,0], [.925,.086,1.086])
+  model.box(0x376582, [0,.267,0], [.924,.027,1.084])
+  model.box(0x1d506e, [0,1.218,-.198], [.294,1.32,.034])
+  for (const s of [-1,1]) {
+    model.box(steel, [s*.302,.367,.339], [.169,.037,.186])
+    model.box(0x256587, [s*.187,1.215,-.392], [.015,1.334,.28])
+    model.box(0x5a97a5, [s*.196,1.215,-.502], [.008,1.334,.021])
+    model.box(navy, [s*.634,3.712,-1.96], [.193,.143,.072])
+    model.box(steel, [s*.37,3.366,-1.968], [.159,.15,.056])
+    model.box(white, [s*.635,3.716,-2.042], [.049,.049,.025])
+    for (const z of [-.39,.39]) {
+      model.add(new CylinderGeometry(.027,.027,.027,6), 0xc2d2d8, [s*.36,.369,z])
+    }
   }
   model.rod(navy, [0, 2.64, -.394], [0, 3.42, -1.955], .118)
   model.box(blue, [0, 2.907, -2.015], [1.85, .085, .095])
@@ -126,30 +142,76 @@ function lights(group: Group, sites: Site[], tower: boolean) {
 function benches(group: Group, sites: Site[]) {
   const model = new Model()
   for (const x of [-.83, .83]) {
+    model.box(0x263a40, [x,.027,0], [.167,.047,.501])
+    model.box(steel, [x,.392,0], [.116,.057,.455])
+    model.box(0x6f4327, [x,.708,-.254], [.111,.389,.044])
+    for (const z of [-.178,.178]) {
+      model.rod(steel, [x,.232,0], [x,.382,z], .026)
+      model.add(new CylinderGeometry(.021,.021,.015,6), steel, [x,.056,z])
+    }
+    for (const y of [.58,.71,.84]) {
+      model.add(new CylinderGeometry(.015,.015,.011,6), dark, [x,y,-.17], [Math.PI/2,0,0])
+    }
+    for (let j = 0; j < 5; j++) {
+      model.add(new CylinderGeometry(.013,.013,.008,6), dark, [x,.471,j*.104-.18])
+    }
     model.box(dark, [x, .21, 0], [.079, .42, .46])
     model.box(steel, [x, .51, -.225], [.078, .62, .064], [-.1, 0, 0])
   }
-  for (let i = 0; i < 5; i++) model.box(i % 2 ? 0xa86138 : 0xc68b53, [0, .44, i * .104 - .18], [2.2, .06, .092])
-  for (const y of [.58, .71, .84]) model.box(0xb97543, [0, y, -.2], [2.2, .11, .053], [-.1, 0, 0])
+  for (let i = 0; i < 5; i++) model.box([0x9e5f37, 0xb97941, 0xa76438, 0xb97845, 0x91532d][i], [0, .44, i * .104 - .18], [2.2, .06, .092])
+  for (const y of [.58, .71, .84]) {
+    model.box(y === .71 ? 0x99552b : 0xad673a, [0, y, -.2], [2.2, .11, .053], [-.1, 0, 0])
+    model.box(0xd19a62, [0,y+.054,-.205], [2.196,.009,.049])
+  }
+  model.box(dark, [0,.258,0], [1.642,.057,.062])
   place(group, model.build('Sideline slatted benches'), sites)
+}
+
+// Radius, height and finish of each ring in the existing instance frame.
+// Reuse the five original batches, including the opaque warm diffuser.
+function turnedMetal(rows: [number, number, number][]) {
+  const geometry = new LatheGeometry(rows.map(([r, y]) => new Vector2(r, y)), 8)
+  const colors: number[] = []
+  const tints = rows.map(([, , color]) => new Color(color))
+  for (let i = 0; i < geometry.getAttribute('position').count; i++) {
+    const tint = tints[i % rows.length]
+    colors.push(tint.r, tint.g, tint.b)
+  }
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  return geometry
+}
+
+function lampHood() {
+  const model = new Model()
+  model.box(0x20313b, [0, .038, 0], [.363, .078, .536])
+  model.box(0x56717b, [0, .093, 0], [.309, .045, .452])
+  model.box(0x36464c, [0, .006, -.239], [.135, .198, .094])
+  for (const s of [-1, 1]) model.box(0x849093, [s * .17, .004, 0], [.029, .036, .498])
+  return model.build('Street lamps · housings')
 }
 
 function streetLamps(group: Group, assemblies: readonly LampAssembly[]) {
   if (!assemblies.length) return
-  const footGeo = new CylinderGeometry(.9, 1, 1, 10)
-  const shaftGeo = new CylinderGeometry(1, 1.12, 1, 10)
-  const armGeo = new CylinderGeometry(1, 1, 1, 8)
-  const housingGeo = new BoxGeometry(1, 1, 1)
+  const footGeo = turnedMetal([
+    [.9, -.5, dark], [.9, -.29, steel], [.81, -.22, 0x9c9e96], [.81, .23, 0x586b6b],
+    [.66, .5, 0x92a09d], [.49, .5, dark],
+  ])
+  const shaftGeo = turnedMetal([
+    [1.22, -.5, dark], [1.22, -.398, 0x3a4f56], [1.24, -.393, 0xb89b61],
+    [1.24, -.383, 0xd9bb78], [1.01, -.377, 0x3b4749], [.88, .456, dark],
+    [.96, .493, 0x8b9a99], [0, .5, steel],
+  ])
+  const armGeo = new CylinderGeometry(1, 1, 1, 8, 1, true)
+  const hood = lampHood()
   const headGeo = new BoxGeometry(1, 1, 1)
-  const footMat = new MeshBasicMaterial({ color: steel })
-  const shaftMat = new MeshBasicMaterial({ color: dark })
-  const armMat = new MeshBasicMaterial({ color: steel })
-  const housingMat = new MeshBasicMaterial({ color: dark })
+  const footMat = new MeshLambertMaterial({ vertexColors: true })
+  const shaftMat = new MeshLambertMaterial({ vertexColors: true })
+  const armMat = new MeshLambertMaterial({ color: steel })
   const headMat = new MeshBasicMaterial({ color: warm })
   const foot = new InstancedMesh(footGeo, footMat, assemblies.length)
   const shaft = new InstancedMesh(shaftGeo, shaftMat, assemblies.length)
   const arm = new InstancedMesh(armGeo, armMat, assemblies.length)
-  const housing = new InstancedMesh(housingGeo, housingMat, assemblies.length)
+  const housing = new InstancedMesh(hood.geometry, hood.material, assemblies.length)
   const head = new InstancedMesh(headGeo, headMat, assemblies.length)
   foot.name = 'Street lamps · grounded feet'
   shaft.name = 'Street lamps · tapered shafts'
@@ -157,6 +219,7 @@ function streetLamps(group: Group, assemblies: readonly LampAssembly[]) {
   housing.name = 'Street lamps · housings'
   head.name = 'Street lamps · heads'
   const a = new Vector3(), b = new Vector3(), d = new Vector3(), mid = new Vector3()
+  const courtyard = new Color(0xffefd5), avenue = new Color(0xe0f2ff)
   const q = new Quaternion(), matrix = new Matrix4()
   for (const [i, lamp] of assemblies.entries()) {
     const [x, ground, z, height, radius, hx, hy, hz, footRadius] = lamp
@@ -164,11 +227,21 @@ function streetLamps(group: Group, assemblies: readonly LampAssembly[]) {
     foot.setMatrixAt(i, matrix)
     matrix.makeScale(radius, height, radius).setPosition(x, ground + height / 2, z)
     shaft.setMatrixAt(i, matrix)
-    a.set(x, ground + height, z); b.set(hx, hy - .08, hz); d.subVectors(b, a)
+    const tint = height < 5 ? courtyard : avenue
+    shaft.setColorAt(i, tint)
+    housing.setColorAt(i, tint)
+    // The arm ends inside the socket at the back of the shade.
+    const yaw = Math.atan2(hx - x, hz - z)
+    a.set(x, ground + height - .025, z)
+    b.set(hx - .239 * Math.sin(yaw), hy - .024, hz - .239 * Math.cos(yaw))
+    d.subVectors(b, a)
     mid.copy(a).add(b).multiplyScalar(.5); q.setFromUnitVectors(new Vector3(0, 1, 0), d.clone().normalize())
     matrix.compose(mid, q, new Vector3(.055, d.length(), .055)); arm.setMatrixAt(i, matrix)
-    matrix.makeScale(.34, .18, .25).setPosition(hx, hy - .08, hz); housing.setMatrixAt(i, matrix)
-    matrix.makeScale(.34, .07, .52).setPosition(hx, hy, hz); head.setMatrixAt(i, matrix)
+    // Align the casing and lens with the arm, retaining its measured anchor.
+    matrix.makeRotationY(yaw).setPosition(hx, hy, hz)
+    housing.setMatrixAt(i, matrix)
+    matrix.scale(d.set(.313, .042, .438)).setPosition(hx, hy - .02, hz)
+    head.setMatrixAt(i, matrix)
   }
   group.add(foot, shaft, arm, housing, head)
 }
@@ -186,7 +259,12 @@ export function campusFacilities(boxes: SolidBox[], assemblies: readonly LampAss
   goals(group, boxes.filter(b => b.tag === 'goal-upright'))
   lights(group, sites('light-pole', 239, -47), false)
   lights(group, sites('floodlight-tower', 161, -91), true)
-  benches(group, sites('bench'))
+  // Fixture 2913 has thousands of individual collision parts tagged
+  // 'bench'. Only the four named sites represent complete slatted seats.
+  benches(group, boxes.filter(b => b.tag === 'bench' && b.id.startsWith('sideline-bench-'))
+    .map(({ position: [x, y, z], halfExtents, rotationY }) => ({
+      origin: [x, y - halfExtents[1], z], yaw: rotationY ?? 0,
+    })))
   streetLamps(group, assemblies)
   return group
 }

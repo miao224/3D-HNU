@@ -8,7 +8,8 @@ import type { InteriorZoneSpec, InteriorZoneStatus, Vec3 } from '../types/world'
 import { CampusGround, isInsideDongfanghongBgmQuietZone } from './CampusGround'
 import { InteriorCatalog, localPoint, stairPlan, worldPoint, type Building } from './InteriorCatalog'
 import { generateInterior } from './InteriorGenerator'
-import { InteriorResources, MAX_INTERIOR_INSTANCES } from './InteriorMeshes'
+import { entryTrim } from './EntryTrim'
+import { InteriorResources, MAX_INTERIOR_INSTANCES, Paint } from './InteriorMeshes'
 import { RAIL_HEIGHT } from './InteriorColliders'
 import { contains, designOf, intersects, portalDepth } from './InteriorPlan'
 import { INTERIOR_EVICT_RADIUS, INTERIOR_MAX_ACTIVE, INTERIOR_STREAM_RADIUS, InteriorStreamer } from './InteriorStreamer'
@@ -251,6 +252,38 @@ describe('V4 owning chunk and exact portal contract', () => {
 })
 
 describe('static geometry and furnished floor plans', () => {
+  it('fits all 18 matte trims around the existing door, floor and sign, leaving unlisted sites alone', () => {
+    const buildings = modern()
+    expect(buildings).toHaveLength(18)
+    for (const b of buildings) {
+      const p = new Paint(b.floorHeight)
+      entryTrim(b, p, Math.min(2.7, b.depth / 3.9))
+      const { batches, artwork } = p.pack()
+      expect(artwork, b.id).toHaveLength(0)
+      expect(batches.map(t => t.layer), b.id).toEqual(['matte'])
+      const { vertices: v, indices } = batches[0]
+      const half = b.doorWidth / 2, h = b.portal!.height
+      // Test triangle bounds, not vertices alone: a strip could bridge the
+      // opening with all its vertices on the jambs. Only floor paint is exempt.
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i] * 3, c = indices[i + 1] * 3, d = indices[i + 2] * 3
+        const lo = Math.min(v[a], v[c], v[d]), hi = Math.max(v[a], v[c], v[d])
+        const bottom = Math.min(v[a+1], v[c+1], v[d+1]), top = Math.max(v[a+1], v[c+1], v[d+1])
+        if (hi > -half && lo < half && bottom < h) {
+          expect(top, b.id).toBeLessThanOrEqual(.022)
+          expect(Math.max(v[a+2], v[c+2], v[d+2]), b.id).toBeLessThan(0)
+        }
+        if (hi > -half - .845 && lo < half + .845) {
+          expect(top <= h + .0975 || bottom >= h + .6225, b.id).toBe(true)
+        }
+      }
+    }
+    const blank = new Paint(3)
+    entryTrim({ ...buildings[0], id: 'unknown' }, blank, 2)
+    entryTrim({ ...buildings[0], portal: undefined }, blank, 2)
+    expect(blank.pack().batches).toHaveLength(0)
+  })
+
   it('measures real indexed triangles and draws for every furnished interior, with no instance or group fanout', () => {
     const pool = new InteriorResources()
     const expected = {
@@ -385,6 +418,33 @@ describe('V4 Rapier clearance and connectivity', () => {
           const distance = side ? doorWidth / 2 - side * .17 : height * .57
           const ray = new Raycaster(origin, direction, distance - .001, distance + .001)
           expect(ray.intersectObject(matte), b.id + '/reveal/' + side).toHaveLength(1)
+        }
+      }
+      g.dispose()
+    }
+    pool.dispose()
+  })
+
+  it('keeps the north and dorm 14 portal facades clear of room faces without losing the inside finish', () => {
+    const pool = new InteriorResources()
+    for (const b of modern().filter(b => ['north_teaching', 'dorm_14', 'main_library'].includes(b.id))) {
+      const g = generateInterior(b, pool)
+      const matte = g.visual.getObjectByName(g.visual.name + '/matte') as Mesh
+      g.visual.updateMatrixWorld()
+      const outward = new Vector3(...b.portal!.normal)
+      // Probe both side panels and the wall above the door, then the upper slab edge.
+      for (const dx of [-4, .3, 4]) {
+        for (const y of [b.floorHeight + 1.1, 2 * b.floorHeight - .07]) {
+          const point = new Vector3(...worldPoint(b, b.offset + dx, y, b.depth / 2))
+          const outside = new Raycaster(point.clone().add(outward), outward.clone().negate(), .99, 1.01)
+          expect(outside.intersectObject(matte).length > 0, b.id + '/' + dx + '/' + y)
+            .toBe(b.id === 'main_library')
+          if (b.id === 'dorm_14' && y < 2 * b.floorHeight - .1) {
+            const backing = new Raycaster(point.clone().add(outward), outward.clone().negate(), 1.024, 1.026)
+            expect(backing.intersectObject(matte)).toHaveLength(1)
+          }
+          const inside = new Raycaster(point.clone().sub(outward), outward, .839, .841)
+          expect(inside.intersectObject(matte)).toHaveLength(1)
         }
       }
       g.dispose()

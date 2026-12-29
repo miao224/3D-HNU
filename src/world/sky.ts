@@ -4,7 +4,11 @@ export const skyVertex = /* glsl */`
   void main() {
     vDirection = position;
     vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-    gl_Position = clip.xyww;
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      gl_Position = vec4(clip.xy, 0., clip.w);
+    #else
+      gl_Position = clip.xyww;
+    #endif
   }
 `
 
@@ -82,8 +86,8 @@ export const skyFragment = /* glsl */`
 
   vec3 cumulus(vec3 background, vec2 p, float period, float seed,
                float edgeNoise, float glow, float opacity) {
-    float d = bank(p, period, seed) + edgeNoise * .068;
-    float cover = 1. - smoothstep(-.003, .006, d);
+    float d = bank(p, period, seed) + edgeNoise * .095;
+    float cover = 1. - smoothstep(-.013, .009, d);
     if (cover < .001) return background;
     float rim = smoothstep(-.085, -.01, d - edgeNoise * .04);
     float light = smoothstep(.045, .39, p.y + edgeNoise * .18);
@@ -92,7 +96,7 @@ export const skyFragment = /* glsl */`
       light = mix(light, smoothstep(-.09, .025, shade + .07 * edgeNoise), .45);
     }
     vec3 cloud = mix(cloudShade, cloudLight, light);
-    cloud += cloudLight * (.17 + .72 * glow) * rim * (.33 + light);
+    cloud += cloudLight * (.075 + .52 * glow) * rim * (.33 + light);
     return mix(background, cloud, cover * opacity * (1. - .54 * stars));
   }
 
@@ -124,7 +128,7 @@ export const skyFragment = /* glsl */`
       // High wisps and fine streaks, well behind the rounded lower banks.
       float veil = billows(uv * vec2(1.35, 3.8) + drift);
       float wisps = smoothstep(.57, .76, veil + .11 * ragged);
-      color = mix(color, cloudLight, .28 * wisps * horizonFade * (1. - .8 * stars));
+      color = mix(color, cloudLight, .21 * wisps * horizonFade * (1. - .8 * stars));
       if (detail > 0.) {
         vec2 farBank = vec2(longitude * 15. + time * .003, h * 2.72 - .06);
         color = cumulus(color, farBank, 15., 3., ragged, glow, .77 * horizonFade);
@@ -132,8 +136,8 @@ export const skyFragment = /* glsl */`
       vec2 nearBank = vec2(longitude * 8. + .32 + time * .004, h * 1.33 - .127);
       color = cumulus(color, nearBank, 8., 7., ragged, glow, horizonFade);
       if (detail > 1.) {
-        float streak = smoothstep(.67, .79, noise(uv * vec2(1.8, 26.) + drift * .39));
-        color = mix(color, cloudLight, .085 * streak * smoothstep(.18, .54, h));
+        float streak = smoothstep(.67, .79, noise(uv * vec2(4.8, 8.9) + drift * .39));
+        color = mix(color, cloudLight, .039 * streak * smoothstep(.18, .54, h));
       }
     }
     gl_FragColor = vec4(color, 1.);

@@ -1,5 +1,5 @@
 import { Vector4 } from 'three'
-import type { MeshStandardMaterial } from 'three'
+import type { Material } from 'three'
 import type { Building } from './InteriorPlan'
 import { INTERIOR_MAX_ACTIVE } from './InteriorStreamer'
 
@@ -31,7 +31,7 @@ export class InteriorClearance {
     this.count.value = n
   }
 
-  apply(material: MeshStandardMaterial) {
+  apply(material: Material) {
     material.onBeforeCompile = program => {
       program.uniforms.roomCount = this.count
       program.uniforms.roomCenter = { value: this.centers }

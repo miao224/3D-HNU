@@ -10,7 +10,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { EventBus } from '../core/EventBus'
 import { QUALITY_CONFIG } from '../core/QualityConfig'
 import type { CampusChunkManifest, TimeOfDay } from '../types/world'
-import { AnimeAtmosphere, ATMOSPHERE_PRESETS, FOG_FAR_BY_TIER } from './AnimeAtmosphere'
+import { AnimeAtmosphere, ATMOSPHERE_PRESETS, FOG_FAR_BY_TIER, SUN_SHADOW_LAYER } from './AnimeAtmosphere'
 import { CampusLoader, FALLBACK_MANIFEST, validateManifest } from './CampusLoader'
 import { createWorldSystem } from './index'
 import { InstancedTrees } from './InstancedTrees'
@@ -160,6 +160,75 @@ describe('R2 profile boundary cases', () => {
     presentation.dispose(); disposeTree(fixture.root)
   })
 })
+describe('profile frustum cells', () => {
+  it('keeps mixed long and short members, colours and the original trim distance', () => {
+    const matrices = Array.from({ length: 2400 }, (_, i) => {
+      const x = i % 2 ? 140 : 0
+      const long = i % 4 < 2
+      return new Matrix4().makeScale(long ? 8 : 1, 1, 1).setPosition(x, 0, i / 1000)
+    })
+    const { root, mesh } = profileFixture('B_Profiles_tube8', matrices)
+    const colors = new Uint8Array(matrices.length * 3)
+    for (let i = 0; i < matrices.length; i++) {
+      colors[3 * i] = i & 255
+      colors[3 * i + 1] = i >> 8
+    }
+    mesh.instanceColor = new InstancedBufferAttribute(colors, 3, true)
+    root.position.set(15, 0, 40)
+    const presentation = new CampusPresentation()
+    presentation.add(root)
+    const cells = root.children as InstancedMesh[]
+    expect(cells).toHaveLength(2)
+    const seen = new Set<number>()
+    for (const cell of cells) {
+      expect(cell.geometry).toBe(mesh.geometry)
+      expect(cell.boundingSphere!.radius).toBeLessThan(10)
+      expect(cell.instanceColor!.normalized).toBe(true)
+      const rgb = cell.instanceColor!.array
+      for (let i = 0; i < cell.count; i++) {
+        const id = rgb[3 * i] + 256 * rgb[3 * i + 1]
+        seen.add(id)
+        const m = new Matrix4()
+        cell.getMatrixAt(i, m)
+        if (m.elements.some((v, j) => v !== Math.fround(matrices[id].elements[j]))) throw Error('matrix/colour mismatch')
+        if ((id % 4 < 2) !== (i < 600)) throw Error('large members must form a prefix')
+      }
+    }
+    expect(seen.size).toBe(matrices.length)
+    for (const [tier, range] of [['low', 70], ['medium', 95], ['high', 120]] as const) {
+      presentation.setQuality(tier)
+      // The right cell lies beyond the detail horizon even when the player
+      // stands beside the left cell. Both must follow the unsplit bounds.
+      for (const [distance, expected] of [[0, 1200], [range + 5, 1200], [range + 12, 600],
+        [range + 5, 600], [range - 1, 1200]]) {
+        presentation.follow([15, 0, 40 - distance])
+        presentation.update(0)
+        expect(cells.map(c => c.count)).toEqual([expected, expected])
+        expect(cells.every(c => c.visible && !c.castShadow)).toBe(true)
+      }
+    }
+    presentation.dispose()
+    disposeTree(root)
+  })
+
+  it('keeps quad panels at the architecture horizon and compact groups intact', () => {
+    for (const span of [10, 160]) {
+      const { root } = profileFixture('B_Profiles_quad', Array.from({ length: 2400 }, (_, i) =>
+        new Matrix4().makeTranslation(i % 2 ? span : 0, 0, 0)))
+      const presentation = new CampusPresentation()
+      presentation.add(root)
+      presentation.follow([0, 0, 250])
+      presentation.update(0)
+      const cells = root.children as InstancedMesh[]
+      expect(cells).toHaveLength(span > 40 ? 2 : 1)
+      expect(cells.every(c => c.visible)).toBe(true)
+      expect(cells.reduce((n, c) => n + c.count, 0)).toBe(2400)
+      presentation.dispose()
+      disposeTree(root)
+    }
+  })
+})
+
 describe('campus manifest', () => {
   it('ships a 4-chunk 1:1 South Campus manifest with colliders, minimap, real trees and arenas', () => {
     expect(campus.origin.slice(0, 2)).toEqual([-549.25, 329])
@@ -230,6 +299,77 @@ describe('campus manifest', () => {
 })
 
 describe('daylight, instanced trees, and wayfinding', () => {
+  it('shares opaque cells across views without duplicating triangles or extending caster range', () => {
+    const root = new Group(), presentation = new CampusPresentation()
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute([
+      0, 0, 0, 70, 0, 0, 1, 1, 0, 260, 0, 0, 261, 0, 0, 260, 1, 0,
+    ], 3))
+    geometry.setIndex(Array.from({ length: 300_000 }, (_, i) => i % 6))
+    const wall = new Mesh(geometry, new MeshStandardMaterial())
+    wall.name = 'B_Pigment'
+    root.add(wall)
+    presentation.add(root, undefined, false, true)
+    const cells = wall.children[0]
+    expect(wall.layers.isEnabled(0)).toBe(false)
+    expect(cells.children).toHaveLength(2)
+    expect(wall.castShadow).toBe(false)
+    expect(wall.geometry.index!.count).toBe(300_000)
+    for (const [i, mesh] of (cells.children as Mesh[]).entries()) {
+      expect(mesh.castShadow).toBe(true)
+      expect(mesh.layers.isEnabled(0)).toBe(true)
+      expect(mesh.receiveShadow).toBe(true)
+      expect(mesh.layers.isEnabled(SUN_SHADOW_LAYER)).toBe(true)
+      expect(mesh.geometry.attributes.position).toBe(geometry.attributes.position)
+      expect(mesh.geometry.index!.count).toBe(150_000)
+      expect(mesh.geometry.index!.array.every((id, j) => id === i * 3 + j % 3)).toBe(true)
+      for (let k = i * 3; k < i * 3 + 3; k++) {
+        const p = new Vector3().fromBufferAttribute(geometry.attributes.position, k)
+        expect(mesh.geometry.boundingSphere!.containsPoint(p)).toBe(true)
+      }
+    }
+    presentation.follow([-86, 0, 0]); presentation.update(0)
+    expect(cells.visible).toBe(true)
+    expect((cells.children as Mesh[]).every(m => !m.castShadow)).toBe(true)
+    expect(wall.visible).toBe(true)
+    presentation.follow([0, 0, 0]); presentation.setQuality('low'); presentation.update(0)
+    expect(cells.visible).toBe(true)
+    expect((cells.children as Mesh[]).every(m => !m.castShadow)).toBe(true)
+    presentation.setQuality('high'); presentation.update(0)
+    expect((cells.children as Mesh[]).every(m => m.castShadow)).toBe(true)
+    expect(cells.visible).toBe(true)
+    expect(wall.castShadow).toBe(false)
+    presentation.dispose()
+    disposeTree(root)
+  })
+
+  it('switches the camera to shared attributes only after the original streaming fade', () => {
+    const root = new Group(), presentation = new CampusPresentation()
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute([0,0,0, 1,1,1, 0,2,1, 180,1,1, 181,2,1, 182,1,1],3))
+    geometry.setAttribute('uv', new Float32BufferAttribute(new Float32Array(12),2))
+    geometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(18),3))
+    geometry.setIndex(Array.from({ length: 300_000 }, (_, i) => i % 6))
+    const wall = new Mesh(geometry, new MeshStandardMaterial())
+    wall.name = 'B_Tile'
+    root.add(wall)
+    presentation.add(root, undefined, true, true)
+    const cells = wall.children[0].children as Mesh[]
+    presentation.update(0,.2)
+    expect(wall.layers.isEnabled(0)).toBe(true)
+    expect(cells.every(m => !m.layers.isEnabled(0))).toBe(true)
+    presentation.update(0,.3)
+    expect(wall.layers.isEnabled(0)).toBe(false)
+    for (const m of cells) {
+      expect(m.layers.isEnabled(0)).toBe(true)
+      expect(m.geometry.attributes.color).toBe(geometry.attributes.color)
+      expect(m.geometry.attributes.uv).toBe(geometry.attributes.uv)
+      expect(m.material).toBe(wall.material)
+    }
+    presentation.dispose()
+    disposeTree(root)
+  })
+
   it('keeps foliage, glass and stone distinct even if the glTF shares a material', () => {
     const presentation = new CampusPresentation()
     const root = new Group()
@@ -417,6 +557,8 @@ describe('daylight, instanced trees, and wayfinding', () => {
       }
       expect(light.shadow.mapSize.width).toBe(QUALITY_CONFIG[tier].shadowMapSize)
       expect(light.castShadow).toBe(QUALITY_CONFIG[tier].shadows)
+      expect(camera.layers.isEnabled(0)).toBe(true)
+      expect(camera.layers.isEnabled(SUN_SHADOW_LAYER)).toBe(true)
       expect(sky.material.uniforms.detail.value).toBe(detail)
       expect(scene.fog.far).toBeCloseTo(FOG_FAR_BY_TIER[tier] * ATMOSPHERE_PRESETS.noon.visibility)
       expect(atmosphere.fogFar).toBeCloseTo(scene.fog.far)

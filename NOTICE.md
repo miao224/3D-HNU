@@ -72,3 +72,7 @@ the models. The in-game settings panel links to the credits.
 The production build writes the licenses of bundled dependencies to
 `dist/dependency-licenses.md`. Include this file when publishing `dist/`.
 Installed versions are recorded in [package-lock.json](package-lock.json).
+
+## Visual enhancement assets
+
+The facade-contact, paving-field, and peach-shore textures are generated offline from the shipped DigitalHNU geometry. They retain the DigitalHNU notices above. The greenery atlas and stone grain are procedural materials. Reproduction scripts are in `scripts/blender`; no private reference photos or external image files are included in these new textures.

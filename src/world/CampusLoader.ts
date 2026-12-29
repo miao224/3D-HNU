@@ -1,3 +1,5 @@
+import { addTrackFinish } from './TrackFinish'
+import { addLandmarkDetails } from './LandmarkDetails'
 import { Group, LoadingManager, Mesh, Raycaster, Vector3 } from 'three'
 import type { Object3D, Scene, WebGLRenderer } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -27,13 +29,13 @@ export class CampusLoader {
   private readonly manager = new LoadingManager()
   private readonly gltf = new GLTFLoader(this.manager).setMeshoptDecoder(MeshoptDecoder)
   private readonly controller = new AbortController()
-  private readonly presentation = new CampusPresentation()
+  private readonly instancedTrees = new InstancedTrees()
+  private readonly presentation = new CampusPresentation(this.instancedTrees.greenery)
   private readonly colliders = new CampusColliders()
   private readonly catalog = new InteriorCatalog()
   private readonly flight: FlightSurfaces
   private readonly interiors: InteriorStreamer
   private readonly activeRoom = (id: string) => this.interiors.isActive(id)
-  private readonly instancedTrees = new InstancedTrees()
   private fenceMeshes?: FenceMeshes
   private manifest?: CampusChunkManifest
   private url = manifestURL()
@@ -55,8 +57,10 @@ export class CampusLoader {
 
   init(scene: Scene, renderer?: WebGLRenderer): void {
     scene.add(this.root)
+    this.presentation.mirror.mount(scene, renderer)
     this.interiors.init(scene, renderer)
     this.instancedTrees.init(scene)
+    this.instancedTrees.group.addEventListener('childadded', this.presentation.mirror.invalidateScene)
   }
 
   loadInitialChunks(progress: LoadProgress): Promise<void> {
@@ -149,10 +153,12 @@ export class CampusLoader {
 
   follow(position: Vec3): void {
     this.presentation.follow(position)
+    this.instancedTrees.follow(position)
   }
 
   update(evening: number, dt = 0, fogFar?: number): void {
     this.presentation.update(evening, dt, fogFar)
+    this.instancedTrees.update()
     this.interiors.update()
     this.presentation.clearance.update(this.interiorRuntime, this.activeRoom)
   }
@@ -161,6 +167,7 @@ export class CampusLoader {
     this.controller.abort()
     this.manager.abort()
     this.flight.dispose()
+    this.instancedTrees.group.removeEventListener('childadded', this.presentation.mirror.invalidateScene)
     this.presentation.dispose()
     this.interiors.dispose()
     this.instancedTrees.dispose()
@@ -231,7 +238,7 @@ export class CampusLoader {
     this.presentation.setQuality(this.tier)
     this.interiors.setQuality(this.tier)
 
-    // Load real DigitalHNU instanced trees from manifest (4 InstancedMesh draw calls)
+    // Each species shares one geometry across local visibility cells.
     if (this.manifest?.trees?.length) {
       progress(.95, '载入校园香樟林')
       await this.instancedTrees.load(
@@ -242,6 +249,7 @@ export class CampusLoader {
         signal,
       )
       if (signal.aborted) return
+      this.presentation.mirror.invalidateScene()
       this.instancedTrees.setQuality(this.tier)
       for (const id of this.hiddenTrees) this.instancedTrees.setTreeVisible(id, false)
       this.hiddenTrees.clear()
@@ -290,11 +298,17 @@ export class CampusLoader {
     scene.userData.interiorZones = this.manifest?.interiors?.filter(zone => zone.chunkId === id) ?? []
     const replaced = this.catalog.inspect(scene)
     this.root.add(scene)
+    this.presentation.mirror.invalidateScene()
     if (scene.userData.interiorZones.length) this.root.userData.interiorZones = [
       ...(this.root.userData.interiorZones ?? []), ...scene.userData.interiorZones]
 
     this.flight.add(scene, replaced)
-    this.presentation.add(scene, replaced, this.ready)
+    // Never include decorative geometry in flight surfaces or fallback collision.
+    if (collision !== scene) {
+      addLandmarkDetails(scene, id)
+      if (id === 'core_plaza') addTrackFinish(scene, collision)
+    }
+    this.presentation.add(scene, replaced, this.ready, collision !== scene)
     const start = this.colliders.meshes.length
     const firstSolid = this.colliders.barriers.solids.length
     this.colliders.add(collision, id, replaced)
@@ -311,6 +325,7 @@ export class CampusLoader {
   }
 
   private installFences(): void {
+    this.presentation.mirror.invalidateScene()
     if (this.manifest?.facilityColliders?.length) this.root.add(campusFacilities(this.manifest.facilityColliders, this.lampAssemblies))
     if (!this.manifest?.fenceSegments) return
     this.fenceMeshes = new FenceMeshes(this.manifest.fenceSegments)
