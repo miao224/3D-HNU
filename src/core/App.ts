@@ -506,7 +506,7 @@ export async function bootstrap(canvas: HTMLCanvasElement, root: HTMLElement): P
     ;(window as unknown as Record<string, unknown>).__HNU_QA__ = {
       engine, world, physics, gameplay, controls, avatar, bus, sound, network,
       getFrameTelemetry: () => engine.getFrameTelemetry(),
-      renderOnce: () => renderer.render(scene, camera),
+      renderOnce: () => engine.renderOnce(),
     }
   }
   prepareRelay()

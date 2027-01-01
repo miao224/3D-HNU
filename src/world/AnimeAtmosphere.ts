@@ -24,6 +24,9 @@ interface Preset {
   visibility: number
 }
 
+// Keep ordinary casters on layer zero and opt the sun into depth-only batches.
+export const SUN_SHADOW_LAYER = 1
+
 /** Synced fog horizon per tier so distant buildings dissolve softly into mist before culling. */
 export const FOG_FAR_BY_TIER: Record<QualityTier, number> = {
   low: 340,
@@ -112,6 +115,7 @@ export class AnimeAtmosphere {
     this.sky.frustumCulled = false
     this.sky.renderOrder = 1000
     this.sun.name = 'Campus sun'
+    this.sun.shadow.camera.layers.enable(SUN_SHADOW_LAYER)
     this.sun.shadow.bias = -.00016
     this.sun.shadow.normalBias = .038
     this.sun.shadow.radius = 1.65
@@ -212,6 +216,26 @@ export class AnimeAtmosphere {
     this.alignShadow()
     this.fill.color.copy(preset.skyFill)
     this.fill.groundColor.copy(preset.ground)
+    // Cooler sky-side fill preserves the warm sunlit edges. Retain enough
+    // blue ambient light at night to read unlit steps and canopy silhouettes.
+    if (this.quality !== 'low') {
+      const night = Math.min(1, preset.stars * 1.5)
+      const sky = this.fill.color, bounce = this.fill.groundColor
+      sky.r *= .76 + night * .57
+      sky.g *= .86 + night * .46
+      sky.b *= 1.01 + night * .21
+      bounce.r *= .82 + night * .55
+      bounce.g *= .71 + night * .61
+      bounce.b *= .74 + night * .47
+      // More directional separation on overhangs, while retaining the
+      // original dusk and night adaptation as the sun drops.
+      const day = (1-night)*Math.max(0, Math.min(1,(preset.direction.y-.17)*1.7))
+      sky.multiplyScalar(1-.095*day)
+      bounce.multiplyScalar(1-.21*day)
+      this.sun.color.multiplyScalar(1+.083*day)
+      this.sun.color.r *= 1.11
+      this.sun.color.g *= 1.045
+    }
     this.fill.intensity = preset.hemiIntensity
     this.fog.color.copy(preset.horizon)
     this.fog.far = FOG_FAR_BY_TIER[this.quality] * preset.visibility

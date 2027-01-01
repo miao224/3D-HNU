@@ -4,11 +4,18 @@ import {
 } from 'three'
 import type { Scene } from 'three'
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import type { DestructibleTreeSpec, QualityTier, SolidBox, TreePrototypeSpec } from '../types/world'
+import type { DestructibleTreeSpec, QualityTier, SolidBox, TreePrototypeSpec, Vec3 } from '../types/world'
 import { assetURL, campusChunk } from './manifest'
 import { disposeTree } from './presentation'
+import { bedMatrix, understory } from './Understory'
+import { canopy, leafMaterial } from './Canopy'
+import { Greenery } from './Greenery'
 
 interface TreeSlot {
+  center: Vector3
+  radius: number
+  detail?: InstancedMesh
+  bed?: Matrix4
   mesh: InstancedMesh
   index: number
   baseMatrix: Matrix4
@@ -82,7 +89,7 @@ function addWillowFronds(geo: BufferGeometry): void {
  * into clean Float32 world-scale metre geometry, and paint rich bark-vs-canopy vertex colors.
  * (Calling BufferGeometry.applyMatrix4 directly on normalized Int16 buffers clamps vertices to [-1, 1]!)
  */
-function dequantizeTreeGeometry(node: Mesh, protoId: string, trunkHeight: number): BufferGeometry {
+function dequantizeTreeGeometry(node: Mesh, protoId: string, trunkHeight: number) {
   const src = node.geometry
   const posAttr = src.getAttribute('position')
   const count = posAttr.count
@@ -136,7 +143,8 @@ function dequantizeTreeGeometry(node: Mesh, protoId: string, trunkHeight: number
   geo.computeVertexNormals()
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
-  return geo
+  const sprays = geo.index ? canopy(geo, count, protoId, barkCol) : undefined
+  return { geo, sprays }
 }
 
 function createFallbackTreeGeometry(): { geometry: BufferGeometry; material: MeshStandardMaterial } {
@@ -147,7 +155,7 @@ function createFallbackTreeGeometry(): { geometry: BufferGeometry; material: Mes
 }
 
 /**
- * Renders ALL 600-900 real DigitalHNU campus trees in just 4 InstancedMesh draw calls
+ * Renders the solid trees in spatial batches, with at most four nearby leaf batches
  * (one per species prototype: camphor, courtyard, ginkgo, willow).
  * Supports instant per-tree hiding/restoring for explosion demolition.
  */
@@ -157,6 +165,13 @@ export class InstancedTrees {
   private readonly slots = new Map<string, TreeSlot>()
   private readonly ownedGeometries: BufferGeometry[] = []
   private readonly ownedMaterials: Material[] = []
+  readonly greenery = new Greenery()
+  private readonly tufts = understory()
+  private readonly details: InstancedMesh[] = [this.tufts]
+  private readonly range = { value: 67 }
+  private readonly eye = new Vector3()
+  private dirty = true
+  private moved = true
   private totalTriangles = 0
 
   constructor() {
@@ -164,7 +179,7 @@ export class InstancedTrees {
   }
 
   init(scene: Scene): void {
-    scene.add(this.group)
+    scene.add(this.group, this.tufts)
   }
 
   async load(
@@ -202,6 +217,7 @@ export class InstancedTrees {
       const spec = protoMap.get(protoId)
       let geometry: BufferGeometry | null = null
       let material: Material | null = null
+      let detail: InstancedMesh | undefined
 
       if (spec) {
         try {
@@ -213,13 +229,24 @@ export class InstancedTrees {
           loaded.scene.updateMatrixWorld(true)
           loaded.scene.traverse(node => {
             if (geometry || !(node instanceof Mesh)) return
-            const geo = dequantizeTreeGeometry(node, protoId, spec.trunkHeight)
+            const { geo, sprays } = dequantizeTreeGeometry(node, protoId, spec.trunkHeight)
             const mat = new MeshStandardMaterial({
               color: 0xffffff,
               roughness: 0.84,
               metalness: 0.0,
               vertexColors: true,
             })
+            if (sprays) {
+              mat.map = this.greenery.atlas
+              const leaves = leafMaterial(mat.map, this.range)
+              this.ownedGeometries.push(sprays)
+              this.ownedMaterials.push(leaves)
+              detail = new InstancedMesh(sprays, leaves, list.length)
+              detail.name = 'F_Sprays_' + protoId
+              detail.receiveShadow = true
+              detail.visible = false
+              this.details.push(detail)
+            }
             geometry = geo
             material = mat
           })
@@ -238,50 +265,104 @@ export class InstancedTrees {
       this.ownedGeometries.push(geometry)
       this.ownedMaterials.push(material)
 
-      const instanced = new InstancedMesh(geometry, material, list.length)
-      instanced.name = 'F_Trees_' + protoId
-      instanced.castShadow = true
-      instanced.receiveShadow = true
-      const bark = barkRadius(geometry)
-
-      const hasVertexColors = Boolean(geometry.getAttribute('color'))
-      for (let i = 0; i < list.length; i++) {
-        const tree = list[i]
-        const s = tree.scale ?? Math.max(0.75, Math.min(1.3, tree.height / 9.0))
-        pos.set(tree.position[0], tree.position[1], tree.position[2])
-        euler.set(0, tree.rotationY ?? 0, 0)
-        quat.setFromEuler(euler)
-        scaleVec.set(s, s, s)
-        const baseMatrix = new Matrix4().compose(pos, quat, scaleVec)
-        instanced.setMatrixAt(i, baseMatrix)
-        if (hasVertexColors) {
-          // Subtle natural per-tree brightness/warmth variation without muddying brown trunks
-          const hash = ((i * 2654435761) >>> 0) % 100 / 100
-          const shade = 0.88 + hash * 0.22
-          tint.setRGB(shade, shade * (0.97 + (hash * 0.06)), shade * (0.94 + (1 - hash) * 0.08))
-          instanced.setColorAt(i, tint)
-        } else {
-          instanced.setColorAt(i, tint.set(tree.colorHex))
-        }
-        const radius = trunkRadius(bark * s), halfHeight = Math.max(.1, tree.height * .44)
-        const solid: SolidBox = {
-          id: 'campus/' + campusChunk(pos.x, pos.z) + '/tree/' + tree.id, tag: 'tree-trunk',
-          position: [pos.x, pos.y + halfHeight, pos.z], halfExtents: [radius, halfHeight, radius],
-        }
-        this.slots.set(tree.id, { mesh: instanced, index: i, baseMatrix, visible: true, solid })
+      // Share one immutable prototype. Match the original species order for
+      // tinting. Only the local instance slot changes when a tree is felled.
+      // Both the main view and the sun cull against their own frusta.
+      const cells = new Map<string, number[]>()
+      for (const [i, { position: [x, , z] }] of list.entries()) {
+        const key = Math.floor(x / 128) + '/' + Math.floor(z / 128)
+        let ids = cells.get(key)
+        if (!ids) cells.set(key, ids = [])
+        ids.push(i)
       }
-      instanced.instanceMatrix.needsUpdate = true
-      if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true
-      instanced.computeBoundingSphere()
-
+      const bark = barkRadius(geometry)
+      const hasVertexColors = Boolean(geometry.getAttribute('color'))
       const trisPerTree = (geometry.index ? geometry.index.count : geometry.getAttribute('position').count) / 3
-      this.totalTriangles += Math.round(trisPerTree) * instanced.count
-      this.batches.push(instanced)
-      this.group.add(instanced)
+      for (const ids of cells.values()) {
+        const instanced = new InstancedMesh(geometry, material, ids.length)
+        if (detail && ids[0] === 0) instanced.add(detail)
+        instanced.name = 'F_Trees_' + protoId
+        instanced.castShadow = true
+        instanced.receiveShadow = true
+
+        for (const [i, source] of ids.entries()) {
+          const tree = list[source]
+          const s = tree.scale ?? Math.max(0.75, Math.min(1.3, tree.height / 9.0))
+          pos.set(tree.position[0], tree.position[1], tree.position[2])
+          euler.set(0, tree.rotationY ?? 0, 0)
+          quat.setFromEuler(euler)
+          scaleVec.set(s, s, s)
+          const baseMatrix = new Matrix4().compose(pos, quat, scaleVec)
+          instanced.setMatrixAt(i, baseMatrix)
+          if (hasVertexColors) {
+            // Subtle natural per-tree brightness/warmth variation without muddying brown trunks
+            const hash = ((source * 2654435761) >>> 0) % 100 / 100
+            const shade = 0.88 + hash * 0.22
+            tint.setRGB(shade, shade * (0.97 + (hash * 0.06)), shade * (0.94 + (1 - hash) * 0.08))
+            instanced.setColorAt(i, tint)
+          } else {
+            instanced.setColorAt(i, tint.set(tree.colorHex))
+          }
+          const radius = trunkRadius(bark * s), halfHeight = Math.max(.1, tree.height * .44)
+          const solid: SolidBox = {
+            id: 'campus/' + campusChunk(pos.x, pos.z) + '/tree/' + tree.id, tag: 'tree-trunk',
+            position: [pos.x, pos.y + halfHeight, pos.z], halfExtents: [radius, halfHeight, radius],
+          }
+          this.slots.set(tree.id, {
+            mesh: instanced, index: i, baseMatrix, visible: true, solid,
+            center: pos.clone(), radius: tree.canopyRadius, detail,
+            bed: bedMatrix(tree.id, pos, tree.rotationY ?? 0),
+          })
+        }
+        instanced.instanceMatrix.needsUpdate = true
+        if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true
+        instanced.computeBoundingSphere()
+
+        this.totalTriangles += Math.round(trisPerTree) * instanced.count
+        this.batches.push(instanced)
+        this.group.add(instanced)
+      }
+    }
+    this.dirty = true
+  }
+
+  follow([x,y,z]: Vec3) {
+    if ((x-this.eye.x)**2 + (y-this.eye.y)**2 + (z-this.eye.z)**2 < 36) return
+    this.eye.set(x,y,z)
+    this.moved = true
+  }
+
+  // Collapse multiple destruction events into one refresh, before rendering.
+  update() {
+    if (!this.dirty && !this.moved) return
+    if (this.dirty) this.greenery.refresh(this.slots.values())
+    this.dirty = this.moved = false
+    for (const mesh of this.details) mesh.count = 0
+    if (this.range.value) {
+      for (const { visible, center, detail, baseMatrix, bed } of this.slots.values()) {
+        if (!visible) continue
+        const d2 = center.distanceToSquared(this.eye)
+        if (bed && d2 < 48**2) this.tufts.setMatrixAt(this.tufts.count++, bed)
+        if (detail && d2 < this.range.value**2) detail.setMatrixAt(detail.count++, baseMatrix)
+      }
+    }
+    for (const mesh of this.details) {
+      mesh.visible = mesh.count > 0
+      if (!mesh.visible) continue
+      mesh.instanceMatrix.clearUpdateRanges()
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.computeBoundingSphere()
     }
   }
 
   setQuality(tier: QualityTier): void {
+    const range = tier === 'low' ? 0 : tier === 'high' ? 98 : 67
+    if (range !== this.range.value) {
+      this.range.value = range
+      this.greenery.setEnabled(range > 0)
+      this.dirty = true
+    }
     for (const batch of this.batches) {
       batch.castShadow = tier !== 'low'
     }
@@ -297,6 +378,7 @@ export class InstancedTrees {
     const slot = this.slots.get(treeId)
     if (!slot || slot.visible === visible) return
     slot.visible = visible
+    this.dirty = true
     slot.mesh.setMatrixAt(slot.index, visible ? slot.baseMatrix : ZERO_MATRIX)
     slot.mesh.instanceMatrix.addUpdateRange(slot.index * 16, 16)
     slot.mesh.instanceMatrix.needsUpdate = true
@@ -312,7 +394,14 @@ export class InstancedTrees {
   }
 
   getStats(): { meshes: number; triangles: number } {
-    return { meshes: this.batches.length, triangles: this.totalTriangles }
+    let meshes = this.batches.length, triangles = this.totalTriangles
+    for (const mesh of this.details) {
+      if (mesh.visible) {
+        meshes++
+        triangles += mesh.count * mesh.geometry.index!.count / 3
+      }
+    }
+    return { meshes, triangles }
   }
 
   get count(): number {
@@ -320,6 +409,11 @@ export class InstancedTrees {
   }
 
   clear(): void {
+    for (const mesh of this.details) if (mesh !== this.tufts) mesh.dispose()
+    this.details.length = 1
+    this.tufts.visible = false
+    this.tufts.count = 0
+    this.dirty = true
     for (const batch of this.batches) {
       batch.dispose()
       batch.removeFromParent()
@@ -335,6 +429,11 @@ export class InstancedTrees {
 
   dispose(): void {
     this.clear()
+    this.tufts.removeFromParent()
+    this.tufts.geometry.dispose()
+    this.tufts.material.dispose()
+    this.tufts.dispose()
+    this.greenery.dispose()
     this.group.removeFromParent()
     this.group.clear()
   }

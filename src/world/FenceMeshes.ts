@@ -73,7 +73,9 @@ export class FenceMeshes {
       ]
       const bays = Math.ceil(length / (wire ? 3.8 : 1.9))
       for (let j = 0; j <= bays; j++) {
-        const t = j / bays
+        // The midpoint of this diagonal falls beyond the pavilion deck.
+        // Seat the one inner post over timber on the same straight rail.
+        const t = spec.id === 'bridge/77-36' && bays === 2 && j === 1 ? .28 : j / bays
         const key = point(t, 0).map(v => v.toFixed(2)).join('/')
         if (posts.has(key)) continue
         posts.add(key)
@@ -81,6 +83,51 @@ export class FenceMeshes {
         frame.box(color, point(t, height / 2), [width, height, width])
         frame.box(cap, point(t, height), [width + .024, .051, width + .024])
         frame.box(wire ? 0x426569 : 0x604b38, point(t, .07), [.163, .14, .163])
+        if (wire && spec.id.startsWith('sports/')) {
+          frame.box(0x173f3d, point(t, .028), [.208, .049, .208])
+          frame.box(0x799594, point(t, .142), [.177, .027, .177])
+          const yaw=Math.atan2(a[2]-b[2],b[0]-a[0])
+          for(const y of [.22, height*.49-.061, height-.174]) {
+            frame.box(0x63877f,point(t,y),[.132,.042,.139],[0,yaw,0])
+            for(const side of [-1,1]) {
+              const bolt=point(t,y)
+              bolt[0]+=side*.076*Math.sin(yaw)
+              bolt[2]+=side*.076*Math.cos(yaw)
+              frame.box(0xbcb89d,bolt,[.035,.034,.019],[0,yaw,0])
+            }
+          }
+          for (const h of [height * .49, height - .06]) {
+            frame.box(0x356d62, point(t, h), [.123,.106,.123])
+            frame.box(0x9db2ac, point(t, h - .042), [.129,.017,.129])
+          }
+        }
+        if (spec.id.startsWith('bridge/')) {
+          // Keep the collars within the footprint of the original foot.
+          frame.box(0x432f27, point(t, .165), [.147, .066, .147])
+          frame.box(0xb38a54, point(t, .193), [.152, .016, .152])
+          frame.box(0x50332b, point(t, height - .153), [.144, .055, .144])
+          frame.box(0xc3955c, point(t, height - .177), [.147, .014, .147])
+          frame.box(0x503326, point(t, height + .037), [.161, .031, .161])
+          frame.box(0xb07d48, point(t, height + .059), [.118, .021, .118])
+        }
+      }
+      if (spec.id.startsWith('bridge/')) {
+        const yaw = Math.atan2(a[2]-b[2],b[0]-a[0])
+        // Upper and lower aprons sit between the original two rails.
+        frame.box(0x533024,point(.5,height-.131),[length,.055,.081],[0,yaw,0])
+        frame.box(0xab6541,point(.5,.512),[length,.044,.078],[0,yaw,0])
+        for (let i=0; i<bays; i++) {
+          const gap = length/bays
+          if (gap<.63 || height<.78) continue
+          for (const s of [-1,1]) {
+            const t=(i+.5+s*.177)/bays
+            frame.box(0x733626,point(t,(height+.37)/2),[.046,height-.67,.05],[0,yaw,0])
+            frame.box(0xc39257,point(t,.57),[.06,.043,.066],[0,yaw,0])
+          }
+          frame.box(0x804435,point((i+.5)/bays,(height+.37)/2),[.354*gap,.039,.04],[0,yaw,0])
+        }
+        frame.box(0x975237, point(.5, height - .002), [length, .041, .133],
+          [0, Math.atan2(a[2] - b[2], b[0] - a[0]), 0])
       }
       for (const h of wire ? [.075, height * .49, height - .06] : [.45, height - .064]) {
         frame.rod(color, point(0, h), point(1, h), wire ? .029 : .054)

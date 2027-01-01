@@ -1,3 +1,4 @@
+import { entryTrim } from './EntryTrim'
 import { landingRails, RAIL_HEIGHT, RAIL_WIDTH, RAMP_THICKNESS, slabs } from './InteriorColliders'
 import type { FloorPlan } from './InteriorLayout'
 import type { Paint } from './InteriorMeshes'
@@ -97,7 +98,13 @@ function vestibule(b: Building, p: Paint) {
   // The exterior lintel projects 32 cm beyond the facade in the V4 GLBs.
   p.box(0, height + .34, .094, w + 1.96, .68, .71, beam)
   p.box(0, height + .034, .102, w, .062, .706, light, 'glow')
-  p.label(b.portal?.label ?? b.name + ' · 可进入', 0, height + .36, .461, w + 1.69, .525)
+  // Leave the end of the mechanical hall label clear of the projecting side frames.
+  const plaqueWidth = w + (b.id === 'mechanical' ? 1.17 : 1.69)
+  // The left canopy at Dorm 14 covers the upper part of the sign from
+  // the map landing. Fit the artwork above the light strip on the same beam.
+  const dorm = b.id === 'dorm_14'
+  p.label(b.portal?.label ?? b.name + ' · 可进入', 0, height + (dorm ? .27 : .36), .461,
+    dorm ? 4.34 : plaqueWidth, dorm ? .39 : .525)
   p.label('出口   EXIT', -w / 2 - .51, 2.38, -.205, .71, .23, 'exit', Math.PI)
   const mat = Math.min(2.7, depth / 3.9)
   p.patch(0, .012, -mat / 2 - .08, w - .12, mat, accent)
@@ -106,6 +113,7 @@ function vestibule(b: Building, p: Paint) {
     p.patch(0, .015, -mat / 2 - .08 + s * (mat / 2 - .12), w - .4, .041, light)
   }
   p.poolOfLight(0, .018, -mat / 2 - .08, w + .05, mat + .3, 0xffdd8a, .19)
+  entryTrim(b, p, mat)
   p.box(0, -(approach.rise + RAMP_THICKNESS) / 2, approach.run / 2, w + (b.portal ? 0 : .84),
     RAMP_THICKNESS, approach.run, 0xd7be9d, 'matte', approach.rise)
 }
@@ -118,26 +126,42 @@ export function shell(b: Building, p: Paint, plans: FloorPlan[]) {
   const wood = style === 'library' || style === 'gymnasium'
   const stair = stairPlan(b)
   p.box(0, height / 2, -d / 2 + .08, w, height, .16, paint)
+  // Dorm 14 extends past the GLB at one corner. Recess the exterior finish
+  // but keep the backing closed and the room-facing plane in place.
+  const recess = b.portal && b.id === 'dorm_14' ? .025 : 0
+  const wallZ = d / 2 - (.16 + recess) / 2
+  // North Teaching's GLB crosses the room front by a few millimetres.
+  // Let it own the exterior, including the flush edges of the slabs.
+  const facade: 'front'[] = b.portal && (b.id === 'north_teaching' || recess) ? ['front'] : []
+  if (recess) {
+    // The exposed return needs an exterior colour, not the bright room paint.
+    // Replace only the three outward faces, leaving the portal open.
+    const z = d / 2 - recess, trim = 0x756d66
+    p.panel((left - w / 2) / 2, height / 2, z, left + w / 2, height, trim)
+    p.panel((right + w / 2) / 2, height / 2, z, w / 2 - right, height, trim)
+    p.panel(offset, (height + head) / 2, z, right - left, height - head, trim)
+  }
   // The projecting jambs and lintel own the three reveals of the portal.
   // Closing the cut wall panels here would double those planes across the
   // entire depth of the wall and leave paired end caps above the opening.
-  p.box((left - w / 2) / 2, height / 2, d / 2 - .08, left + w / 2, height, .16,
-    paint, 'matte', 0, ['right'])
-  p.box((right + w / 2) / 2, height / 2, d / 2 - .08, w / 2 - right, height, .16,
-    paint, 'matte', 0, ['left'])
-  p.box(offset, (height + head) / 2, d / 2 - .08, right - left, height - head, .16,
-    paint, 'matte', 0, ['left', 'right', 'bottom'])
-  p.box(0, height - SLAB / 2, 0, w, SLAB, d, 0xdad7ce, 'glow')
+  p.box((left - w / 2) / 2, height / 2, wallZ, left + w / 2, height, .16 - recess,
+    paint, 'matte', 0, ['right', ...facade])
+  p.box((right + w / 2) / 2, height / 2, wallZ, w / 2 - right, height, .16 - recess,
+    paint, 'matte', 0, ['left', ...facade])
+  p.box(offset, (height + head) / 2, wallZ, right - left, height - head, .16 - recess,
+    paint, 'matte', 0, ['left', 'right', 'bottom', ...facade])
+  p.box(0, height - SLAB / 2, -recess / 2, w, SLAB, d - recess, 0xdad7ce, 'glow', 0, facade)
   const voidRect = atrium(b)
   for (const plan of plans) {
     const { level } = plan, y = level * rise
     const thickness = level ? SLAB : b.foundation
     p.at()
     for (const r of slabs(b, plan)) {
-      const { x1, x2, z1, z2 } = r
+      const { x1, x2, z1 } = r
+      const z2 = r.z2 === d / 2 ? r.z2 - recess : r.z2
       p.box((x1 + x2) / 2, y - (thickness + .012) / 2, (z1 + z2) / 2, x2 - x1,
-        thickness - .012, z2 - z1, 0xe2dbcc, 'glow')
-      p.finish(r, y, wood)
+        thickness - .012, z2 - z1, 0xe2dbcc, 'glow', 0, r.z2 === d / 2 && (level || !recess) ? facade : undefined)
+      p.finish(z2 === r.z2 ? r : { ...r, z2 }, y, wood)
     }
     p.box(0, y + .115, -d / 2 + .18, w, .23, .044, band)
     p.box(0, y + rise - .35, -d / 2 + .2, w, .35, .085, beam)
